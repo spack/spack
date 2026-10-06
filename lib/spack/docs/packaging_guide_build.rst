@@ -1461,3 +1461,15 @@ Options for ``deptype`` include:
 
 * Any combination of ``build``, ``link``, ``run``, and ``test`` separated by commas.
 * ``all`` for all types of dependencies.
+
+The ``-A``, ``-B`` and ``-C`` flags reduce the size of the graph to the neighborhood of the specs you asked for, and work like the context flags of ``grep``.
+``-A`` sets how many levels of dependencies to show, ``-B`` how many levels of dependents, and ``-C`` sets both.
+Use ``all`` instead of a number to remove the limit:
+
+.. code-block:: console
+
+   $ spack graph -A 1 hdf5                    # hdf5 and its direct dependencies
+   $ spack graph --installed -B 1 zlib-ng     # zlib-ng and its direct dependents
+   $ spack graph --installed -B all zlib-ng   # everything that depends on zlib-ng
+
+Dependents are searched among installed specs with ``--installed``, and among the specs of the environment if one is active.
