@@ -778,7 +778,7 @@ class GitVersion(ConcreteVersion):
 
 class ClosedOpenRange(VersionType):
     def __init__(self, lo: StandardVersion, hi: StandardVersion):
-        if hi < lo:
+        if hi <= lo:
             raise EmptyRangeError(f"{lo}..{hi} is an empty range")
         self.lo: StandardVersion = lo
         self.hi: StandardVersion = hi
