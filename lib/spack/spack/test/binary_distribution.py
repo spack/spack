@@ -23,6 +23,7 @@ import spack.binary_distribution
 import spack.concretize
 import spack.config
 import spack.environment as ev
+import spack.error
 import spack.hooks.sbang as sbang
 import spack.main
 import spack.mirrors.mirror
@@ -1625,3 +1626,23 @@ def test_select_signing_key_shows_fingerprints(monkeypatch):
     monkeypatch.setattr(spack.util.gpg, "signing_keys", lambda *a: keys)
     with pytest.raises(spack.binary_distribution.PickKeyException, match="AAAA\n  BBBB"):
         spack.binary_distribution.select_signing_key()
+
+
+def test_install_root_node_checks_sha256(install_mockery, temporary_mirror):
+    install_cmd("--fake", "--no-cache", "libelf")
+    buildcache_cmd("push", "--unsigned", temporary_mirror, "libelf")
+    spec = spack.concretize.concretize_one("libelf")
+    uninstall_cmd("-y", "libelf")
+
+    mirror_url = url_util.path_to_file_url(temporary_mirror)
+    cache_entry = URLBuildcacheEntry(mirror_url, spec, allow_unsigned=True)
+    cache_entry.read_manifest()
+    sha256 = cache_entry.get_blob_record(BuildcacheComponent.TARBALL).checksum
+
+    with pytest.raises(spack.error.NoChecksumException):
+        spack.binary_distribution.install_root_node(spec, unsigned=True, sha256="0" * 64)
+    assert not os.path.exists(spec.prefix)
+    assert not spec.installed
+
+    spack.binary_distribution.install_root_node(spec, unsigned=True, sha256=sha256)
+    assert spec.installed
