@@ -5850,3 +5850,97 @@ def test_create_with_keep_relative_and_include_concrete(tmp_path: pathlib.Path):
     env("create", "-d", str(new), "--keep-relative", "--include-concrete", str(included))
 
     assert ev.Environment(new).included_envs.root_dirs == [str(included)]
+
+
+def test_failing_change_of_a_definition_leaves_the_manifest_untouched(environment_from_manifest):
+    """Tests that when 'spack change' fails on the second spec of a definition, the change of
+    the first spec is not written to spack.yaml.
+    """
+    e = environment_from_manifest("""\
+spack:
+  definitions:
+  - mylist: [mpileaks, libelf]
+  specs: [$mylist]
+""")
+    manifest = pathlib.Path(e.manifest_path)
+    before = manifest.read_text(encoding="utf-8")
+
+    with e:
+        change("-l", "mylist", "mpileaks@2.3", "callpath@1.0", fail_on_error=False)
+
+    assert change.returncode != 0
+    assert manifest.read_text(encoding="utf-8") == before
+
+
+def test_manifest_edit_keeps_the_format_of_the_configuration(environment_from_manifest):
+    """Tests that adding a spec does not write to spack.yaml the format upgrades applied when
+    reading the configuration of the environment.
+    """
+    e = environment_from_manifest("""\
+spack:
+  config:
+    shared_linking: rpath
+  specs: [mpileaks]
+""")
+
+    with e, e.write_transaction():
+        assert spack.config.CONFIG.get("config:shared_linking") == {"type": "rpath"}
+        e.add("libelf")
+        e.write()
+
+    data = _read_manifest(pathlib.Path(e.manifest_path))
+    assert data["config"]["shared_linking"] == "rpath"
+    assert data["specs"] == ["mpileaks", "libelf"]
+
+
+def test_manifest_edit_and_configuration_write_are_both_kept(environment_from_manifest):
+    """Tests that an edit of the manifest followed by a write to the environment scope, in the
+    same process, both end up in spack.yaml.
+    """
+    e = environment_from_manifest("""\
+spack:
+  view: true
+  specs: [mpileaks]
+""")
+
+    with e:
+        e.manifest.set_default_view(False)
+        spack.config.CONFIG.set("config:debug", True, scope=e.scope_name)
+        e.write()
+
+    data = _read_manifest(pathlib.Path(e.manifest_path))
+    assert data["view"] is False
+    assert data["config"]["debug"] is True
+
+
+def test_create_from_template_with_repos_in_old_format(tmp_path: pathlib.Path):
+    """Tests that an environment can be created from a spack.yaml in another directory, which
+    lists its repositories in the old format.
+    """
+    repo_root, namespace = spack.repo.create_repo(str(tmp_path / "repo"), "myrepo")
+    template = tmp_path / "template"
+    template.mkdir()
+    (template / "spack.yaml").write_text(f"spack:\n  repos:\n  - {repo_root}\n  specs: []\n")
+
+    env("create", "-d", str(tmp_path / "new"), str(template / "spack.yaml"))
+
+    assert _read_manifest(tmp_path / "new" / "spack.yaml")["repos"] == {namespace: repo_root}
+
+
+def test_config_add_to_environment_with_section_in_old_format(environment_from_manifest):
+    """Tests that 'spack config add' writes to an environment whose section is in an old format,
+    and writes that section in the latest format.
+    """
+    e = environment_from_manifest("""\
+spack:
+  packages:
+    zlib:
+      version: [1.2]
+  specs: [zlib]
+""")
+    with e:
+        config("add", "packages:mpich:buildable:false")
+
+    packages = _read_manifest(pathlib.Path(e.manifest_path))["packages"]
+    assert packages["mpich"]["buildable"] is False
+    assert packages["zlib"]["version"] == ["1.2"]
