@@ -435,9 +435,6 @@ def create_in_dir(
         init_file = read(str(init_file)).path
     initialize_environment_dir(root, envfile=init_file)
 
-    if with_view is None and keep_relative:
-        return Environment(root)
-
     try:
         manifest = EnvironmentManifestFile(root)
 
@@ -773,9 +770,7 @@ class ViewDescriptor:
         groups: Optional[Union[str, List[str]]] = None,
     ) -> None:
         self.base = base_path
-        self.raw_root = root
-        # "$env" in the root is the environment of the view
-        self.root = spack.config.canonicalize_path(root, default_wd=base_path, env_path=base_path)
+        self.update_root(root)
         self.projections = projections or {}
         self.select = select or []
         self.exclude = exclude or []
@@ -794,6 +789,7 @@ class ViewDescriptor:
 
     def update_root(self, new_path: str) -> None:
         self.raw_root = new_path
+        # "$env" in the root is the environment of the view
         self.root = spack.config.canonicalize_path(
             new_path, default_wd=self.base, env_path=self.base
         )
@@ -1296,8 +1292,8 @@ class Environment:
         self._dev_specs = None
         #: Fingerprint of the lockfile on disk, None if there is none
         self._lockfile_fingerprint_on_disk: Optional[Tuple[Any, ...]] = None
-        #: Global configuration, with the scope and the path of this environment as the
-        #: environment scope and ``$env``
+        #: Copy of the global configuration, with the scope and the path of this environment as
+        #: the environment scope and ``$env``
         self._config: spack.config.Configuration
 
         # Load the manifest file contents into memory
@@ -1619,7 +1615,6 @@ class Environment:
             data,
             READER_CLS[CURRENT_LOCKFILE_VERSION],
             CURRENT_LOCKFILE_VERSION,
-            repo=None,
         )
 
     def destroy(self):
@@ -2026,7 +2021,6 @@ class Environment:
             CURRENT_LOCKFILE_VERSION,
             self._concrete_specs_dict(),
             self.concretized_roots,
-            repo=None,
         )
 
     @property
@@ -2643,13 +2637,7 @@ class Environment:
         return lockfile_dict
 
     def _read_included_envs(
-        self,
-        root_dirs: List[str],
-        data: Dict[str, Any],
-        reader,
-        lockfile_version: int,
-        *,
-        repo: Optional[spack.repo.RepoPath],
+        self, root_dirs: List[str], data: Dict[str, Any], reader, lockfile_version: int
     ) -> IncludedEnvironments:
         """Returns the included environments with the given root directories, with the specs
         parsed from their lockfile data.
@@ -2659,8 +2647,6 @@ class Environment:
             data: lockfile data of the included environments, keyed by root directory
             reader: reader for the lockfile format of ``data``
             lockfile_version: version of the lockfile format of ``data``
-            repo: repositories used to reconstruct the virtuals that the spec format of
-                ``reader`` omits, or None if it records them
         """
         roots: Dict[str, List[ConcretizedRootInfo]] = {}
         json_specs_by_hash: Dict[str, Any] = {}
@@ -2679,9 +2665,7 @@ class Environment:
             add_specs(env_dir, info)
 
         all_roots = [x for env_roots in roots.values() for x in env_roots]
-        specs_by_hash = self._read_roots(
-            reader, lockfile_version, json_specs_by_hash, all_roots, repo=repo
-        )
+        specs_by_hash = self._read_roots(reader, lockfile_version, json_specs_by_hash, all_roots)
         return IncludedEnvironments(root_dirs, data, roots, specs_by_hash)
 
     def _read_roots(
@@ -2690,20 +2674,14 @@ class Environment:
         lockfile_version: int,
         json_specs_by_hash: Dict[str, Any],
         roots: List[ConcretizedRootInfo],
-        *,
-        repo: Optional[spack.repo.RepoPath],
     ) -> Dict[str, Spec]:
         """Returns the concrete roots parsed from lockfile nodes, keyed by DAG hash. The hash of
         each root is updated to the DAG hash, for older lockfiles keyed by other hashes.
-
-        Args:
-            repo: repositories used to reconstruct the virtuals that the spec format of
-                ``reader`` omits, or None if it records them
         """
         if not roots:
             return {}
         first_seen, order = self._filter_specs(
-            reader, json_specs_by_hash, [x.hash for x in roots], lockfile_version, repo=repo
+            reader, json_specs_by_hash, [x.hash for x in roots], lockfile_version
         )
         for x, dag_hash in zip(roots, order):
             x.hash = dag_hash
@@ -2728,38 +2706,17 @@ class Environment:
                 msg += " You need to use a newer Spack version."
             raise SpackEnvironmentError(msg)
 
-        # Spec formats before v6 omit virtuals, reconstructed from this environment's repos
-        repo = None
-        if reader.SPEC_VERSION < 6:
-            repo = spack.repo.RepoPath.from_config(
-                self._config, cache=spack.caches.misc_cache(config=self._config)
-            )
-
         self.specs_by_hash = self._read_roots(
-            reader, current_lockfile_format, json_specs_by_hash, self.concretized_roots, repo=repo
+            reader, current_lockfile_format, json_specs_by_hash, self.concretized_roots
         )
         # Included data is ignored if the manifest does not include any environment
         root_dirs = self.included_envs.root_dirs
         data = d.get(lockfile_include_key, {}) if root_dirs else {}
         self.included_envs = self._read_included_envs(
-            root_dirs, data, reader, current_lockfile_format, repo=repo
+            root_dirs, data, reader, current_lockfile_format
         )
 
-    def _filter_specs(
-        self,
-        reader,
-        json_specs_by_hash,
-        order_concretized,
-        lockfile_version,
-        *,
-        repo: Optional[spack.repo.RepoPath],
-    ):
-        """Builds the specs of a lockfile.
-
-        Args:
-            repo: repositories used to reconstruct the virtuals that the spec format of
-                ``reader`` omits, or None if it records them
-        """
+    def _filter_specs(self, reader, json_specs_by_hash, order_concretized, lockfile_version):
         # Track specs by their lockfile key.  Currently, spack uses the finest
         # grained hash as the lockfile key, while older formats used the build
         # hash or a previous incarnation of the DAG hash (one that did not
@@ -2790,8 +2747,12 @@ class Environment:
                 _, bhash, _ = reader.extract_build_spec_info_from_node_dict(node_dict)
                 specs_by_hash[lockfile_key]._build_spec = specs_by_hash[bhash]
 
-        # The DAG is wired by hand above, so reconstruct what spec formats before v6 omit
-        if repo is not None:
+        # The DAG is wired by hand above, so reconstruct what spec formats before v6 omit, using
+        # the repositories of this environment
+        if reader.SPEC_VERSION < 6:
+            repo = spack.repo.RepoPath.from_config(
+                self._config, cache=spack.caches.misc_cache(config=self._config)
+            )
             spack.repo.reconstruct_virtuals(specs_by_hash.values(), repo=repo)
 
         # Lockfiles other than v2 and v3 are keyed by DAG hash
@@ -3629,7 +3590,7 @@ class EnvironmentManifestFile(collections.abc.Mapping):
         self.changed = False
 
         old_scope, self._env_config_scope = self._env_config_scope, None
-        # While the environment is active, the global configuration holds its scope
+        # While the environment is active, the global configuration contains its scope
         if old_scope is not None and spack.config.CONFIG.scopes.get(self.scope_name) is old_scope:
             spack.config.CONFIG.remove_scope(self.scope_name)
             self.prepare_config_scope()

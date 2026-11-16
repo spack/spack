@@ -2148,7 +2148,7 @@ def test_locations_self_referential_raise(mutable_config, locations):
         _ = spack.config._resolve_location_var("data")
 
 
-def test_configuration_copy_shares_scopes_not_their_list():
+def test_configuration_copy_has_its_own_scope_list():
     """Tests that a copy of a configuration has the same scopes, and that pushing or removing
     scopes in the copy leaves the original unchanged.
     """
