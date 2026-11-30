@@ -194,14 +194,14 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
     rebuild_push_group.add_argument(
         "--push",
         action="store_true",
-        dest="push_to_cache",
+        dest="push_binaries",
         default=True,
         help="Push the binary to the buildcache-destination. (default)",
     )
     rebuild_push_group.add_argument(
         "--no-push",
         action="store_false",
-        dest="push_to_cache",
+        dest="push_binaries",
         help="Do not push the binary to the buildcache-destination.",
     )
     rebuild.set_defaults(func=ci_rebuild, subparser=rebuild)
@@ -605,7 +605,7 @@ def ci_rebuild(args):
                 cdash_handler.copy_test_results(reports_dir, job_test_dir)
 
     if install_exit_code == 0:
-        if args.push_to_cache:
+        if args.push_binaries:
             # If the install succeeded, push it to the buildcache destination. Failure to push
             # will result in a non-zero exit code. Pushing is best-effort.
             for result in spack_ci.create_buildcache(
