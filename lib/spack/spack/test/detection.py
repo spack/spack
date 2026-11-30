@@ -254,6 +254,7 @@ def vs_state_json(tmp_path, monkeypatch, vs_root):
     return programdata
 
 
+@pytest.mark.only_windows("Test is for Windows specific behavior")
 @pytest.mark.parametrize(
     "find_paths,relative_path",
     [
@@ -269,6 +270,7 @@ def test_visual_studio_bundled_tool_paths(find_paths, relative_path, vs_root):
     assert paths == [str(vs_root / relative_path)]
 
 
+@pytest.mark.only_windows("Test is for Windows specific behavior")
 @pytest.mark.parametrize(
     "llvm_bin_dirs",
     [
@@ -295,6 +297,7 @@ def test_visual_studio_llvm_paths(llvm_bin_dirs, vs_root):
     assert win_os.VisualStudioLayout.find_llvm_paths() == expected
 
 
+@pytest.mark.only_windows("Test is for Windows specific behavior")
 def test_visual_studio_sdk_paths(vs_root, kit_root, vs_state_json):
     """Tests that the SDK bin and lib finders return the Windows Kits directories of the SDK
     version listed in the Visual Studio instance state.json."""
@@ -306,6 +309,7 @@ def test_visual_studio_sdk_paths(vs_root, kit_root, vs_state_json):
     assert set(win_os.VisualStudioLayout.find_sdk_lib_paths()) == expected_lib
 
 
+@pytest.mark.only_windows("Test is for Windows specific behavior")
 @pytest.mark.parametrize("unset_var", ["ProgramFiles(x86)", "ProgramData"])
 def test_visual_studio_sdk_paths_need_kits_and_state_json(
     unset_var, vs_root, kit_root, vs_state_json, monkeypatch
@@ -318,6 +322,7 @@ def test_visual_studio_sdk_paths_need_kits_and_state_json(
     assert win_os.VisualStudioLayout.find_sdk_lib_paths() == []
 
 
+@pytest.mark.only_windows("Test is for Windows specific behavior")
 @pytest.mark.parametrize("wdk_installed", [True, False], ids=["sdk-and-wdk", "sdk-only"])
 def test_windows_kit_wdk_paths(wdk_installed, kit_root):
     """Tests that, with ``WDKContentRoot`` unset, ``find_windows_driver_development_kit_paths``
