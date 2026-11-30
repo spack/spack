@@ -5,6 +5,7 @@
 
 import collections
 import contextlib
+import difflib
 import inspect
 import json
 import os
@@ -20,7 +21,7 @@ from typing import Any, Callable, Dict, Iterable, List, MutableMapping, Optional
 import spack.error
 from spack.util import tty
 from spack.util.lang import dedupe
-from spack.util.path import path_to_os_path, system_path_filter
+from spack.util.path import system_path_filter
 
 # List is invariant, so List[str] is not a subtype of List[Union[str, pathlib.PurePath]].
 # Sequence is covariant, but because str itself is a subtype of Sequence[str], we cannot exclude it
@@ -563,6 +564,10 @@ class SetPath(NameValueModifier):
         return shell_cmd.spack_set(self.name, str(self.value))
 
 
+def _normalize_path(path: str) -> str:
+    return str(pathlib.PurePath(path))
+
+
 class AppendPath(NamePathModifier):
     def execute(self, env: MutableMapping[str, str]):
         value = self.value
@@ -572,7 +577,7 @@ class AppendPath(NamePathModifier):
         tty.debug(f"AppendPath: {self.name}+{self.value}", level=3)
         environment_value = env.get(self.name, "")
         directories = environment_value.split(self.separator) if environment_value else []
-        directories.append(path_to_os_path(value).pop())
+        directories.append(_normalize_path(self.value))
         env[self.name] = self.separator.join(directories)
 
     def cache_command(self, shell: str = DEFAULT_SHELL):
@@ -594,7 +599,7 @@ class PrependPath(NamePathModifier):
         tty.debug(f"PrependPath: {self.name}+{self.value}", level=3)
         environment_value = env.get(self.name, "")
         directories = environment_value.split(self.separator) if environment_value else []
-        directories = [path_to_os_path(value).pop()] + directories
+        directories = [_normalize_path(value)] + directories
         env[self.name] = self.separator.join(directories)
 
     def cache_command(self, shell: str = DEFAULT_SHELL):
@@ -616,8 +621,8 @@ class RemoveFirstPath(NamePathModifier):
         tty.debug(f"RemoveFirstPath: {self.name}-{self.value}", level=3)
         environment_value = env.get(self.name, "")
         directories = environment_value.split(self.separator)
-        directories = [path_to_os_path(os.path.normpath(x) if x else x).pop() for x in directories]
-        val = path_to_os_path(value).pop()
+        directories = [_normalize_path(x) for x in directories]
+        val = _normalize_path(value)
         if val in directories:
             directories.remove(val)
         env[self.name] = self.separator.join(directories)
@@ -641,8 +646,8 @@ class RemoveLastPath(NamePathModifier):
         tty.debug(f"RemoveLastPath: {self.name}-{self.value}", level=3)
         environment_value = env.get(self.name, "")
         directories = environment_value.split(self.separator)[::-1]
-        directories = [path_to_os_path(os.path.normpath(x) if x else x).pop() for x in directories]
-        val = path_to_os_path(value).pop()
+        directories = [_normalize_path(x) for x in directories]
+        val = _normalize_path(value)
         if val in directories:
             directories.remove(val)
         env[self.name] = self.separator.join(directories[::-1])
@@ -664,14 +669,9 @@ class RemovePath(NamePathModifier):
             value = os.path.normpath(self.value)
 
         tty.debug(f"RemovePath: {self.name}-{self.value}", level=3)
-        environment_value = env.get(self.name, "")
-        directories = environment_value.split(self.separator)
-        directories = [
-            path_to_os_path(os.path.normpath(x) if x else x).pop()
-            for x in directories
-            if x != path_to_os_path(value).pop()
-        ]
-        env[self.name] = self.separator.join(directories)
+        value = _normalize_path(value)
+        directories = map(_normalize_path, env.get(self.name, "").split(self.separator))
+        env[self.name] = self.separator.join(x for x in directories if x != value)
 
     def cache_command(self, shell: str = DEFAULT_SHELL):
         value = self.value
@@ -688,9 +688,7 @@ class PruneDuplicatePaths(NameModifier):
         tty.debug(f"PruneDuplicatePaths: {self.name}", level=3)
         environment_value = env.get(self.name, "")
         directories = environment_value.split(self.separator) if environment_value else []
-        directories = prune_duplicate_paths(
-            [path_to_os_path(os.path.normpath(x) if x else x).pop() for x in directories]
-        )
+        directories = prune_duplicate_paths([_normalize_path(x) for x in directories])
         env[self.name] = self.separator.join(directories)
 
     def cache_command(self, shell: str = DEFAULT_SHELL):
@@ -1231,47 +1229,48 @@ class EnvironmentModifications:
                     before_list = list(dedupe(before_list))
                     after_list = list(dedupe(after_list))
                     # The reassembled cleaned entries
-                    value_before = sep.join(before_list)
                     value_after = sep.join(after_list)
 
-                # Paths that have been removed
-                remove_list = [ii for ii in before_list if ii not in after_list]
-                # Check that nothing has been added in the middle of
-                # before_list
-                remaining_list = [ii for ii in before_list if ii in after_list]
-                try:
-                    start = after_list.index(remaining_list[0])
-                    end = after_list.index(remaining_list[-1])
-                    search = sep.join(after_list[start : end + 1])
-                except IndexError:
-                    env.prepend_path(variable_name, value_after)
-                    continue
-
-                if search not in value_before:
-                    # We just need to set the variable to the new value
+                path_mods = _path_modifications(variable_name, before_list, after_list, sep)
+                if path_mods is None:
                     env.prepend_path(variable_name, value_after)
                 else:
-                    try:
-                        prepend_list = after_list[:start]
-                        prepend_list.reverse()  # Preserve order after prepend
-                    except KeyError:
-                        prepend_list = []
-                    try:
-                        append_list = after_list[end + 1 :]
-                    except KeyError:
-                        append_list = []
-
-                    for item in remove_list:
-                        env.remove_path(variable_name, item)
-                    for item in append_list:
-                        env.append_path(variable_name, item)
-                    for item in prepend_list:
-                        env.prepend_path(variable_name, item)
+                    env.extend(path_mods)
             else:
                 # We just need to set the variable to the new value
                 env.set(variable_name, value_after)
 
         return env
+
+
+def _path_modifications(
+    name: str, before: List[str], after: List[str], separator: str
+) -> Optional[EnvironmentModifications]:
+    """Returns the modifications turning ``before`` into ``after`` around their longest common
+    run of entries, or None if applying them to ``before`` would not give ``after``.
+    """
+    before_keys = [_normalize_path(x) for x in before]
+    after_keys = [_normalize_path(x) for x in after]
+    start, after_start, size = difflib.SequenceMatcher(
+        None, before_keys, after_keys, autojunk=False
+    ).find_longest_match(0, len(before), 0, len(after))
+    if size == 0:
+        # Nothing is kept: every entry of after is added in front
+        after_start = len(after)
+    end, after_end = start + size, after_start + size
+
+    # RemovePath removes every copy of an entry, including those in the kept run
+    if not set(before_keys[start:end]).isdisjoint(before_keys[:start] + before_keys[end:]):
+        return None
+
+    mods = EnvironmentModifications()
+    for entry in dedupe(before[:start] + before[end:], key=_normalize_path):
+        mods.remove_path(name, entry, separator=separator)
+    for entry in after[after_end:]:
+        mods.append_path(name, entry, separator=separator)
+    for entry in reversed(after[:after_start]):
+        mods.prepend_path(name, entry, separator=separator)
+    return mods
 
 
 def _set_or_unset_not_first(
