@@ -2408,7 +2408,6 @@ class SpackSolverSetup:
                 self.gen.fact(fn.hash_attr(h, *pred.args))
             self.gen.newline()
 
-        # The container holds each node of the explicit DAGs once: declare its version and OS
         for spec in self.reusable_and_possible.values():
             provenance = Provenance.INSTALLED
             if isinstance(spec.version, vn.GitVersion):
