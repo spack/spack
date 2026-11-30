@@ -22,6 +22,7 @@ from typing import (
     NamedTuple,
     Optional,
     Set,
+    Tuple,
     Union,
 )
 
@@ -31,6 +32,7 @@ import spack.error
 import spack.oci.image
 import spack.resource
 import spack.spec
+import spack.util.compression
 import spack.util.crypto
 import spack.util.lang
 import spack.util.lock
@@ -1351,6 +1353,12 @@ class ChecksumResult(NamedTuple):
     hashes: Dict[StandardVersion, str]
     #: error message, for each version whose archive could not be fetched or inspected
     failures: Dict[StandardVersion, str]
+    #: error message, for each version whose archive is an invalid tarball
+    invalid_tarballs: Dict[StandardVersion, str]
+
+
+#: The checksum of an archive, and why it is an invalid tarball, if it is one
+_FetchResult = Tuple[str, Optional[str]]
 
 
 def get_checksums_for_versions(
@@ -1361,6 +1369,7 @@ def get_checksums_for_versions(
     keep_stage: bool = False,
     concurrency: Optional[int] = None,
     fetch_options: Optional[Dict[str, str]] = None,
+    validate_tarballs: bool = False,
     config: spack.config.Configuration,
 ) -> ChecksumResult:
     """Computes the checksums for each version passed in input, and returns the results.
@@ -1379,6 +1388,8 @@ def get_checksums_for_versions(
         batch: whether to ask user how many versions to fetch (false) or fetch all versions (true)
         fetch_options: options used for the fetcher (such as timeout or cookies)
         concurrency: maximum number of workers to use for retrieving archives
+        validate_tarballs: whether to also validate every archive with
+            :py:func:`spack.util.compression.ensure_valid_tarball`
         config: configuration for the stages the archives are fetched into
 
     Returns:
@@ -1390,6 +1401,15 @@ def get_checksums_for_versions(
 
     version_hashes: Dict[StandardVersion, str] = {}
     failures: Dict[StandardVersion, str] = {}
+    invalid_tarballs: Dict[StandardVersion, str] = {}
+
+    def record(version: StandardVersion, result: Union[_FetchResult, Exception]) -> None:
+        if isinstance(result, Exception):
+            failures[version] = str(result)
+            return
+        version_hashes[version], invalid = result
+        if invalid is not None:
+            invalid_tarballs[version] = invalid
 
     # Don't spawn 16 processes when we need to fetch 2 urls
     if concurrency is not None:
@@ -1403,35 +1423,40 @@ def get_checksums_for_versions(
     if first_stage_function is not None:
         (url, version), search_arguments = search_arguments[0], search_arguments[1:]
         result = _fetch_and_checksum(
-            url, fetch_options, keep_stage, first_stage_function, config=config
+            url,
+            fetch_options,
+            keep_stage,
+            first_stage_function,
+            validate=validate_tarballs,
+            config=config,
         )
-        if isinstance(result, Exception):
-            failures[version] = str(result)
-        else:
-            version_hashes[version] = result
+        record(version, result)
 
     with spack.util.parallel.make_concurrent_executor(concurrency) as executor:
         results = [
             (
                 version,
                 executor.submit(
-                    _fetch_and_checksum, url, fetch_options, keep_stage, config=config
+                    _fetch_and_checksum,
+                    url,
+                    fetch_options,
+                    keep_stage,
+                    validate=validate_tarballs,
+                    config=config,
                 ),
             )
             for url, version in search_arguments
         ]
 
         for version, future in results:
-            result = future.result()
-            if isinstance(result, Exception):
-                failures[version] = str(result)
-            else:
-                version_hashes[version] = result
+            record(version, future.result())
 
     num_hash = len(version_hashes)
     tty.debug(f"Checksummed {num_hash} version{'' if num_hash == 1 else 's'} of {package_name}:")
 
-    return ChecksumResult(hashes=version_hashes, failures=failures)
+    return ChecksumResult(
+        hashes=version_hashes, failures=failures, invalid_tarballs=invalid_tarballs
+    )
 
 
 def _fetch_and_checksum(
@@ -1440,8 +1465,9 @@ def _fetch_and_checksum(
     keep_stage: bool,
     action_fn: Optional[Callable[[str, str], None]] = None,
     *,
+    validate: bool = False,
     config: spack.config.Configuration,
-) -> Union[str, Exception]:
+) -> Union[_FetchResult, Exception]:
     try:
         with stage_from_config(
             fs.URLFetchStrategy(url=url, fetch_options=options), keep=keep_stage, config=config
@@ -1457,7 +1483,14 @@ def _fetch_and_checksum(
 
             # Checksum the archive and add it to the list
             checksum = spack.util.crypto.checksum(hashlib.sha256, archive)
-        return checksum
+
+            invalid = None
+            if validate:
+                try:
+                    spack.util.compression.ensure_valid_tarball(archive)
+                except spack.util.compression.InvalidTarballError as e:
+                    invalid = str(e)
+        return checksum, invalid
     except Exception as e:
         return Exception(str(e))
 

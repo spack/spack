@@ -2049,7 +2049,7 @@ def fetch_versions_match(monkeypatch):
     def get_checksums_for_versions(url_by_version, package_name, **kwargs):
         pkg_cls = spack.repo.PATH.get_pkg_class(package_name)
         hashes = {v: pkg_cls.versions[v]["sha256"] for v in url_by_version}
-        return spack.stage.ChecksumResult(hashes=hashes, failures={})
+        return spack.stage.ChecksumResult(hashes=hashes, failures={}, invalid_tarballs={})
 
     monkeypatch.setattr(spack.stage, "get_checksums_for_versions", get_checksums_for_versions)
 
@@ -2063,7 +2063,7 @@ def fetch_versions_invalid(monkeypatch):
             v: "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890"
             for v in url_by_version
         }
-        return spack.stage.ChecksumResult(hashes=hashes, failures={})
+        return spack.stage.ChecksumResult(hashes=hashes, failures={}, invalid_tarballs={})
 
     monkeypatch.setattr(spack.stage, "get_checksums_for_versions", get_checksums_for_versions)
 
@@ -2096,6 +2096,31 @@ def test_ci_validate_standard_versions_invalid(
     out, err = capfd.readouterr()
     for version in versions:
         assert f"Invalid checksum found diff-test@{version}" in err
+
+
+def test_ci_validate_standard_versions_invalid_tarball(
+    capfd, mock_packages, fetch_url_exists, fetch_versions_match, monkeypatch
+):
+    """A tarball with the right checksum fails if untar rejects it."""
+    matching_checksums = spack.stage.get_checksums_for_versions
+
+    def get_checksums_for_versions(url_by_version, package_name, **kwargs):
+        assert kwargs["validate_tarballs"]
+        invalid = {spack.version.Version("2.1.5"): "data after the end-of-archive marker"}
+        result = matching_checksums(url_by_version, package_name, **kwargs)
+        return result._replace(invalid_tarballs=invalid)
+
+    monkeypatch.setattr(spack.stage, "get_checksums_for_versions", get_checksums_for_versions)
+    spec = spack.spec.Spec("diff-test")
+    pkg = mock_packages.get_pkg_class(spec.name)(spec)
+    versions = [spack.version.Version("2.1.4"), spack.version.Version("2.1.5")]
+
+    assert spack.cmd.ci.validate_standard_versions(pkg, versions) is False
+
+    out, err = capfd.readouterr()
+    assert "Validated diff-test@2.1.4" in out
+    assert "Invalid tarball found diff-test@2.1.5" in err
+    assert "data after the end-of-archive marker" in err
 
 
 @pytest.mark.parametrize("versions", [["2.1.4"], ["2.1.4", "2.1.5"]])
@@ -2336,7 +2361,7 @@ def test_ci_validate_standard_versions_fetch_failure(
 
     def get_checksums_for_versions(url_by_version, package_name, **kwargs):
         failures = {v: "GET returned 503" for v in url_by_version}
-        return spack.stage.ChecksumResult(hashes={}, failures=failures)
+        return spack.stage.ChecksumResult(hashes={}, failures=failures, invalid_tarballs={})
 
     monkeypatch.setattr(spack.stage, "get_checksums_for_versions", get_checksums_for_versions)
     spec = spack.spec.Spec("diff-test")

@@ -765,7 +765,11 @@ def validate_standard_versions(
             url_dict[version] = url
 
     result = spack.stage.get_checksums_for_versions(
-        url_dict, pkg.name, fetch_options=pkg.fetch_options, config=cfg.CONFIG
+        url_dict,
+        pkg.name,
+        fetch_options=pkg.fetch_options,
+        validate_tarballs=True,
+        config=cfg.CONFIG,
     )
 
     for version, error in result.failures.items():
@@ -778,6 +782,14 @@ def validate_standard_versions(
                 f"Invalid checksum found {pkg.name}@{version}\n"
                 f"    [package.py] {pkg.versions[version]['sha256']}\n"
                 f"    [Downloaded] {sha}"
+            )
+            valid_checksums = False
+        # Spack does not extract archives of versions with expand=False
+        elif version in result.invalid_tarballs and pkg.versions[version].get("expand", True):
+            tty.error(
+                f"Invalid tarball found {pkg.name}@{version}\n"
+                f"    {result.invalid_tarballs[version]}\n"
+                f"    [URL] {url_dict[version]}"
             )
             valid_checksums = False
         else:
