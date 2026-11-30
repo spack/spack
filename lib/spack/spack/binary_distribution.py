@@ -2476,7 +2476,7 @@ def try_direct_fetch(spec: spack.spec.Spec) -> List[MirrorMetadata]:
         for layout_version in mirror.supported_layout_versions:
             # layout_version could eventually come from the mirror config
             cache_class = get_url_buildcache_class(layout_version=layout_version)
-            cache_entry = cache_class(mirror.fetch_url, spec)
+            cache_entry = cache_class(mirror.fetch_url, spec, allow_unsigned=not mirror.signed)
 
             try:
                 spec_dict = cache_entry.fetch_metadata()

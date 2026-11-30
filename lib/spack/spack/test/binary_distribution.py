@@ -224,6 +224,33 @@ def test_built_spec_cache(install_mockery, tmp_path: pathlib.Path):
         assert results[0].url == url_util.path_to_file_url(str(tmp_path))
 
 
+@pytest.mark.parametrize(
+    "mirror_flags,found", [(["--unsigned"], True), ([], False)], ids=["unsigned", "signed"]
+)
+def test_direct_fetch_unsigned_spec(mirror_flags, found, install_mockery, tmp_path):
+    """Without an index, an unsigned binary is found only on a mirror configured as unsigned."""
+    install_cmd("--fake", "--no-cache", "corge")
+    buildcache_cmd("push", "--unsigned", str(tmp_path), "corge")
+    mirror_cmd("add", "--type", "binary", *mirror_flags, "test-mirror", str(tmp_path))
+
+    spec = spack.concretize.concretize_one("corge")
+    results = spack.binary_distribution.get_mirrors_for_spec(spec, index_only=False)
+    expected = [url_util.path_to_file_url(str(tmp_path))] if found else []
+    assert [r.url for r in results] == expected
+
+
+def test_direct_fetch_signed_spec(mock_gnupghome, install_mockery, tmp_path):
+    """Without an index, a binary signed with a trusted key is found on a signed mirror."""
+    spack.util.gpg.create(name="test-key", email="fake@test.key", expires="0", comment=None)
+    install_cmd("--fake", "--no-cache", "corge")
+    buildcache_cmd("push", "--signed", str(tmp_path), "corge")
+    mirror_cmd("add", "--type", "binary", "--signed", "test-mirror", str(tmp_path))
+
+    spec = spack.concretize.concretize_one("corge")
+    results = spack.binary_distribution.get_mirrors_for_spec(spec, index_only=False)
+    assert [r.url for r in results] == [url_util.path_to_file_url(str(tmp_path))]
+
+
 @pytest.mark.usefixtures("config")
 def test_download_tarball_reports_signature_verification_failure(
     monkeypatch, mock_packages, capfd
