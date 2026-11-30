@@ -565,15 +565,13 @@ class SetPath(NameValueModifier):
 
 
 def _normalize_path(path: str) -> str:
+    if not path:
+        return path
     return str(pathlib.PurePath(path))
 
 
 class AppendPath(NamePathModifier):
     def execute(self, env: MutableMapping[str, str]):
-        value = self.value
-        if self.value:
-            value = os.path.normpath(self.value)
-
         tty.debug(f"AppendPath: {self.name}+{self.value}", level=3)
         environment_value = env.get(self.name, "")
         directories = environment_value.split(self.separator) if environment_value else []
@@ -581,105 +579,69 @@ class AppendPath(NamePathModifier):
         env[self.name] = self.separator.join(directories)
 
     def cache_command(self, shell: str = DEFAULT_SHELL):
-        value = self.value
-        if self.value:
-            value = os.path.normpath(self.value)
-
         shell_cmd = ShellCmdString(shell, self.separator)
-        value = path_to_os_path(value).pop()
+        value = _normalize_path(self.value)
         return shell_cmd.spack_append(self.name, value)
 
 
 class PrependPath(NamePathModifier):
     def execute(self, env: MutableMapping[str, str]):
-        value = self.value
-        if self.value:
-            value = os.path.normpath(self.value)
-
         tty.debug(f"PrependPath: {self.name}+{self.value}", level=3)
         environment_value = env.get(self.name, "")
         directories = environment_value.split(self.separator) if environment_value else []
-        directories = [_normalize_path(value)] + directories
+        directories = [_normalize_path(self.value)] + directories
         env[self.name] = self.separator.join(directories)
 
     def cache_command(self, shell: str = DEFAULT_SHELL):
-        value = self.value
-        if self.value:
-            value = os.path.normpath(self.value)
-
         shell_cmd = ShellCmdString(shell, self.separator)
-        value = path_to_os_path(value).pop()
+        value = _normalize_path(self.value)
         return shell_cmd.spack_prepend(self.name, value)
 
 
 class RemoveFirstPath(NamePathModifier):
     def execute(self, env: MutableMapping[str, str]):
-        value = self.value
-        if self.value:
-            value = os.path.normpath(self.value)
-
         tty.debug(f"RemoveFirstPath: {self.name}-{self.value}", level=3)
         environment_value = env.get(self.name, "")
         directories = environment_value.split(self.separator)
         directories = [_normalize_path(x) for x in directories]
-        val = _normalize_path(value)
+        val = _normalize_path(self.value)
         if val in directories:
             directories.remove(val)
         env[self.name] = self.separator.join(directories)
 
     def cache_command(self, shell: str = DEFAULT_SHELL):
-        value = self.value
-        if self.value:
-            value = os.path.normpath(self.value)
-
         shell_cmd = ShellCmdString(shell, self.separator)
-        value = path_to_os_path(value).pop()
+        value = _normalize_path(self.value)
         return shell_cmd.spack_remove_first(self.name, value)
 
 
 class RemoveLastPath(NamePathModifier):
     def execute(self, env: MutableMapping[str, str]):
-        value = self.value
-        if self.value:
-            value = os.path.normpath(self.value)
-
         tty.debug(f"RemoveLastPath: {self.name}-{self.value}", level=3)
         environment_value = env.get(self.name, "")
         directories = environment_value.split(self.separator)[::-1]
         directories = [_normalize_path(x) for x in directories]
-        val = _normalize_path(value)
+        val = _normalize_path(self.value)
         if val in directories:
             directories.remove(val)
         env[self.name] = self.separator.join(directories[::-1])
 
     def cache_command(self, shell: str = DEFAULT_SHELL):
-        value = self.value
-        if self.value:
-            value = os.path.normpath(self.value)
-
         shell_cmd = ShellCmdString(shell, self.separator)
-        value = path_to_os_path(value).pop()
+        value = _normalize_path(self.value)
         return shell_cmd.spack_remove_last(self.name, value)
 
 
 class RemovePath(NamePathModifier):
     def execute(self, env: MutableMapping[str, str]):
-        value = self.value
-        if self.value:
-            value = os.path.normpath(self.value)
-
         tty.debug(f"RemovePath: {self.name}-{self.value}", level=3)
-        value = _normalize_path(value)
+        value = _normalize_path(self.value)
         directories = map(_normalize_path, env.get(self.name, "").split(self.separator))
         env[self.name] = self.separator.join(x for x in directories if x != value)
 
     def cache_command(self, shell: str = DEFAULT_SHELL):
-        value = self.value
-        if self.value:
-            value = os.path.normpath(self.value)
-
         shell_cmd = ShellCmdString(shell, self.separator)
-        value = path_to_os_path(value).pop()
+        value = _normalize_path(self.value)
         return shell_cmd.spack_remove_value(self.name, value)
 
 
