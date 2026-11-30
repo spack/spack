@@ -733,7 +733,8 @@ def test_mirror_add_set_autopush(mutable_config: Configuration):
     assert mutable_config.get("mirrors:example") == {"url": "http://example.com", "autopush": True}
     mirror("remove", "example")
 
-    # Toggling autopush on a mirror with the long form keeps fail_on_error
+
+def test_mirror_set_autopush_keeps_fail_on_error(mutable_config: Configuration):
     mutable_config.set(
         "mirrors:example",
         {"url": "http://example.com", "autopush": {"enable": True, "fail_on_error": False}},
@@ -748,7 +749,6 @@ def test_mirror_add_set_autopush(mutable_config: Configuration):
         "url": "http://example.com",
         "autopush": {"enable": True, "fail_on_error": False},
     }
-    mirror("remove", "example")
 
 
 @pytest.mark.require_provenance
