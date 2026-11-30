@@ -606,11 +606,32 @@ def test_sourcing_file_with_spaces(tmp_path):
 )
 def test_from_environment_diff_reproduces_script(before, after):
     """Tests that the modifications computed from sourcing a vendor script, applied to the value
-    before sourcing, give the value the script produced, instead of a value containing the
-    previous one twice.
+    before sourcing, give the value the script produced.
     """
     expected = make_pathlist(after)
     env = {"PATH_LIST": make_pathlist(before)}
+    EnvironmentModifications.from_environment_diff(
+        env, {"PATH_LIST": expected}
+    ).apply_modifications(env)
+    assert env["PATH_LIST"] == expected
+
+
+@pytest.mark.not_on_windows("Backslash is a path separator on Windows")
+@pytest.mark.parametrize(
+    "before,after",
+    [
+        # The script prepends a directory with a backslash in its name
+        (["/opt/c"], ["/opt/x\\y", "/opt/c"]),
+        # The script removes a directory whose name differs from a kept one only by a backslash
+        (["/opt/a\\b", "/opt/a/b"], ["/opt/a\\b"]),
+    ],
+)
+def test_from_environment_diff_keeps_backslashes(before, after):
+    """Tests that a backslash in an entry of a path variable is kept as part of the name on
+    POSIX systems, where it is a valid file name character.
+    """
+    expected = ":".join(after)
+    env = {"PATH_LIST": ":".join(before)}
     EnvironmentModifications.from_environment_diff(
         env, {"PATH_LIST": expected}
     ).apply_modifications(env)

@@ -21,7 +21,7 @@ from typing import Any, Callable, Dict, Iterable, List, MutableMapping, Optional
 import spack.error
 from spack.util import tty
 from spack.util.lang import dedupe
-from spack.util.path import path_to_os_path, system_path_filter
+from spack.util.path import system_path_filter
 
 # List is invariant, so List[str] is not a subtype of List[Union[str, pathlib.PurePath]].
 # Sequence is covariant, but because str itself is a subtype of Sequence[str], we cannot exclude it
@@ -406,12 +406,16 @@ class SetPath(NameValueModifier):
         env[self.name] = self.value
 
 
+def _normalize_path(path: str) -> str:
+    return str(pathlib.PurePath(path))
+
+
 class AppendPath(NamePathModifier):
     def execute(self, env: MutableMapping[str, str]):
         tty.debug(f"AppendPath: {self.name}+{self.value}", level=3)
         environment_value = env.get(self.name, "")
         directories = environment_value.split(self.separator) if environment_value else []
-        directories.append(path_to_os_path(os.path.normpath(self.value)).pop())
+        directories.append(_normalize_path(self.value))
         env[self.name] = self.separator.join(directories)
 
 
@@ -420,7 +424,7 @@ class PrependPath(NamePathModifier):
         tty.debug(f"PrependPath: {self.name}+{self.value}", level=3)
         environment_value = env.get(self.name, "")
         directories = environment_value.split(self.separator) if environment_value else []
-        directories = [path_to_os_path(os.path.normpath(self.value)).pop()] + directories
+        directories = [_normalize_path(self.value)] + directories
         env[self.name] = self.separator.join(directories)
 
 
@@ -429,8 +433,8 @@ class RemoveFirstPath(NamePathModifier):
         tty.debug(f"RemoveFirstPath: {self.name}-{self.value}", level=3)
         environment_value = env.get(self.name, "")
         directories = environment_value.split(self.separator)
-        directories = [path_to_os_path(os.path.normpath(x)).pop() for x in directories]
-        val = path_to_os_path(os.path.normpath(self.value)).pop()
+        directories = [_normalize_path(x) for x in directories]
+        val = _normalize_path(self.value)
         if val in directories:
             directories.remove(val)
         env[self.name] = self.separator.join(directories)
@@ -441,15 +445,11 @@ class RemoveLastPath(NamePathModifier):
         tty.debug(f"RemoveLastPath: {self.name}-{self.value}", level=3)
         environment_value = env.get(self.name, "")
         directories = environment_value.split(self.separator)[::-1]
-        directories = [path_to_os_path(os.path.normpath(x)).pop() for x in directories]
-        val = path_to_os_path(os.path.normpath(self.value)).pop()
+        directories = [_normalize_path(x) for x in directories]
+        val = _normalize_path(self.value)
         if val in directories:
             directories.remove(val)
         env[self.name] = self.separator.join(directories[::-1])
-
-
-def _normalize_path(path: str) -> str:
-    return path_to_os_path(os.path.normpath(path)).pop()
 
 
 class RemovePath(NamePathModifier):
@@ -465,9 +465,7 @@ class DeprioritizeSystemPaths(NameModifier):
         tty.debug(f"DeprioritizeSystemPaths: {self.name}", level=3)
         environment_value = env.get(self.name, "")
         directories = environment_value.split(self.separator) if environment_value else []
-        directories = deprioritize_system_paths(
-            [path_to_os_path(os.path.normpath(x)).pop() for x in directories]
-        )
+        directories = deprioritize_system_paths([_normalize_path(x) for x in directories])
         env[self.name] = self.separator.join(directories)
 
 
@@ -476,9 +474,7 @@ class PruneDuplicatePaths(NameModifier):
         tty.debug(f"PruneDuplicatePaths: {self.name}", level=3)
         environment_value = env.get(self.name, "")
         directories = environment_value.split(self.separator) if environment_value else []
-        directories = prune_duplicate_paths(
-            [path_to_os_path(os.path.normpath(x)).pop() for x in directories]
-        )
+        directories = prune_duplicate_paths([_normalize_path(x) for x in directories])
         env[self.name] = self.separator.join(directories)
 
 
@@ -1024,7 +1020,7 @@ def _path_modifications(
     name: str, before: List[str], after: List[str], separator: str
 ) -> Optional[EnvironmentModifications]:
     """Returns the modifications turning ``before`` into ``after`` around their longest common
-    run of entries, or None if they cannot do it exactly.
+    run of entries, or None if applying them to ``before`` would not give ``after``.
     """
     before_keys = [_normalize_path(x) for x in before]
     after_keys = [_normalize_path(x) for x in after]
