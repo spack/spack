@@ -410,7 +410,6 @@ To print a warning instead and keep the installed package, use the long form of 
           fail_on_error: false
 
 This can be useful in CI, where a temporarily unavailable build cache should not fail the build.
-For a mirror configured this way, ``spack mirror set --autopush`` and ``--no-autopush`` toggle ``enable`` and keep ``fail_on_error`` unchanged.
 
 .. index::
    single: buildcache; OCI registries
