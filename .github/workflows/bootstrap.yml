@@ -191,6 +191,8 @@ jobs:
           tree $env:userprofile/.spack/bootstrap/store/
 
   dev-bootstrap:
+    # Disabled until the developer-tools binaries have no deprecated dependencies
+    if: false
     runs-on: ubuntu-latest
     container: registry.access.redhat.com/ubi8/ubi
     steps:
