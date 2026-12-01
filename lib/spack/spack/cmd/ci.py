@@ -48,12 +48,6 @@ def deindent(desc):
     return desc.replace("    ", "")
 
 
-def unicode_escape(path: str) -> str:
-    """Returns transformed path with any unicode
-    characters replaced with their corresponding escapes"""
-    return path.encode("unicode-escape").decode("utf-8")
-
-
 def setup_parser(subparser: argparse.ArgumentParser) -> None:
     setattr(setup_parser, "parser", subparser)
     subparsers = subparser.add_subparsers(help="CI sub-commands")
@@ -509,8 +503,6 @@ def ci_rebuild(args):
         root_install_args.extend(cdash_handler.args())
 
     commands = [
-        # apparently there's a race when spack bootstraps? do it up front once
-        [SPACK_COMMAND, "-e", unicode_escape(env.path), "bootstrap", "now"],
         spack_cmd + deps_install_args + [slash_hash],
         spack_cmd + root_install_args + [slash_hash],
     ]
