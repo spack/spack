@@ -622,11 +622,7 @@ def test_filter_file_restores_original_on_error(tmp_path: pathlib.Path):
             r"C:\\Program Files\\VS\\2022\\MSVC\\14.44\\cl.exe",
             r"hello C:\Program Files\VS\2022\MSVC\14.44\cl.exe",
         ),
-        (
-            r"(hello) world",
-            r"\1 " + r"C:\\VS\\14.44\\cl.exe",
-            r"hello C:\VS\14.44\cl.exe",
-        ),
+        (r"(hello) world", r"\1 " + r"C:\\VS\\14.44\\cl.exe", r"hello C:\VS\14.44\cl.exe"),
     ],
 )
 def test_filter_file_replacement_escapes(tmp_path: pathlib.Path, regex, repl, expected):
