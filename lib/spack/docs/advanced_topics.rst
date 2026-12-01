@@ -56,12 +56,12 @@ Support for additional SBOM formats will be added in future releases.
 Package URL
 -----------
 
-A package URL (or PURL) is created for each SBOM entry suitable for submission to most vulnerability databases. It follows
-the standard format set by `ECMA-427 https://packageurl.org/docs/purl/specification-folder` with the schema name `spack`.
-The format is `pkg:spack/NAMESPACE/PKG@VERSION?daghash=HASH`. For example, installing `m4@1.4.21` into the `builtin` namespace
-could give
+A package URL (or PURL) is created for each SBOM entry suitable for submission to most vulnerability databases.
+It follows the standard format set by `ECMA-427 https://packageurl.org/docs/purl/specification-folder` with the schema name `spack`.
+The format is `pkg:spack/NAMESPACE/PKG@VERSION?daghash=HASH`.
+For example, installing `m4@1.4.21` into the `builtin` namespace could give
 
-.. code-block::
+.. code-block:: console
 	
 	pkg:spack/builtin/m4@1.4.21?daghash=4qdsfmgn5hzu4fbg7l5whn3nm5uompg3
 

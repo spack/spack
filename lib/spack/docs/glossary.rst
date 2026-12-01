@@ -494,4 +494,5 @@ For an alphabetic list of every documented keyword and environment variable, see
 
    Package URL
    PURL
-      A description of a package suitable for submission to a software vulnerability database. It is stored alongside the :term:`SBOM` in a URI/URL format.
+      A description of a package suitable for submission to a software vulnerability database.
+      It is stored alongside the :term:`SBOM` in a URI/URL format.
