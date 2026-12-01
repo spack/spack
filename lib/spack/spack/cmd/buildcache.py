@@ -31,7 +31,6 @@ import spack.util.timer as timer_mod
 import spack.util.web as web_util
 from spack import traverse
 from spack.active_environment import active_environment
-from spack.binary_distribution import BINARY_INDEX
 from spack.cmd import display_specs
 from spack.cmd.common import arguments
 from spack.spec import Spec, save_dependency_specfiles
@@ -1039,7 +1038,7 @@ def update_view(
     # local cache.
     index_exists = True
     try:
-        BINARY_INDEX._fetch_and_cache_index(mirror_metadata)
+        spack.binary_distribution.BINARY_INDEX._fetch_and_cache_index(mirror_metadata)
     except spack.binary_distribution.BuildcacheIndexNotExists:
         index_exists = False
 
@@ -1110,10 +1109,11 @@ def check_index_fn(args):
         spack.binary_distribution.CURRENT_BUILD_CACHE_LAYOUT_VERSION,
         args.name or mirror.fetch_view,
     )
+    binary_index = spack.binary_distribution.BINARY_INDEX
     index_exists = True
     missing_index_blob = False
     try:
-        BINARY_INDEX._fetch_and_cache_index(mirror_metadata, force=True)
+        binary_index._fetch_and_cache_index(mirror_metadata, force=True)
     except spack.binary_distribution.BuildcacheIndexNotExists:
         index_exists = False
     except spack.binary_distribution.FetchIndexError:
@@ -1138,9 +1138,9 @@ def check_index_fn(args):
         if "manifests" in verify and index_exists:
             # Read the index file
             db = spack.binary_distribution.BuildCacheDatabase(tmpdir)
-            cache_entry = BINARY_INDEX._local_index_cache[str(mirror_metadata)]
+            cache_entry = binary_index._local_index_cache[str(mirror_metadata)]
             cache_key = cache_entry["index_path"]
-            with BINARY_INDEX._index_file_cache.read_transaction(cache_key) as f:
+            with binary_index._index_file_cache.read_transaction(cache_key) as f:
                 if f is not None:
                     db._read_from_stream(f)
 
