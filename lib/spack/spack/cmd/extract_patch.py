@@ -1,0 +1,390 @@
+# Copyright Spack Project Developers. See COPYRIGHT file for details.
+#
+# SPDX-License-Identifier: (Apache-2.0 OR MIT)
+
+import argparse
+import os
+import re
+import subprocess
+from typing import Optional, Tuple
+
+import spack.cmd
+import spack.config
+import spack.environment as ev
+import spack.repo
+import spack.spec
+import spack.version
+from spack.error import SpackError
+from spack.util import tty
+
+description = "extract a patch from a developed package"
+section = "environments"
+level = "long"
+
+
+def setup_parser(subparser: argparse.ArgumentParser) -> None:
+    subparser.add_argument(
+        "package",
+        help="name of the developed package to extract patch from"
+    )
+    subparser.add_argument(
+        "-o", "--output",
+        help="output patch filename (default: <package>-<sha>.patch)"
+    )
+    subparser.add_argument(
+        "--no-update-package",
+        action="store_true",
+        help="don't update package.py with patch directive"
+    )
+
+
+def _get_git_info(src_path: str) -> Tuple[Optional[str], Optional[str], bool]:
+    """
+    Get git information from the source directory.
+
+    Returns:
+        Tuple of (current_commit_sha, uncommitted_changes_sha, has_uncommitted)
+    """
+    if not os.path.exists(os.path.join(src_path, ".git")):
+        return None, None, False
+
+    try:
+        # Get current commit SHA
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=src_path,
+            capture_output=True,
+            text=True,
+            check=True
+        )
+        current_sha = result.stdout.strip()[:8]  # Short SHA
+
+        # Check if there are uncommitted changes
+        result = subprocess.run(
+            ["git", "diff", "HEAD"],
+            cwd=src_path,
+            capture_output=True,
+            text=True,
+            check=True
+        )
+        has_uncommitted = bool(result.stdout.strip())
+
+        # Get SHA of uncommitted changes if any
+        uncommitted_sha = None
+        if has_uncommitted:
+            # Create a hash of the diff for naming
+            import hashlib
+            uncommitted_sha = hashlib.sha256(result.stdout.encode()).hexdigest()[:8]
+
+        return current_sha, uncommitted_sha, has_uncommitted
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return None, None, False
+
+
+def _generate_patch(src_path: str, output_path: str) -> bool:
+    """
+    Generate a patch file from git diff.
+
+    Returns:
+        True if patch was generated, False if no changes to patch
+    """
+    if not os.path.exists(os.path.join(src_path, ".git")):
+        raise SpackError(
+            f"Source directory {src_path} is not a git repository. "
+            "extract-patch currently only works with git-based packages."
+        )
+
+    try:
+        # Get the git diff
+        result = subprocess.run(
+            ["git", "diff", "HEAD"],
+            cwd=src_path,
+            capture_output=True,
+            text=True,
+            check=True
+        )
+
+        diff_content = result.stdout
+        if not diff_content.strip():
+            return False
+
+        # Write the patch file
+        with open(output_path, "w") as f:
+            f.write(diff_content)
+
+        return True
+    except subprocess.CalledProcessError as e:
+        raise SpackError(f"Failed to generate patch: {e}")
+
+
+def _infer_version_for_patch(
+    pkg_cls,
+    src_path: str,
+    concretized_spec: Optional[spack.spec.Spec]
+) -> Tuple[str, str, Optional[str]]:
+    """
+    Infer which version(s) this patch should apply to.
+
+    Returns:
+        Tuple of (version_string, when_clause, new_commit_sha)
+        e.g., ("1.2.3.1", "@1.2.3.1", "abc123...") or ("develop", "@develop", None)
+        new_commit_sha is only set when we need to create a new version entry
+    """
+    # Check if the PACKAGE is git-based (not just if source dir has .git)
+    is_git_package = hasattr(pkg_cls, 'git') and pkg_cls.git
+
+    if not is_git_package:
+        # URL-based package: use concretized version directly (no increment)
+        if concretized_spec and concretized_spec.version:
+            version = str(concretized_spec.version)
+            return version, f"@{version}", None
+        raise SpackError("Cannot infer version for non-git package without concretized spec")
+
+    # Git-based package: proceed with git logic
+    if not os.path.exists(os.path.join(src_path, ".git")):
+        # Git package but source isn't a git repo - fall back to concretized version
+        if concretized_spec and concretized_spec.version:
+            version = str(concretized_spec.version)
+            return version, f"@{version}", None
+        raise SpackError("Cannot infer version for git package without git repository")
+
+    try:
+        # Get current commit
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=src_path,
+            capture_output=True,
+            text=True,
+            check=True
+        )
+        current_commit = result.stdout.strip()
+
+        # Get the concretized version we're developing
+        if not concretized_spec or not concretized_spec.version:
+            raise SpackError("Cannot infer version without concretized spec")
+
+        dev_version = concretized_spec.version
+        dev_version_str = str(dev_version)
+
+        # Check if developing a branch version (develop, main, etc.)
+        if dev_version_str in ["develop", "main"] or dev_version.isdevelop():
+            return dev_version_str, f"@{dev_version_str}", None
+
+        # Get the version data for the version we're developing
+        versions = pkg_cls.versions
+        if dev_version not in versions:
+            # Version not in package.py, just use it as-is
+            return dev_version_str, f"@{dev_version_str}", None
+
+        version_data = versions[dev_version]
+        if not hasattr(version_data, "get"):
+            # Not a dict-like version data, use as-is
+            return dev_version_str, f"@{dev_version_str}", None
+
+        expected_commit = version_data.get("commit")
+        expected_tag = version_data.get("tag")
+
+        # Determine if we're still at the same commit as the developed version
+        at_expected_commit = False
+
+        if expected_commit and expected_commit.startswith(current_commit[:7]):
+            at_expected_commit = True
+        elif expected_tag:
+            try:
+                result = subprocess.run(
+                    ["git", "rev-parse", expected_tag],
+                    cwd=src_path,
+                    capture_output=True,
+                    text=True,
+                    check=True
+                )
+                tag_commit = result.stdout.strip()
+                if tag_commit == current_commit:
+                    at_expected_commit = True
+            except subprocess.CalledProcessError:
+                pass
+
+        if at_expected_commit:
+            # Still at the same commit, patch applies to this version
+            return dev_version_str, f"@{dev_version_str}", None
+        else:
+            # Moved to a new commit, create incremented version
+            parts = dev_version_str.split(".")
+
+            if len(parts) == 2:
+                # x.y -> x.y.0.1
+                new_version = f"{dev_version_str}.0.1"
+            elif len(parts) == 3:
+                # x.y.z -> x.y.z.1
+                new_version = f"{dev_version_str}.1"
+            elif len(parts) == 4:
+                # x.y.z.t -> x.y.z.{t+1}
+                base = ".".join(parts[:3])
+                patch_num = int(parts[3]) + 1
+                new_version = f"{base}.{patch_num}"
+            else:
+                # Fallback: append .1
+                new_version = f"{dev_version_str}.1"
+
+            return new_version, f"@{new_version}", current_commit
+
+    except subprocess.CalledProcessError as e:
+        raise SpackError(f"Failed to query git repository: {e}")
+
+
+def _update_package_py(
+    pkg_cls,
+    patch_filename: str,
+    when_clause: str
+) -> None:
+    """
+    Add a patch directive to the package.py file.
+    """
+    package_py_path = pkg_cls.module.__file__
+
+    with open(package_py_path, "r") as f:
+        content = f.read()
+
+    # Find a good place to insert the patch directive
+    # Look for existing patch() calls or the class definition
+
+    patch_line = f'    patch("{patch_filename}", when="{when_clause}")\n'
+
+    # Try to find existing patch directives
+    patch_match = re.search(r'^(\s+)patch\(', content, re.MULTILINE)
+    if patch_match:
+        # Insert after the last patch directive
+        last_patch_pos = 0
+        for match in re.finditer(r'^(\s+)patch\([^\)]+\)\n', content, re.MULTILINE):
+            last_patch_pos = match.end()
+
+        if last_patch_pos > 0:
+            new_content = content[:last_patch_pos] + patch_line + content[last_patch_pos:]
+        else:
+            # Fallback to appending after class definition
+            new_content = _insert_after_class_def(content, patch_line)
+    else:
+        # No existing patches, insert after class definition or version/depends_on
+        new_content = _insert_after_class_def(content, patch_line)
+
+    with open(package_py_path, "w") as f:
+        f.write(new_content)
+
+    tty.msg(f"Updated {package_py_path} with patch directive")
+
+
+def _insert_after_class_def(content: str, patch_line: str) -> str:
+    """
+    Insert patch line after class definition, ideally after version/depends_on directives.
+    """
+    # Look for version() or depends_on() directives
+    version_match = None
+    for match in re.finditer(r'^(\s+)(version|depends_on)\([^\)]+\)\n', content, re.MULTILINE):
+        version_match = match
+
+    if version_match:
+        insert_pos = version_match.end()
+        # Add a blank line before patch if the previous line isn't blank
+        if not content[insert_pos-2:insert_pos-1].isspace() or content[insert_pos-2:insert_pos-1] == '\n':
+            patch_line = '\n' + patch_line
+    else:
+        # Find class definition
+        class_match = re.search(r'^class\s+\w+.*?:\s*\n', content, re.MULTILINE)
+        if class_match:
+            insert_pos = class_match.end()
+            # Find first non-docstring, non-comment line after class
+            remaining = content[insert_pos:]
+            for line_match in re.finditer(r'^.*?\n', remaining, re.MULTILINE):
+                line = line_match.group()
+                if not line.strip().startswith('"""') and not line.strip().startswith('#'):
+                    insert_pos += line_match.start()
+                    break
+            patch_line = '\n' + patch_line
+        else:
+            raise SpackError("Cannot find suitable location in package.py to insert patch directive")
+
+    return content[:insert_pos] + patch_line + content[insert_pos:]
+
+
+def extract_patch(parser, args):
+    """Main function for extract-patch command."""
+    env = spack.cmd.require_active_env(args.subparser)
+
+    package_name = args.package
+
+    # Check if package is in develop specs
+    if package_name not in env.dev_specs:
+        raise SpackError(
+            f"Package '{package_name}' is not in the environment's develop specs. "
+            f"Use 'spack develop {package_name}' first."
+        )
+
+    # Get develop spec info
+    dev_entry = env.dev_specs[package_name]
+    path = dev_entry.get("path", package_name)
+    src_path = spack.config.canonicalize_path(path, default_wd=env.path)
+
+    if not os.path.exists(src_path):
+        raise SpackError(f"Source path {src_path} does not exist")
+
+    tty.msg(f"Extracting patch from {src_path}")
+
+    # Get package class
+    pkg_cls = spack.repo.PATH.get_pkg_class(package_name)
+
+    # Get git info for naming
+    current_sha, uncommitted_sha, has_uncommitted = _get_git_info(src_path)
+
+    if not has_uncommitted:
+        tty.warn("No uncommitted changes found in the source directory")
+        return
+
+    # Determine output filename
+    if args.output:
+        patch_filename = args.output
+    else:
+        sha_to_use = uncommitted_sha or current_sha or "unknown"
+        patch_filename = f"{package_name}-{sha_to_use}.patch"
+
+    # Get package directory
+    package_dir = os.path.dirname(pkg_cls.module.__file__)
+    output_path = os.path.join(package_dir, patch_filename)
+
+    # Generate the patch
+    tty.msg(f"Generating patch file: {patch_filename}")
+    if not _generate_patch(src_path, output_path):
+        tty.warn("No changes to generate patch from")
+        return
+
+    tty.msg(f"Patch file created: {output_path}")
+
+    # Infer version for the patch
+    # Try to get concretized spec
+    concretized_spec = None
+    matching_specs = env.all_matching_specs(spack.spec.Spec(package_name))
+    if matching_specs:
+        concretized_spec = matching_specs[0]
+
+    version, when_clause, new_commit = _infer_version_for_patch(pkg_cls, src_path, concretized_spec)
+    tty.msg(f"Inferred version for patch: {version} (when clause: {when_clause})")
+
+    if new_commit:
+        tty.msg(f"New version entry needed: version(\"{version}\", commit=\"{new_commit}\")")
+
+    # Update package.py
+    if not args.no_update_package:
+        _update_package_py(pkg_cls, patch_filename, when_clause)
+        tty.msg("Successfully added patch directive to package.py")
+        if new_commit:
+            tty.warn(f"You need to manually add the version entry:")
+            tty.msg(f'    version("{version}", commit="{new_commit}")')
+    else:
+        tty.msg(f"To apply this patch, add the following to {package_name}/package.py:")
+        if new_commit:
+            tty.msg(f'    version("{version}", commit="{new_commit}")')
+        tty.msg(f'    patch("{patch_filename}", when="{when_clause}")')
+
+    tty.msg("\nDone! Next steps:")
+    tty.msg("  1. Review the patch file")
+    tty.msg("  2. Test the patch by installing the package")
+    tty.msg("  3. Commit the patch and package.py changes")
