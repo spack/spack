@@ -91,8 +91,8 @@ jobs:
         run: brew install tree gawk
       - name: Remove system executables
         run: |
-          while [ -n "$(command -v gpg gpg2 patchelf)" ]; do
-            sudo rm $(command -v gpg gpg2 patchelf)
+          while [ -n "$(command -v gpg gpg2)" ]; do
+            sudo rm $(command -v gpg gpg2)
           done
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
@@ -119,8 +119,8 @@ jobs:
         run: brew install tree
       - name: Remove system executables
         run: |
-          while [ -n "$(command -v gpg gpg2 patchelf)" ]; do
-            sudo rm $(command -v gpg gpg2 patchelf)
+          while [ -n "$(command -v gpg gpg2)" ]; do
+            sudo rm $(command -v gpg gpg2)
           done
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0

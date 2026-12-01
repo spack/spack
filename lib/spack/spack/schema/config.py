@@ -45,8 +45,7 @@ properties: Dict[str, Any] = {
                             },
                             "bind": {
                                 "type": "boolean",
-                                "description": "Embed absolute paths of dependent libraries "
-                                "directly in ELF binaries (experimental)",
+                                "description": "Deprecated, has no effect",
                             },
                             "missing_library_policy": {
                                 "enum": ["error", "warn", "ignore"],
@@ -54,6 +53,14 @@ properties: Dict[str, Any] = {
                                 "installation",
                             },
                         },
+                        "deprecatedProperties": [
+                            {
+                                "names": ["bind"],
+                                "message": "config:shared_linking:bind is deprecated in Spack "
+                                "v1.3 and has no effect",
+                                "error": False,
+                            }
+                        ],
                     },
                 ],
             },
@@ -289,6 +296,6 @@ def update(data: dict) -> bool:
     if isinstance(shared_linking, str):
         # deprecated short-form shared_linking: rpath/runpath
         # add value as `type` in updated shared_linking
-        data["shared_linking"] = {"type": shared_linking, "bind": False}
+        data["shared_linking"] = {"type": shared_linking}
         changed = True
     return changed

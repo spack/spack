@@ -637,10 +637,9 @@ def test_config_update_not_needed(mutable_config: Configuration):
 
 def test_config_update_shared_linking(mutable_config: Configuration):
     # Old syntax: config:shared_linking:rpath/runpath
-    # New syntax: config:shared_linking:{type:rpath/runpath,bind:True/False}
+    # New syntax: config:shared_linking:{type:rpath/runpath}
     with mutable_config.override("config:shared_linking", "runpath"):
         assert mutable_config.get("config:shared_linking:type") == "runpath"
-        assert not mutable_config.get("config:shared_linking:bind")
 
 
 def test_config_prefer_upstream(
