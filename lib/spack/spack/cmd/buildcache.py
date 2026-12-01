@@ -10,7 +10,7 @@ import os
 import sys
 import tempfile
 import warnings
-from typing import List, Mapping, Optional, Tuple
+from typing import List, Mapping, Optional, Set, Tuple
 
 import spack.binary_distribution
 import spack.cmd
@@ -44,6 +44,7 @@ from ..buildcache_migrate import migrate
 from ..buildcache_prune import prune_buildcache
 from ..enums import InstallRecordStatus
 from ..url_buildcache import (
+    SPEC_HASH_RE,
     BuildcacheComponent,
     BuildcacheEntryError,
     MirrorMetadata,
@@ -359,6 +360,12 @@ def setup_parser(subparser: argparse.ArgumentParser):
     )
     update_index_view_args.add_argument(
         "--name", "-n", action="store", help="Name of the view index to update"
+    )
+    update_index_view_args.add_argument(
+        "--hashes-file",
+        metavar="FILE",
+        help="read the view's spec hashes, dependencies included, from FILE, one per line, "
+        "instead of from environments (cannot be combined with them)",
     )
     update_index_view_mode_args = update_index_view_args.add_mutually_exclusive_group(
         required=False
@@ -987,16 +994,42 @@ def mirror_update_keys(mirror: spack.mirrors.mirror.Mirror):
         tty.warn(f"did not update the key index: {e}")
 
 
+#: Below this many hashes, fetching specs one by one beats downloading the root index
+HASHES_FILE_PREFETCH_MIN = 100
+
+
+def _read_hashes_file(path: str) -> Set[str]:
+    """Read spec hashes, one per line, ignoring blank lines"""
+    hashes = set()
+    with open(path, encoding="utf-8") as f:
+        for lineno, line in enumerate(f, start=1):
+            spec_hash = line.strip()
+            if not spec_hash:
+                continue
+            if not SPEC_HASH_RE.match(spec_hash):
+                raise spack.error.SpackError(
+                    f"{path}:{lineno}: expected a spec hash, found '{spec_hash}'"
+                )
+            hashes.add(spec_hash)
+    return hashes
+
+
 def update_view(
     mirror: spack.mirrors.mirror.Mirror,
     update_mode: ViewUpdateMode,
     *sources: str,
     name: Optional[str] = None,
+    hashes_file: Optional[str] = None,
     update_keys: bool = False,
     yes_to_all: bool = False,
     parser,
 ):
     """update a buildcache view index"""
+    if hashes_file and sources:
+        raise spack.error.SpackError("Pass either environments or --hashes-file, not both")
+
+    hashes: Set[str] = _read_hashes_file(hashes_file) if hashes_file else set()
+
     # OCI images do not support views.
     try:
         spack.oci.oci.image_from_mirror(mirror)
@@ -1048,14 +1081,28 @@ def update_view(
         )
 
     envs = []
-    if sources:
-        envs = [ev.environment_from_name_or_dir(x) for x in sources]
-    else:
-        envs = [spack.cmd.require_active_env(parser)]
+    if not hashes_file:
+        if sources:
+            envs = [ev.environment_from_name_or_dir(x) for x in sources]
+        else:
+            envs = [spack.cmd.require_active_env(parser)]
+        hashes = {h for e in envs for h in e.all_hashes()}
+    elif len(hashes) >= HASHES_FILE_PREFETCH_MIN:
+        # No envs to look specs up in, so cache the root index to avoid per-spec fetches.
+        try:
+            spack.binary_distribution.BINARY_INDEX.update(
+                mirror_metadata.strip_view(), config=spack.config.CONFIG
+            )
+        except spack.binary_distribution.FetchCacheError:
+            pass
 
-    hashes = {h for e in envs for h in e.all_hashes()}
+    found: Set[str] = set()
 
-    filter_fn = lambda x: x in hashes
+    def filter_fn(spec_hash: str) -> bool:
+        if spec_hash in hashes:
+            found.add(spec_hash)
+            return True
+        return False
 
     def _spec_by_hash(spec_hash: str) -> Optional[Spec]:
         for e in envs:
@@ -1081,6 +1128,15 @@ def update_view(
                 filter_fn=filter_fn,
                 spec_by_hash=_spec_by_hash,
                 config=spack.config.CONFIG,
+            )
+
+        missing = hashes - found
+        if hashes_file and missing:
+            more = f" and {len(missing) - 10} more" if len(missing) > 10 else ""
+            tty.warn(
+                f"{len(missing)} hash(es) in {hashes_file} not found in the mirror: "
+                + ", ".join(sorted(missing)[:10])
+                + more
             )
 
     if update_keys:
@@ -1223,7 +1279,12 @@ def update_index_fn(args):
     t = timer_mod.Timer() if tty.is_verbose() else timer_mod.NullTimer()
 
     update_view_index = (
-        args.append or args.force or args.name or args.sources or args.mirror.push_view
+        args.append
+        or args.force
+        or args.name
+        or args.sources
+        or args.hashes_file
+        or args.mirror.push_view
     )
 
     if update_view_index:
@@ -1238,6 +1299,7 @@ def update_index_fn(args):
             update_mode,
             *args.sources,
             name=args.name,
+            hashes_file=args.hashes_file,
             update_keys=args.keys,
             yes_to_all=args.yes_to_all,
             parser=args.subparser,
