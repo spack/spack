@@ -402,13 +402,17 @@ class PatchCache:
     """
 
     def __init__(
-        self, repository: "spack.repo.RepoPath", data: Optional[Dict[str, Any]] = None
+        self,
+        repository: Union["spack.repo.Repo", "spack.repo.RepoPath"],
+        data: Optional[Dict[str, Any]] = None,
+        dependency_repository: Optional[Union["spack.repo.Repo", "spack.repo.RepoPath"]] = None,
     ) -> None:
         """Initialize a new PatchCache instance.
 
         Args:
             repository: repository containing package
             data: nested dictionary of patches
+            dependency_repository: repository search path used to resolve dependency packages
         """
         if data is None:
             self.index = {}
@@ -418,19 +422,30 @@ class PatchCache:
             self.index = data["patches"]
 
         self.repository = repository
+        self.dependency_repository = dependency_repository or repository
 
     @classmethod
-    def from_json(cls, stream: Any, repository: "spack.repo.RepoPath") -> "PatchCache":
+    def from_json(
+        cls,
+        stream: Any,
+        repository: Union["spack.repo.Repo", "spack.repo.RepoPath"],
+        dependency_repository: Optional[Union["spack.repo.Repo", "spack.repo.RepoPath"]] = None,
+    ) -> "PatchCache":
         """Initialize a new PatchCache instance from JSON.
 
         Args:
             stream: stream of data
             repository: repository containing package
+            dependency_repository: repository search path used to resolve dependency packages
 
         Returns:
             A new PatchCache instance.
         """
-        return PatchCache(repository=repository, data=sjson.load(stream))
+        return PatchCache(
+            repository=repository,
+            data=sjson.load(stream),
+            dependency_repository=dependency_repository,
+        )
 
     def to_json(self, stream: Any) -> None:
         """Dump a JSON representation to a stream.
@@ -482,7 +497,9 @@ class PatchCache:
                 )
             try:
                 owner_pkg_cls = self.repository.get_pkg_class(owner)
-                current_index = PatchCache._index_patches(owner_pkg_cls, self.repository)
+                current_index = PatchCache._index_patches(
+                    owner_pkg_cls, self.dependency_repository
+                )
             except Exception as e:
                 raise spack.error.PatchLookupError(
                     f"Could not validate patch cache for {pkg.fullname}: {e}"
@@ -527,7 +544,7 @@ class PatchCache:
         # update the index with per-package patch indexes
         for pkg_fullname in pkgs_fullname:
             pkg_cls = self.repository.get_pkg_class(pkg_fullname)
-            partial_index = self._index_patches(pkg_cls, self.repository)
+            partial_index = self._index_patches(pkg_cls, self.dependency_repository)
             for sha256, package_to_patch in partial_index.items():
                 p2p = self.index.setdefault(sha256, {})
                 p2p.update(package_to_patch)
@@ -545,14 +562,13 @@ class PatchCache:
     @staticmethod
     def _index_patches(
         pkg_class: Type["spack.package_base.PackageBase"],
-        repository: Union["spack.repo.Repo", "spack.repo.RepoPath"],
+        dependency_repository: Union["spack.repo.Repo", "spack.repo.RepoPath"],
     ) -> Dict[Any, Any]:
         """Patch index for a specific patch.
 
         Args:
             pkg_class: package object to get patches for
-            repository: repository or repository search path containing the patch owner;
-                dependency packages are resolved through the active search path when available
+            dependency_repository: repository search path used to resolve dependency packages
 
         Returns:
             The patch index for that package.
@@ -569,12 +585,6 @@ class PatchCache:
         if not pkg_class._patches_dependencies:
             return index
 
-        # Patch files belong to this repository; dependencies can be in other repositories.
-        import spack.repo
-
-        dependency_repository = repository
-        if isinstance(repository, spack.repo.Repo) and spack.repo.PATH is not None:
-            dependency_repository = spack.repo.PATH
         for deps_by_name in pkg_class.dependencies.values():
             for dependency in deps_by_name.values():
                 if not dependency.patches:
