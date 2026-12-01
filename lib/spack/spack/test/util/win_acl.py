@@ -704,7 +704,7 @@ def test_read_only_directory_restores_dacl(tmp_path, raise_in_body):
     """Validate on exit the DACL in path has the same ACEs as before."""
     before = _sddl_without_auto_inherit(tmp_path)
 
-    with pytest.raises(RuntimeError) if raise_in_body else contextlib.nullcontext():
+    with pytest.raises(RuntimeError) if raise_in_body else contextlib.suppress():
         with read_only_directory(str(tmp_path)):
             assert _sddl_without_auto_inherit(tmp_path) != before
             if raise_in_body:
