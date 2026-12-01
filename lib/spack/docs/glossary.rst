@@ -357,7 +357,7 @@ For an alphabetic list of every documented keyword and environment variable, see
       See :doc:`signing`.
 
    bootstrap
-      The process by which Spack provisions its own runtime dependencies (``clingo``, ``gnupg``, patchelf) on a fresh system.
+      The process by which Spack provisions its own runtime dependencies (``clingo``, ``gnupg``) on a fresh system.
       See :doc:`bootstrapping`.
 
    stage

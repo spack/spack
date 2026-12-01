@@ -90,8 +90,7 @@ def ensure_bootstrap_configuration() -> Generator:
     """Swap the current configuration for the one used to bootstrap Spack.
 
     The context manager is reference counted to ensure we don't swap multiple
-    times if there's nested use of it in the stack. One compelling use case
-    is bootstrapping patchelf during the bootstrap of clingo.
+    times if there's nested use of it in the stack.
     """
     global _REF_COUNT  # pylint: disable=global-statement
     already_swapped = bool(_REF_COUNT)

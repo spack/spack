@@ -361,36 +361,6 @@ def test_no_bootstrapping_sources_enabled(mutable_config):
         spack.bootstrap.core.ensure_module_importable_or_raise("asdf")
 
 
-@pytest.mark.not_on_windows("The mock executable quotes its output on Windows")
-@pytest.mark.parametrize(
-    "version_output,expected",
-    [
-        ("patchelf 0.17.2", True),
-        # 0.13.1 is the oldest version we accept
-        ("patchelf 0.13.1", True),
-        ("patchelf 0.12", False),
-        # no version at all in the output
-        ("patchelf", False),
-        # a second token that is not a version
-        ("patchelf /usr/bin/patchelf", False),
-    ],
-)
-def test_verify_patchelf(version_output, expected, mock_executable):
-    patchelf = spack.util.executable.Executable(
-        str(mock_executable("patchelf", f'echo "{version_output}"'))
-    )
-    assert spack.bootstrap.core.verify_patchelf(patchelf) is expected
-
-
-@pytest.mark.not_on_windows("The mock executable quotes its output on Windows")
-def test_verify_patchelf_when_the_command_fails(mock_executable):
-    """Tests that a non-zero exit status is rejected, whatever the version string is."""
-    patchelf = spack.util.executable.Executable(
-        str(mock_executable("patchelf", 'echo "patchelf 0.17.2"\nexit 1'))
-    )
-    assert spack.bootstrap.core.verify_patchelf(patchelf) is False
-
-
 @pytest.mark.regression("52922")
 @pytest.mark.parametrize("metadata_file", CLINGO_METADATA, ids=lambda x: x.parent.name)
 def test_exactly_one_clingo_binary_matches_an_interpreter(metadata_file: pathlib.Path):
