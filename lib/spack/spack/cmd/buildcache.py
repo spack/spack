@@ -1010,7 +1010,8 @@ def update_view(
             "Appending to a view index does not guarantee idempotent write when contending "
             "with multiple writers. This feature is meant to be used by a single process."
         )
-        tty.get_yes_or_no("Do you want to proceed?", default=False)
+        if not tty.get_yes_or_no("Do you want to proceed?", default=False):
+            tty.die("Aborted.")
 
     # Otherwise, assume a normal mirror.
     url = mirror.push_url
