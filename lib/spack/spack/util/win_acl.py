@@ -18,6 +18,7 @@ Public API:
 - :func:`get_file_owner` -- return the account name of the owner of a file.
 - :func:`has_file_access` -- whether the current process can open a file with given rights.
 - :func:`copy_file_permissions` -- copy the DACL from one file to another.
+- :func:`read_only_directory` -- make a directory read-only (``chmod u-w``) for a context.
 - :func:`get_file_sddl` / :func:`set_file_sddl` -- low-level SDDL string read/write;
   intended primarily (but not exclusively) for testing and debugging rather than general use.
 
@@ -137,6 +138,10 @@ class FileAccessRights(AccessRightsEnum):
     # Specific rights (no SDDL token of their own)
     FILE_READ_DATA = 0x00000001
     FILE_EXECUTE = 0x00000020
+    # Directory-specific rights
+    FILE_ADD_FILE = 0x00000002
+    FILE_ADD_SUBDIRECTORY = 0x00000004
+    FILE_DELETE_CHILD = 0x00000040
 
 
 class RegistryKeyAccessRights(AccessRightsEnum):
@@ -1237,3 +1242,45 @@ def set_exclusive_owner_control(path: str) -> None:
         )
     )
     sd.apply(path)
+
+
+#: Rights that make up the write bit of a directory's POSIX mode: creating files and
+#: subdirectories in it, and deleting its entries.
+DIRECTORY_WRITE_RIGHTS = (
+    FileAccessRights.FILE_ADD_FILE
+    | FileAccessRights.FILE_ADD_SUBDIRECTORY
+    | FileAccessRights.FILE_DELETE_CHILD
+)
+
+
+@contextmanager
+def read_only_directory(path: str) -> Generator[None, None, None]:
+    """Make the directory referenced by path read-only for the active user.
+
+    Puts a Deny ACE for the current user's SID ahead of the existing ACEs, denying
+    :data:`DIRECTORY_WRITE_RIGHTS`.
+
+    Raises:
+        NotADirectoryError: if path is not a directory.
+    """
+    if not os.path.isdir(path):
+        raise NotADirectoryError(f"Not a directory: '{path}'")
+
+    user_sid = SecurityDescriptor.get_sid_for_user()
+
+    sd = SecurityDescriptor.from_file(path)
+    sd.add_ace(
+        AccessControlEntry(
+            AceType.SDDL_ACCESS_DENIED, rights=DIRECTORY_WRITE_RIGHTS, sid=user_sid
+        ),
+        index=0,
+    )
+    sd.apply(path)
+    try:
+        yield
+    finally:
+        sd = SecurityDescriptor.from_file(path)
+        sd.remove_ace(
+            sid=user_sid, rights=DIRECTORY_WRITE_RIGHTS, ace_type=AceType.SDDL_ACCESS_DENIED
+        )
+        sd.apply(path)

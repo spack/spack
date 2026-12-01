@@ -4,6 +4,8 @@
 
 """Tests for ``util/win_acl.py`` and Windows ACL integration in ``util/filesystem.py``."""
 
+import contextlib
+import re
 import sys
 
 import pytest
@@ -13,6 +15,7 @@ if sys.platform != "win32":
 
 import spack.util.filesystem as fs
 from spack.util.win_acl import (
+    DIRECTORY_WRITE_RIGHTS,
     AccessControlEntry,
     AceFlags,
     AceType,
@@ -23,6 +26,7 @@ from spack.util.win_acl import (
     get_file_owner,
     get_file_sddl,
     has_file_access,
+    read_only_directory,
     set_exclusive_owner_control,
     set_file_sddl,
 )
@@ -654,3 +658,56 @@ def test_set_exclusive_owner_control_directory(tmp_path):
     assert not any(a.sid == "WD" and a.grants(_FX) for a in sd.dacl), (
         "Everyone must not have execute access after set_exclusive_owner_control"
     )
+
+
+def test_read_only_directory_blocks_new_entries(tmp_path):
+    """Test that read_only_directory effectively prevents writes to the
+    directory in the form of new files, directories, or moves"""
+    d = tmp_path / "dir"
+    d.mkdir()
+    (d / "existing.txt").write_text("hello")
+    (d / "sub").mkdir()
+
+    with read_only_directory(str(d)):
+        with pytest.raises(PermissionError):
+            (d / "new.txt").write_text("new")
+        with pytest.raises(PermissionError):
+            (d / "newdir").mkdir()
+        with pytest.raises(PermissionError):
+            (d / "existing.txt").rename(d / "renamed.txt")
+
+
+def test_read_only_directory_ace_round_trips(tmp_path):
+    """Test that the Deny ACE read back from disk matches the one written"""
+    with read_only_directory(str(tmp_path)):
+        sd = SecurityDescriptor.from_file(str(tmp_path))
+        deny_aces = [a for a in sd.dacl if a.ace_type == AceType.SDDL_ACCESS_DENIED]
+        assert deny_aces == [sd.dacl[0]], "the Deny ACE must be the only one, and first"
+        assert sd.dacl[0].sid == SecurityDescriptor.get_sid_for_user()
+        assert sd.dacl[0].rights == DIRECTORY_WRITE_RIGHTS
+        assert sd.dacl[0].flags == []
+
+
+def _sddl_without_auto_inherit(path):
+    """SDDL of path without the AI/AR DACL control flags.
+    SetNamedSecurityInfoW sets AI on every DACL it writes."""
+    return re.sub(
+        r"D:([A-Z]*)\(",
+        lambda m: "D:" + re.sub("AI|AR", "", m.group(1)) + "(",
+        get_file_sddl(str(path)),
+        count=1,
+    )
+
+
+@pytest.mark.parametrize("raise_in_body", [False, True])
+def test_read_only_directory_restores_dacl(tmp_path, raise_in_body):
+    """Validate on exit the DACL in path has the same ACEs as before."""
+    before = _sddl_without_auto_inherit(tmp_path)
+
+    with pytest.raises(RuntimeError) if raise_in_body else contextlib.nullcontext():
+        with read_only_directory(str(tmp_path)):
+            assert _sddl_without_auto_inherit(tmp_path) != before
+            if raise_in_body:
+                raise RuntimeError("body failed")
+
+    assert _sddl_without_auto_inherit(tmp_path) == before
