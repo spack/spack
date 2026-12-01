@@ -611,7 +611,7 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
     #: for immediate dependencies.
     transitive_rpaths: bool = True
 
-    #: Deprecated: has no effect since ``config:shared_linking:bind`` was deprecated.
+    #: Has no effect since ``config:shared_linking:bind`` was deprecated.
     non_bindable_shared_objects: List[str] = []
 
     #: List of fnmatch patterns of library file names (specifically DT_NEEDED entries) that are not
