@@ -6,6 +6,7 @@ import os
 import re
 import stat
 import sys
+from contextlib import contextmanager
 
 import pytest
 
@@ -15,6 +16,9 @@ import spack.store
 import spack.user_environment as uenv
 from spack.installer import PackageInstaller
 from spack.main import SpackCommand
+
+if sys.platform == "win32":
+    import spack.util.win_acl as win_acl
 
 load = SpackCommand("load")
 unload = SpackCommand("unload")
@@ -26,6 +30,55 @@ def _get_shell_cmd_invocation(cmd, shell):
     if "bat" in shell:
         return f"%{cmd}%"
     return cmd
+
+
+def _quote(value, shell):
+    """Quote *value* the way the generated script for *shell* does. Batch quotes every name,
+    value and separator; the other shells leave plain words and paths unquoted."""
+    return f'"{value}"' if shell == "--bat" else value
+
+
+@contextmanager
+def _read_only_dir(path):
+    """Make the directory *path* read-only for the current user, enforced by the filesystem,
+    and restore its permissions on exit. Entries can still be listed and opened, but no
+    entries can be created in it (the equivalent of ``chmod u=rx``)."""
+    if sys.platform != "win32":
+        os.chmod(path, stat.S_IRUSR | stat.S_IXUSR)
+        try:
+            yield
+        finally:
+            os.chmod(path, stat.S_IRWXU)
+        return
+
+    # os.chmod only toggles the read-only attribute, which Windows ignores on directories.
+    # Instead, put a Deny ACE for the current user's SID ahead of the Allow ACEs, denying the
+    # rights needed to add or remove entries. The ACE is not inheritable, so like chmod it
+    # applies to the directory itself and not to the files inside it. The owner keeps
+    # WRITE_DAC implicitly, so the ACE can always be removed again.
+    deny_rights = (
+        win_acl.FileAccessRights.FILE_ADD_FILE
+        | win_acl.FileAccessRights.FILE_ADD_SUBDIRECTORY
+        | win_acl.FileAccessRights.FILE_DELETE_CHILD
+    )
+    user_sid = win_acl.SecurityDescriptor.get_sid_for_user()
+
+    sd = win_acl.SecurityDescriptor.from_file(path)
+    sd.add_ace(
+        win_acl.AccessControlEntry(
+            win_acl.AceType.SDDL_ACCESS_DENIED, rights=deny_rights, sid=user_sid
+        ),
+        index=0,
+    )
+    sd.apply(path)
+    try:
+        yield
+    finally:
+        sd = win_acl.SecurityDescriptor.from_file(path)
+        sd.remove_ace(
+            sid=user_sid, rights=deny_rights, ace_type=win_acl.AceType.SDDL_ACCESS_DENIED
+        )
+        sd.apply(path)
 
 
 def _get_load_cmds_from_script(spec, shell):
@@ -57,17 +110,9 @@ def test_manpath_trailing_colon(
 
     load_output = load(shell, spec.name)
 
-    var = "MANPATH"
-    if shell == "--bat":
-        var = f'"{var}"'
-
     append_cmd = f"{_get_shell_cmd_invocation('_spack_env_append', shell)} MANPATH"
-
-    sep = os.pathsep
-    if "bat" in shell:
-        expected_append = f'{append_cmd} "" "{sep}"'
-    else:
-        expected_append = f"{append_cmd} '' {sep}"
+    empty = '""' if shell == "--bat" else "''"
+    expected_append = f"{append_cmd} {empty} {_quote(os.pathsep, shell)}"
 
     trailing_colon_found = any(expected_append in line for line in load_output.splitlines())
     assert trailing_colon_found
@@ -153,10 +198,8 @@ def test_load_includes_run_env(shell, install_mockery, mock_fetch, mock_archive,
 
     load_cmds = _get_load_cmds_from_script(spec, shell)
 
-    if "bat" in shell:
-        set_cmd = f'{_get_shell_cmd_invocation("_spack_env_set", shell)} "FOOBAR" "mpileaks"'
-    else:
-        set_cmd = f"{_get_shell_cmd_invocation('_spack_env_set', shell)} FOOBAR mpileaks"
+    set_fn = _get_shell_cmd_invocation("_spack_env_set", shell)
+    set_cmd = f"{set_fn} {_quote('FOOBAR', shell)} {_quote('mpileaks', shell)}"
 
     assert set_cmd in load_cmds
 
@@ -233,10 +276,7 @@ def test_unload(shell, install_mockery, mock_fetch, mock_archive, mock_packages,
     )
 
     unload_cmds = _get_unload_cmds_from_script(mpileaks_spec, shell)
-    var = "FOOBAR"
-    if shell == "--bat":
-        var = f'"{var}"'
-    unset_cmd = f"{_get_shell_cmd_invocation('_spack_env_unset', shell)} "
+    unset_cmd = f"{_get_shell_cmd_invocation('_spack_env_unset', shell)} {_quote('FOOBAR', shell)}"
     assert unset_cmd in unload_cmds
 
 
@@ -443,11 +483,8 @@ def test_load_custom_prefix_inspections(
 
     load_output = load(shell, spec.name)
 
-    var = "MY_TOOLS"
-    if shell == "--bat":
-        var = f'"{var}"'
-
-    prepend_cmd = f"{_get_shell_cmd_invocation('_spack_env_prepend', shell)} {var}"
+    prepend_fn = _get_shell_cmd_invocation("_spack_env_prepend", shell)
+    prepend_cmd = f"{prepend_fn} {_quote('MY_TOOLS', shell)}"
 
     assert any(prepend_cmd in line for line in load_output.splitlines())
     assert os.path.join(spec.prefix, "bin") in load_output
@@ -466,12 +503,10 @@ def test_load_outputs_module_env_modifications(
 
     load(shell, "mpileaks")
 
-    custom_var = "MY_CUSTOM_VAR"
-    path_var = "PATH"
-    if shell == "--bat":
-        custom_var = f'"{custom_var}"'
-        path_var = f'"{path_var}"'
-    prepend_cmd = f"{_get_shell_cmd_invocation('_spack_env_prepend', shell)}"
+    custom_var = _quote("MY_CUSTOM_VAR", shell)
+    path_var = _quote("PATH", shell)
+    path = _quote(os.path.join(spec.prefix, "bin"), shell)
+    prepend_cmd = _get_shell_cmd_invocation("_spack_env_prepend", shell)
 
     modules_config = {"prefix_inspections": {"bin": ["PATH", "MY_CUSTOM_VAR"]}}
     mutable_config.update_config("modules", modules_config)
@@ -479,8 +514,8 @@ def test_load_outputs_module_env_modifications(
     load_output = load(shell, "mpileaks")
     load_script_path = spec_script.path_to_load_shell_script(spec, shell[2:])
 
-    assert f"{prepend_cmd} {custom_var} {os.path.join(spec.prefix, 'bin')}" in load_output
-    assert f"{prepend_cmd} {path_var} {os.path.join(spec.prefix, 'bin')}" in load_output
+    assert f"{prepend_cmd} {custom_var} {path}" in load_output
+    assert f"{prepend_cmd} {path_var} {path}" in load_output
     assert spec_script.source_script(load_script_path, shell[2:]) in load_output
 
 
@@ -502,21 +537,16 @@ def test_load_readonly_prefix_outputs_env_modifications(
     # Remove the cached script
     os.remove(load_script_path)
 
-    try:
-        os.chmod(spack_dir, stat.S_IRUSR | stat.S_IXUSR)
-
+    with _read_only_dir(spack_dir):
         load_output = load(shell, "mpileaks", fail_on_error=False)
 
-        assert f"Error generating {load_script_path}" in load_output
-        assert "Permission denied" in load_output
+    assert f"Error generating {load_script_path}" in load_output
+    assert "Permission denied" in load_output
 
-        cmd_name = _get_shell_cmd_invocation("_spack_env_prepend", shell)
+    cmd_name = _get_shell_cmd_invocation("_spack_env_prepend", shell)
 
-        assert f"{cmd_name} {uenv.spack_loaded_hashes_var}" in load_output
-        assert os.path.join(spec.prefix, "bin") in load_output
-    finally:
-        # Restore write permissions for cleanup
-        os.chmod(spack_dir, stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR)
+    assert f"{cmd_name} {_quote(uenv.spack_loaded_hashes_var, shell)}" in load_output
+    assert os.path.join(spec.prefix, "bin") in load_output
 
 
 @pytest.mark.parametrize(
@@ -534,14 +564,12 @@ def test_load_preserves_custom_path_separator(
 
     load_cmds = _get_load_cmds_from_script(spec, shell)
 
-    append_cmd = f"{_get_shell_cmd_invocation('_spack_env_append', shell)}"
-    separator = ";"
-    if "bat" in shell or "pwsh" in shell:
-        separator = f'"{separator}"'
-    else:
-        separator = f"'{separator}'"
+    append_cmd = _get_shell_cmd_invocation("_spack_env_append", shell)
+    name = _quote("SEMICOLON", shell)
+    value = _quote("bar", shell)
+    separator = _quote(";", shell) if shell == "--bat" else "';'"
 
-    assert f"{append_cmd} SEMICOLON bar {separator}" in load_cmds
+    assert f"{append_cmd} {name} {value} {separator}" in load_cmds
 
 
 @pytest.mark.parametrize(
@@ -680,7 +708,7 @@ def test_unload_fresh_bypasses_cached_repo(
 def test_load_adds_bin_once(install_mockery, mock_fetch, mock_archive, mock_packages):
     """Tests that spack load puts the bin directory of the loaded package on PATH once"""
     shell, set_command = (
-        ("--bat", r'%_spack_env_prepend% "PATH" ([^\s:]+)')
+        ("--bat", r'%_spack_env_prepend% "PATH" "([^\s;]+)"')
         if sys.platform == "win32"
         else ("--sh", r"_spack_env_prepend PATH ([^\s:]+)")
     )
