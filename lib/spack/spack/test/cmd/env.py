@@ -4119,16 +4119,17 @@ spack:
                 module = next((m for m in modules if os.path.dirname(m).endswith(spec.name)), None)
                 assert module, f"Module for {spec} not found"
 
-                # Now verify that modules have paths pointing into the view instead of the package
-                # prefix if and only if they set use_view to true.
+                # Fake installs create bin/<name>, which is linked when the spec is in the view.
+                view_prefix = e.default_view.get_projection_for_spec(spec)
+                in_view = (pathlib.Path(view_prefix) / "bin" / spec.name).exists()
                 with open(module, "r", encoding="utf-8") as f:
                     contents = f.read()
 
-                if module_set == "uses_view":
-                    assert e.default_view.get_projection_for_spec(spec) in contents
+                if module_set == "uses_view" and in_view:
+                    assert view_prefix in contents
                     assert spec.prefix not in contents
                 else:
-                    assert e.default_view.get_projection_for_spec(spec) not in contents
+                    assert view_prefix not in contents
                     assert spec.prefix in contents
 
 
