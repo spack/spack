@@ -27,9 +27,13 @@ This list is not exhaustive, and we encourage you to report when in doubt.
 
 ## Known Security Considerations
 
-Spack installs software from source by executing the build system of a package. This build system can execute arbitrary code that may write to locations outside of the expected build stage or installation prefix. Please enable our experimental [build isolation and sandboxing](https://spack.readthedocs.io/en/latest/installing.html#build-isolation-and-sandboxing-linux) to prevent this kind of security issue.
+Spack installs software from source by executing the build system of a package. This build system can execute arbitrary code that may write to locations outside of the expected build stage or installation prefix. To limit the risk of this there are experimental build isolation and sandboxing features [in Spack](https://spack.readthedocs.io/en/latest/installing.html#build-isolation-and-sandboxing-linux) or sandboxing tools by third parties[^1][^2][^3].
 
-Spack guarantees the security of our `builtin` package repository. However, third-party package repositories are not maintained by Spack maintainers. In particular, Spack executes all package files in order to generate dependency metadata, not just the packages you request. We are working on metadata caching and sandboxing to resolve this. Until then, you should only use third-party package repositories from organizations you trust.
+[^1]: [spack-nono](https://github.com/kwryankrattiger/spack-nono)
+[^2]: [bubblewrap](https://github.com/containers/bubblewrap)
+[^3]: Container runtimes like [Apptainer](https://apptainer.org/), [Charliecloud](https://charliecloud.io/)
+
+Spack reviews the security of our `builtin` package repository. However, third-party package repositories are not maintained by Spack maintainers. In particular, Spack executes all package files in order to generate dependency metadata, not just the packages you request. We are working on metadata caching and native sandboxing to limit the potential impacts of this. You should only use third-party package repositories from organizations you trust.
 
 Some commands like `spack python` expose a full Python interpreter. These commands are designed to execute arbitrary code, this is not a mistake. Do not expose this part of the API to remote users you do not trust, e.g., via a web server.
 
