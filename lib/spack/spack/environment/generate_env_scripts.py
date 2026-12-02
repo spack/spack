@@ -85,7 +85,7 @@ def _script_matches_env(env, script_path: str, view: Optional[str] = None) -> bo
     with open(script_path, "r", encoding="utf-8") as f:
         script_content = f.read()
 
-    if env.path not in script_content:
+    if f"_spack_env_set SPACK_ENV {env.path}\n" not in script_content:
         return False
 
     return True

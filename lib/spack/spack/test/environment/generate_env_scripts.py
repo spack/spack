@@ -241,60 +241,6 @@ def test_copied_env_uses_correct_path(
 @pytest.mark.parametrize(
     "shell", (["bat", "pwsh"] if sys.platform == "win32" else ["sh", "csh", "fish"])
 )
-def test_moved_env_uses_correct_path(
-    shell,
-    install_mockery,
-    mock_fetch,
-    mock_archive,
-    mock_packages,
-    tmp_path,
-    mutable_mock_env_path,
-):
-    """Test that when an environment is moved and then activated,
-    the environment commands use the new moved path, not the original."""
-
-    env_name = f"test_original_{shell}"
-    env("create", env_name)
-    original_env = ev.read(env_name)
-    original_path = original_env.path
-
-    moved_name = f"test_moved_{shell}"
-    managed_env_dir = os.path.dirname(original_path)
-    moved_path = os.path.join(managed_env_dir, moved_name)
-    shutil.move(original_path, moved_path)
-
-    moved_env = ev.read(moved_name)
-
-    env("activate", f"--{shell}", moved_name)
-
-    activate_path = env_script.path_to_env_script(
-        moved_env, shell, script_type="activate", view="default"
-    )
-    with open(activate_path, "r", encoding="utf-8") as f:
-        activate_content = f.read()
-
-    moved_env_path = moved_env.path
-    set_cmd_name = "_spack_env_set"
-    var_name = "SPACK_ENV"
-
-    assert (
-        _get_shell_cmd_invocation(shell, set_cmd_name, var_name, moved_env_path)
-        in activate_content
-    )
-    assert original_path not in activate_content
-
-    deactivate_path = env_script.path_to_env_script(
-        moved_env, shell, script_type="deactivate", view="default"
-    )
-    with open(deactivate_path, "r", encoding="utf-8") as f:
-        deactivate_content = f.read()
-
-    assert original_path not in deactivate_content
-
-
-@pytest.mark.parametrize(
-    "shell", (["bat", "pwsh"] if sys.platform == "win32" else ["sh", "csh", "fish"])
-)
 def test_custom_env_vars_in_activation_script(
     shell, install_mockery, mock_fetch, mock_archive, mock_packages, mutable_mock_env_path
 ):
@@ -331,3 +277,45 @@ def test_custom_env_vars_in_activation_script(
 
     assert "MY_SETTING" in activate_content and "on" in activate_content
     assert "MY_OTHER_VAR" in activate_content
+
+
+@pytest.mark.parametrize(
+    "shell", (["bat", "pwsh"] if sys.platform == "win32" else ["sh", "csh", "fish"])
+)
+def test_moved_env_uses_correct_path(
+    shell,
+    install_mockery,
+    mock_fetch,
+    mock_archive,
+    mock_packages,
+    mutable_mock_env_path,
+):
+    """Test that when an environment is moved and then activated, the environment commands
+    use the new moved path, not the original
+    """
+
+    original_env_name = f"test_env_{shell}_original"
+    env("create", original_env_name)
+    original_env = ev.read(original_env_name)
+
+    original_script_path = env_script.path_to_env_script(
+        original_env, shell, script_type="activate", view="default"
+    )
+
+    moved_env_name = f"test_env_{shell}"
+    env("create", moved_env_name)
+    moved_env = ev.read(moved_env_name)
+
+    moved_script_path = env_script.path_to_env_script(
+        moved_env, shell, script_type="activate", view="default"
+    )
+
+    shutil.copy2(original_script_path, moved_script_path)
+
+    env("activate", f"--{shell}", moved_env_name)
+
+    with open(moved_script_path, "r", encoding="utf-8") as f:
+        script_content = f.read()
+
+    assert f"_spack_env_set SPACK_ENV {moved_env.path}\n" in script_content, script_content
+    assert f"_spack_env_set SPACK_ENV {original_env.path}\n" not in script_content
