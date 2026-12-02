@@ -139,7 +139,7 @@ def _write_env_script(
 
         if _script_needs_update(
             yaml_mtime, lockfile_mtime, script_path
-        ) or not _script_matches_env(env, script_path, view):
+        ) or (script_type is "activate" and not _script_matches_env(env, script_path, view)):
             if activate:
                 _, cmds = get_activate_commands(env, view=view, shell=shell, use_cache=True)
             else:

@@ -214,5 +214,5 @@ def write_shell_script(shell_script_path: str, mods: str, shell: str):
             f.write(header)
             f.write(mods)
     except Exception as e:
-        tty.error(f"Error generating {shell_script_path}: {e}")
-        raise e
+        tty.debug(f"Could not write {shell_script_path}: {e}")
+        raise
