@@ -129,7 +129,7 @@ def unload(parser, args):
 
             commands = spec_script.source_script(unload_script_path, shell)
 
-        env_mods = uenv.prefix_inspections_environment_modifications([spec])
+        env_mods = uenv.prefix_inspections_environment_modifications([spec]).reversed()
         if env_mods:
             commands += env_mods.shell_modifications(shell, cache=True)
 
