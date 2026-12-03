@@ -422,6 +422,22 @@ def test_isolate_undo(isolate_paths, tmp_path, monkeypatch):
     assert not Path(spack.paths.layout_scope_path).exists()
 
 
+def test_isolate_reports_locations(isolate_paths, tmp_path):
+    """Make sure `spack isolate` says where config and data go, and `--undo` says what it kept."""
+    home_dir, base_prefix, etc_spack, isolate_scope_path = isolate_paths
+    (base_prefix / "opt" / "spack" / "pkg").mkdir(parents=True)
+    target = tmp_path / "iso"
+
+    out = sp_isolate("--path", str(target))
+    assert f"user config          {target}" in out
+    assert f"data                 {target}" in out
+    assert f"installs (in place)  {base_prefix / 'opt' / 'spack'}" in out
+
+    out = sp_isolate("--undo")
+    assert f"removed  {isolate_scope_path}" in out
+    assert f"kept     {target}" in out
+
+
 def test_isolate_undo_preserves_data(isolate_paths, tmp_path):
     """Test that --undo with --self removes config but preserves data (installs)."""
     home_dir, base_prefix, etc_spack, isolate_scope_path = isolate_paths
@@ -530,7 +546,7 @@ def test_isolate_reuse_old_keeps_generated_layout(isolate_paths, tmp_path):
     layout_config.write_text(edited, encoding="utf-8")
 
     out = sp_isolate("--path", str(target), "--reuse-old")
-    assert "Keeping existing" in out
+    assert "kept config" in out
 
     # Edits survived, and the preserved target is untouched as well
     assert layout_config.read_text(encoding="utf-8") == edited
@@ -551,5 +567,5 @@ def test_isolate_self_reuse_old_keeps_user_config(isolate_paths):
     assert "build_jobs: 7" in user_config.read_text(encoding="utf-8")
 
     out = sp_isolate("--self", "--reuse-old")
-    assert "Keeping existing" in out
+    assert "kept config" in out
     assert "build_jobs: 7" in user_config.read_text(encoding="utf-8")
