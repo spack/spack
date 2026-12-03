@@ -2365,7 +2365,8 @@ def relocate_package(spec: spack.spec.Spec) -> None:
 def extract_buildcache_tarball(tarfile_path: str, destination: str) -> None:
     """Extract the package prefix in a build cache tarball into destination. The prefix is the
     parent of the shallowest .spack dir, since tarballs contain the full prefix at build time."""
-    untar.extract(tarfile_path, destination, root_marker=".spack")
+    # keep mtime=0 as build cache tarballs are created; untar does not parse tar member mtimes
+    untar.extract(tarfile_path, destination, root_marker=".spack", mtime=0)
     if not os.path.isfile(buildinfo_file_name(destination)):
         raise ValueError("Tarball is not a Spack package, missing binary_distribution file")
 
