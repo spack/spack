@@ -78,6 +78,11 @@ _bash_completion_spack() {
     local -a COMP_WORDS_NO_FLAGS
     COMP_WORDS_NO_FLAGS=("spack")
     local subfunction="_spack"
+    if [[ "${COMP_WORDS[0]}" == spacktivate ]]
+    then
+        COMP_WORDS_NO_FLAGS+=(env activate)
+        subfunction="_spack_env_activate"
+    fi
     local index=1
     while [[ "$index" -lt "$COMP_CWORD" ]]
     do
@@ -335,10 +340,6 @@ complete -o bashdefault -o default -F _bash_completion_spack spack
 
 # Completion for spacktivate
 complete -o bashdefault -o default -F _bash_completion_spack spacktivate
-
-_spacktivate() {
-  _spack_env_activate
-}
 
 # Simple function to get the spack alias for a command
 _spack_get_alias() {
