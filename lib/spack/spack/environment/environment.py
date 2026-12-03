@@ -2754,16 +2754,13 @@ class Environment:
         if reader.SPEC_VERSION < 6:
             spack.repo.reconstruct_virtuals(specs_by_hash.values(), repo=spack.repo.PATH)
 
-        # Traverse the root specs one at a time in the order they appear.
-        # The first time we see each DAG hash, that's the one we want to
-        # keep.  This is only required as long as we support older lockfile
-        # formats where the mapping from DAG hash to lockfile key is possibly
+        # Traverse the root specs in the order they appear. The first time we see each DAG hash,
+        # that's the one we want to keep.  This is only required as long as we support older
+        # lockfile formats where the mapping from DAG hash to lockfile key is possibly
         # one-to-many.
-
-        for lockfile_key in order_concretized:
-            for s in specs_by_hash[lockfile_key].traverse():
-                if s.dag_hash() not in first_seen:
-                    first_seen[s.dag_hash()] = s
+        roots = [specs_by_hash[lockfile_key] for lockfile_key in order_concretized]
+        for s in traverse.traverse_nodes(roots):
+            first_seen.setdefault(s.dag_hash(), s)
 
         # Now make sure concretized_order and our internal specs dict
         # contains the keys used by modern spack (i.e. the dag_hash
