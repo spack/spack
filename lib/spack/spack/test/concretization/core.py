@@ -5345,9 +5345,8 @@ def test_concretization_cache_fetch_updates_lru_time(use_concretization_cache):
     assert cache_path.stat().st_mtime > old_time + 1800
 
 
-@pytest.mark.not_on_windows("test manipulates POSIX permissions")
 @pytest.mark.skipif(getuid() == 0, reason="user is root")
-def test_concretization_cache_store_readonly_cache(use_concretization_cache):
+def test_concretization_cache_store_readonly_cache(use_concretization_cache, read_only_dir):
     """store() silently skips caching when the cache directory isn't writable.
 
     The cache is an optimization: not being able to write to it (e.g. a shared
@@ -5356,9 +5355,7 @@ def test_concretization_cache_store_readonly_cache(use_concretization_cache):
     """
     cache = spack.solver.asp.ConcretizationCache(str(use_concretization_cache))
     cache.root.mkdir(parents=True, exist_ok=True)
-    old_mode = cache.root.stat().st_mode
-    os.chmod(cache.root, 0o555)
-    try:
+    with read_only_dir(cache.root):
         # existing but read-only cache root
         cache.store("read-only store test", _EMPTY_ANSWER, statistics=[])
         assert not cache._cache_path_from_problem("read-only store test").exists()
@@ -5367,8 +5364,6 @@ def test_concretization_cache_store_readonly_cache(use_concretization_cache):
         nested = spack.solver.asp.ConcretizationCache(str(cache.root / "sub"))
         nested.store("read-only mkdir test", _EMPTY_ANSWER, statistics=[])
         assert not nested.root.exists()
-    finally:
-        os.chmod(cache.root, old_mode)
 
 
 @pytest.mark.not_on_windows("test checks POSIX permissions")
