@@ -10,12 +10,18 @@ from typing import Dict, List
 import spack.config
 import spack.migrate
 import spack.paths
+import spack.util.path
 import spack.util.spack_yaml as syaml
 from spack.util import filesystem, tty
 
 description = "isolate the current spack instance from the home directory"
 section = "config"
 level = "long"
+
+
+def _spack_relative(path: str) -> str:
+    """Use ``$spack`` for paths in the Spack prefix, so isolation still works if it moves."""
+    return spack.util.path.replace_prefix(path, spack.paths.prefix, "$spack")
 
 
 def _isolate_include_config(new_user_path):
@@ -27,13 +33,22 @@ def _isolate_include_config(new_user_path):
     ``spack migrate undo`` / ``use-new-layout`` keep applying to an isolated instance.
     """
     include_list = [
-        {"name": "user", "path": new_user_path, "optional": True, "prefer_modify": True},
+        {
+            "name": "user",
+            "path": _spack_relative(new_user_path),
+            "optional": True,
+            "prefer_modify": True,
+        },
         {
             "name": "isolate_layout",
-            "path": os.path.join(spack.paths.isolate_scope_path, "layout"),
+            "path": _spack_relative(os.path.join(spack.paths.isolate_scope_path, "layout")),
             "optional": True,
         },
-        {"name": "layout", "path": spack.paths.layout_scope_path, "optional": True},
+        {
+            "name": "layout",
+            "path": _spack_relative(spack.paths.layout_scope_path),
+            "optional": True,
+        },
     ]
 
     include_key = syaml.syaml_str("include")
@@ -175,6 +190,7 @@ def _do_isolate(args):
         data_destination = spack.paths.self_isolation_prefix
     else:
         data_destination = destination
+    data_destination = _spack_relative(data_destination)
 
     cfg_destination = _setup_isolate_scope(cfg_destination, args.overwrite, args.reuse_old)
 
