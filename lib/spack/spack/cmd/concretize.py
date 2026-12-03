@@ -11,6 +11,7 @@ import spack.environment as ev
 from spack.concretize_ui import TerminalUI
 from spack.util import tty
 from spack.util.string import plural
+from spack.util.tty import pager
 
 description = "concretize an environment and write a lockfile"
 section = "environments"
@@ -44,19 +45,23 @@ def concretize(parser, args):
 
     with env.write_transaction():
         concretized_specs = env.concretize(tests=tests, ui=TerminalUI())
-        if not args.quiet:
-            if concretized_specs:
-                tty.msg(f"Concretized {plural(len(concretized_specs), 'spec')}:")
-                spack.binary_distribution.load_buildcache_index()
-                status_fn = ev.install_status_fn(
-                    env, spack.cmd.buildcache_status_fn(spack.binary_distribution.BINARY_INDEX)
-                )
-                ev.display_specs(
-                    [concrete for _, concrete in concretized_specs],
-                    highlight_non_defaults=args.non_defaults,
-                    status_fn=status_fn,
-                )
-            else:
-                tty.msg("No new specs to concretize.")
-            env.warn_skipped_roots()
         env.write()
+
+    if args.quiet:
+        return
+    env.warn_skipped_roots()
+    if not concretized_specs:
+        tty.msg("No new specs to concretize.")
+        return
+
+    spack.binary_distribution.load_buildcache_index()
+    status_fn = ev.install_status_fn(
+        env, spack.cmd.buildcache_status_fn(spack.binary_distribution.BINARY_INDEX)
+    )
+    with pager.paged_output(enabled=True):
+        tty.msg(f"Concretized {plural(len(concretized_specs), 'spec')}:")
+        ev.display_specs(
+            [concrete for _, concrete in concretized_specs],
+            highlight_non_defaults=args.non_defaults,
+            status_fn=status_fn,
+        )
