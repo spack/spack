@@ -887,7 +887,8 @@ class SecurityDescriptor:
         """Remove ACEs from the DACL that match all supplied criteria.
 
         Args:
-            sid: Filter by account SID (``None`` = wildcard).
+            sid: Filter by account SID (``None`` = wildcard).  Comparison is done by string, so
+                 a fully articulated SID does not match a shorthand.
             rights: Filter by rights value (``None`` = wildcard).
             ace_type: Filter by ACE type (``None`` = wildcard).
             remove_all_matches: Remove every match when ``True``; only the first when ``False``.
@@ -1266,12 +1267,14 @@ def read_only_directory(path: str) -> Generator[None, None, None]:
     if not os.path.isdir(path):
         raise NotADirectoryError(f"Not a directory: '{path}'")
 
-    user_sid = SecurityDescriptor.get_sid_for_user()
-
+    # TO restore the saved DACL on exit
+    original = SecurityDescriptor.from_file(path)
     sd = SecurityDescriptor.from_file(path)
     sd.add_ace(
         AccessControlEntry(
-            AceType.SDDL_ACCESS_DENIED, rights=DIRECTORY_WRITE_RIGHTS, sid=user_sid
+            AceType.SDDL_ACCESS_DENIED,
+            rights=DIRECTORY_WRITE_RIGHTS,
+            sid=SecurityDescriptor.get_sid_for_user(),
         ),
         index=0,
     )
@@ -1279,8 +1282,4 @@ def read_only_directory(path: str) -> Generator[None, None, None]:
     try:
         yield
     finally:
-        sd = SecurityDescriptor.from_file(path)
-        sd.remove_ace(
-            sid=user_sid, rights=DIRECTORY_WRITE_RIGHTS, ace_type=AceType.SDDL_ACCESS_DENIED
-        )
-        sd.apply(path)
+        original.apply(path)

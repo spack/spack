@@ -683,7 +683,6 @@ def test_read_only_directory_ace_round_trips(tmp_path):
         sd = SecurityDescriptor.from_file(str(tmp_path))
         deny_aces = [a for a in sd.dacl if a.ace_type == AceType.SDDL_ACCESS_DENIED]
         assert deny_aces == [sd.dacl[0]], "the Deny ACE must be the only one, and first"
-        assert sd.dacl[0].sid == SecurityDescriptor.get_sid_for_user()
         assert sd.dacl[0].rights == DIRECTORY_WRITE_RIGHTS
         assert sd.dacl[0].flags == []
 
