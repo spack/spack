@@ -296,6 +296,40 @@ def test_isolate_reuse_old_self_target(isolate_paths, tmp_path, args):
     assert spack.config.canonicalize_path(user_scope_path) == str(isolate_scope_path / "user")
 
 
+@pytest.mark.parametrize("use_self", [False, True])
+def test_legacy_isolation_stops_migration(isolate_paths, tmp_path, capfd, use_self):
+    """Make sure an instance isolated by Spack < 1.3 is told how to isolate it again, and that
+    nothing is migrated to the home directory until it is."""
+    home_dir, base_prefix, etc_spack, isolate_scope_path = isolate_paths
+    home_dir = Path(home_dir)
+    target = isolate_scope_path if use_self else tmp_path / "old-isolation"
+    isolate_scope_path.mkdir(parents=True)
+    (isolate_scope_path / "bootstrap.yaml").write_text(
+        f"bootstrap:\n  root: {target / 'bootstrap'}\n", encoding="utf-8"
+    )
+    (home_dir / ".spack").mkdir()
+    (home_dir / ".spack" / "config.yaml").write_text("config: {}\n", encoding="utf-8")
+    old_env = Path(spack.paths.old_envs_path) / "legacy"
+    old_env.mkdir(parents=True)
+    (old_env / "spack.yaml").write_text("spack:\n  specs: []\n", encoding="utf-8")
+
+    with pytest.raises(SystemExit):
+        spack.migrate.perform_migration()
+
+    expected = "--self --reuse-old" if use_self else f"--path {target} --reuse-old"
+    assert expected in capfd.readouterr().err
+    assert not (home_dir / ".config" / "spack").exists()
+    assert not spack.migrate.migration_done()
+
+    if use_self:
+        sp_isolate("--self", "--reuse-old")
+    else:
+        target.mkdir()
+        sp_isolate("--path", str(target), "--reuse-old")
+    assert spack.migrate.perform_migration() is False
+    assert not (home_dir / ".config" / "spack").exists()
+
+
 def test_isolate_path_self_target_requires_reuse(isolate_paths):
     """An existing self target is not reused implicitly through --path."""
     home_dir, base_prefix, etc_spack, isolate_scope_path = isolate_paths
