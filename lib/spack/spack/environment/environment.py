@@ -950,6 +950,10 @@ class ViewDescriptor:
         return True
 
     def specs_for_view(self, concrete_roots: List[Spec]) -> List[Spec]:
+        """Return the specs to be linked into the view in topological order."""
+        return self.exclude_duplicate_runtimes(self._installed_view_specs(concrete_roots))
+
+    def _installed_view_specs(self, concrete_roots: List[Spec]) -> List[Spec]:
         """Flatten the DAGs of the concrete roots, keep only unique, selected, and installed specs
         in topological order from root to leaf."""
         if self.link == "all":
@@ -965,11 +969,10 @@ class ViewDescriptor:
 
         # Filter selected, installed specs
         with spack.store.STORE.db.read_transaction():
-            result = [s for s in specs if s in self and spack.store.STORE.db.installed(s)]
+            return [s for s in specs if s in self and spack.store.STORE.db.installed(s)]
 
-        return self._exclude_duplicate_runtimes(result)
-
-    def regenerate(self, env: "Environment") -> None:
+    def installed_specs_for_environment(self, env: "Environment") -> List[Spec]:
+        """Return the installed candidates for this view before runtime deduplication."""
         # Roots that are marked install: false, or depend on one, are not part of the view
         installable = env.installable_roots()
         if self.groups is None:
@@ -983,7 +986,10 @@ class ViewDescriptor:
                 if c.dag_hash() in installable_hashes
             ]
 
-        specs = self.specs_for_view(concrete_roots)
+        return self._installed_view_specs(concrete_roots)
+
+    def regenerate(self, env: "Environment") -> None:
+        specs = self.exclude_duplicate_runtimes(self.installed_specs_for_environment(env))
         content_hash = self.content_hash(specs)
 
         if self._is_up_to_date(content_hash):
@@ -1057,7 +1063,8 @@ class ViewDescriptor:
             except OSError as exc:
                 tty.warn(f"Failed to remove old view at {old_root}\n{exc}")
 
-    def _exclude_duplicate_runtimes(self, specs: List[Spec]) -> List[Spec]:
+    @staticmethod
+    def exclude_duplicate_runtimes(specs: List[Spec]) -> List[Spec]:
         """Stably filter out duplicates of "runtime" tagged packages, keeping only latest."""
         # Maps packages tagged "runtime" to the spec with latest version.
         latest: Dict[str, Spec] = {}

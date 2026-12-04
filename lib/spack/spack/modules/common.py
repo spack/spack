@@ -98,7 +98,41 @@ class ModuleConfigurationCache:
         ] = {}
         self._local_installations: Dict[str, List[spack.spec.Spec]] = {}
         self._records: Dict[str, spack.database.InstallRecord] = {}
+        self._view_candidates: Dict[
+            Tuple[spack.environment.Environment, str], Dict[str, Dict[str, spack.spec.Spec]]
+        ] = {}
+        self._deduplicated_view_hashes: Dict[
+            Tuple[spack.environment.Environment, str, str], FrozenSet[str]
+        ] = {}
         self._database_read = False
+
+    def spec_in_view(
+        self, environment: spack.environment.Environment, view_name: str, spec: spack.spec.Spec
+    ) -> bool:
+        """Check whether the spec is selected for the view, caching results for the batch."""
+        key = (environment, view_name)
+        view = environment.views[view_name]
+        if key not in self._view_candidates:
+            by_name: Dict[str, Dict[str, spack.spec.Spec]] = collections.defaultdict(dict)
+            for candidate in view.installed_specs_for_environment(environment):
+                by_name[candidate.name][candidate.dag_hash()] = candidate
+            self._view_candidates[key] = by_name
+
+        candidates = self._view_candidates[key].get(spec.name)
+        spec_hash = spec.dag_hash()
+        if not candidates or spec_hash not in candidates:
+            return False
+        if len(candidates) == 1:
+            return True
+
+        # Runtime deduplication only compares specs with the same package name.
+        package_key = (environment, view_name, spec.name)
+        if package_key not in self._deduplicated_view_hashes:
+            self._deduplicated_view_hashes[package_key] = frozenset(
+                candidate.dag_hash()
+                for candidate in view.exclude_duplicate_runtimes(list(candidates.values()))
+            )
+        return spec_hash in self._deduplicated_view_hashes[package_key]
 
     def read_database(self) -> None:
         """Reads the records and the local installations from the database, in a single read
@@ -1193,6 +1227,8 @@ class ModuleContext(tengine.Context):
         use_view = self.conf.use_view
         assert isinstance(use_view, (bool, str))
 
+        view = None
+        projected: List[spack.spec.Spec] = []
         if use_view:
             spack_env = active_environment()
             if not spack_env:
@@ -1209,8 +1245,14 @@ class ModuleContext(tengine.Context):
                 )
 
             view = spack_env.views[view_name]
-        else:
-            view = None
+            cache = self.conf._configuration_cache
+            if cache.spec_in_view(spack_env, view_name, self.spec):
+                projected = [self.spec]
+                projected.extend(
+                    spec
+                    for spec in self.spec.traverse(deptype=dt.LINK | dt.RUN, root=False)
+                    if cache.spec_in_view(spack_env, view_name, spec)
+                )
 
         env = spack.util.environment.inspect_path(
             self.spec.prefix,
@@ -1234,10 +1276,8 @@ class ModuleContext(tengine.Context):
         self.spec.package.setup_run_environment(env)
 
         # Project the environment variables from prefix to view if needed
-        if view and self.spec in view:
-            spack.user_environment.project_env_mods(
-                *self.spec.traverse(deptype=dt.LINK | dt.RUN), view=view, env=env
-            )
+        if view and projected:
+            spack.user_environment.project_env_mods(*projected, view=view, env=env)
 
         # Modifications required from modules.yaml
         env.extend(self.conf.env)
