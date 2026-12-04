@@ -1,20 +1,37 @@
 # Copyright Spack Project Developers. See COPYRIGHT file for details.
 #
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
+import contextlib
 import os
+import pathlib
+import re
 import subprocess
+import textwrap
 from typing import Dict
 
 import pytest
 
 import spack.caches
+import spack.config
 import spack.environment as ev
+import spack.repo
 import spack.util.filesystem as fs
 from spack.main import SpackCommand
 
 develop = SpackCommand("develop")
 env = SpackCommand("env")
 extract_patch = SpackCommand("extract-patch")
+
+
+@contextlib.contextmanager
+def working_directory(path):
+    """Context manager to temporarily change working directory."""
+    old_cwd = os.getcwd()
+    try:
+        os.chdir(str(path))
+        yield
+    finally:
+        os.chdir(old_cwd)
 
 
 @pytest.fixture
@@ -141,7 +158,8 @@ class TestExtractPatch:
 
             # Try to extract patch (should warn about no changes)
             output = extract_patch("mpich")
-            # The command should complete but warn about no uncommitted changes
+            # Verify warning about no uncommitted changes
+            assert "No uncommitted changes found" in output
 
     def test_extract_patch_with_changes(self, tmp_path):
         """Test extract-patch with uncommitted changes"""
@@ -230,6 +248,8 @@ class TestExtractPatch:
         test_pkg_path = packages_path / "gitpkg"
         test_pkg_path.mkdir(parents=True)
 
+        # TODO: I think the package definitions can be factored into the fixture to avoid
+        # repetition
         # Write package.py with git-based versions
         package_py = test_pkg_path / "package.py"
         git_url = f"file://{git_repo_path}"
@@ -394,7 +414,9 @@ class TestExtractPatch:
         spack.repo.PATH.put_first(test_repo)
 
         try:
+            # TODO: all imports at top please
             import os
+            # TODO: use working dir context manager if this is still needed after delegating cleanup to fixture
             old_cwd = os.getcwd()
             os.chdir(str(work_dir))
 
@@ -442,12 +464,14 @@ class TestExtractPatch:
                 assert re.search(patch_pattern, updated_package_py), \
                     f"package.py missing patch directive with when='@1.1.0.1'"
 
+                # TODO: not clear why this is needed, I thought the repo fixture should handle cleaning this
                 # Clean up
                 patch_files = [f for f in os.listdir(test_pkg_path) if f.endswith(".patch")]
                 for pf in patch_files:
                     (test_pkg_path / pf).unlink()
 
         finally:
+            # TODO: shouldn't the fixture do this cleanup?
             os.chdir(old_cwd)
             spack.repo.PATH.remove(test_repo)
 
