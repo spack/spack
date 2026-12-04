@@ -305,6 +305,21 @@ def test_isolate_rejects_reuse_and_overwrite_together(isolate_paths):
     """Reuse and overwrite express contradictory target handling."""
     with pytest.raises(spack.main.SpackCommandError):
         sp_isolate("--self", "--reuse-old", "--overwrite")
+    assert "not allowed with argument" in sp_isolate.output
+
+
+def test_isolate_requires_target_or_undo(isolate_paths):
+    """isolate needs one of --path, --self, or --undo."""
+    with pytest.raises(spack.main.SpackCommandError):
+        sp_isolate()
+    assert "one of the arguments" in sp_isolate.output
+
+
+def test_isolate_rejects_self_and_path_together(isolate_paths, tmp_path):
+    """--self and --path name different isolation targets."""
+    with pytest.raises(spack.main.SpackCommandError):
+        sp_isolate("--self", "--path", str(tmp_path))
+    assert "not allowed with argument" in sp_isolate.output
 
 
 def test_self_isolate(isolate_paths, tmp_path):
