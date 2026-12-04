@@ -32,6 +32,11 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
         help='version to apply patch to (e.g., "develop", "1.2.3"); overrides automatic inference',
     )
     subparser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="overwrite existing patch file for this version (errors if no existing patch)",
+    )
+    subparser.add_argument(
         "--no-update-package",
         action="store_true",
         help="don't update package.py with patch directive",
@@ -252,6 +257,35 @@ def _update_package_py(pkg_cls, patch_filename: str, when_clause: str) -> None:
     tty.msg(f"Updated {package_py_path} with patch directive")
 
 
+def _find_existing_patch_for_version(pkg_cls, version: str) -> Optional[str]:
+    """
+    Find an existing patch file that applies to the given version.
+
+    Returns:
+        The patch filename if found, None otherwise
+    """
+    package_py_path = pkg_cls.module.__file__
+    with open(package_py_path, "r") as f:
+        content = f.read()
+
+    # Look for patch() directives that apply to this version
+    # Pattern: patch("filename.patch", when="@version")
+    # We need to match various formats and extract the filename
+    when_pattern = f'when="@{re.escape(version)}"'
+
+    # Find all patch directives with this when clause
+    # Match: patch("filename", when="@version") or patch('filename', when='@version')
+    patch_pattern = r'patch\(["\']([^"\']+\.patch)["\'][^)]*' + when_pattern + r'[^)]*\)'
+
+    matches = re.findall(patch_pattern, content)
+
+    if matches:
+        # Return the first match
+        return matches[0]
+
+    return None
+
+
 def _insert_after_class_def(content: str, patch_line: str) -> str:
     """
     Insert patch line after class definition, ideally after version/depends_on directives.
@@ -323,26 +357,7 @@ def extract_patch(parser, args):
         tty.warn("No uncommitted changes found in the source directory")
         return
 
-    # Determine output filename
-    if args.output:
-        patch_filename = args.output
-    else:
-        sha_to_use = uncommitted_sha or current_sha or "unknown"
-        patch_filename = f"{package_name}-{sha_to_use}.patch"
-
-    # Get package directory
-    package_dir = os.path.dirname(pkg_cls.module.__file__)
-    output_path = os.path.join(package_dir, patch_filename)
-
-    # Generate the patch
-    tty.msg(f"Generating patch file: {patch_filename}")
-    if not _generate_patch(src_path, output_path):
-        tty.warn("No changes to generate patch from")
-        return
-
-    tty.msg(f"Patch file created: {output_path}")
-
-    # Determine version for the patch
+    # Determine version for the patch (need this before determining filename for --overwrite)
     if args.apply_for_version:
         # User provided explicit version override
         version = args.apply_for_version
@@ -365,8 +380,41 @@ def extract_patch(parser, args):
     if new_commit:
         tty.msg(f'New version entry needed: version("{version}", commit="{new_commit}")')
 
-    # Update package.py
-    if not args.no_update_package:
+    # Handle --overwrite flag
+    if args.overwrite:
+        # Find existing patch for this version
+        existing_patch = _find_existing_patch_for_version(pkg_cls, version)
+        if not existing_patch:
+            raise SpackError(
+                f"No existing patch found for version {version}. "
+                f"Use without --overwrite to create a new patch."
+            )
+        patch_filename = existing_patch
+        tty.msg(f"Overwriting existing patch: {patch_filename}")
+    else:
+        # Determine output filename
+        if args.output:
+            patch_filename = args.output
+        else:
+            sha_to_use = uncommitted_sha or current_sha or "unknown"
+            patch_filename = f"{package_name}-{sha_to_use}.patch"
+
+    # Get package directory
+    package_dir = os.path.dirname(pkg_cls.module.__file__)
+    output_path = os.path.join(package_dir, patch_filename)
+
+    # Generate the patch
+    tty.msg(f"Generating patch file: {patch_filename}")
+    if not _generate_patch(src_path, output_path):
+        tty.warn("No changes to generate patch from")
+        return
+
+    tty.msg(f"Patch file created: {output_path}")
+
+    # Update package.py (skip if --overwrite since directive already exists)
+    if args.overwrite:
+        tty.msg("Patch directive already exists in package.py (not modified)")
+    elif not args.no_update_package:
         _update_package_py(pkg_cls, patch_filename, when_clause)
         tty.msg("Successfully added patch directive to package.py")
         if new_commit:

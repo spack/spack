@@ -47,6 +47,7 @@ spack extract-patch [OPTIONS] PACKAGE
 **Options:**
 - `-o OUTPUT, --output OUTPUT`: Specify the output patch filename (default: auto-generated based on package name and git SHA)
 - `-A VERSION, --apply-for-version VERSION`: Explicitly specify which version to apply the patch to (overrides automatic inference)
+- `--overwrite`: Overwrite an existing patch file for this version (errors if no existing patch found)
 - `--no-update-package`: Don't automatically add the patch directive to package.py
 
 ### Examples
@@ -179,7 +180,39 @@ This is useful when:
 - You need to explicitly control which version gets the patch
 - You're testing a fix that should apply to multiple versions
 
-#### Example 6: Extract patch without updating package.py
+#### Example 6: Overwrite an existing patch
+
+```bash
+# Package already has: patch("mfem-dev-fix.patch", when="@develop")
+# You've made more changes and want to update that patch
+spack add mfem@develop
+spack concretize
+spack develop mfem@develop
+cd $(spack location -p mfem)
+# Make additional changes
+vim src/file.cpp
+# Overwrite the existing patch file
+spack extract-patch --overwrite mfem
+```
+
+This will:
+- Find the existing patch file for `@develop` (e.g., `mfem-dev-fix.patch`)
+- Overwrite it with the new patch content
+- **Not** add a new patch directive (the existing one is kept)
+
+Use this when:
+- Iterating on a patch - making incremental improvements
+- The patch already exists in package.py but needs updating
+- You want to keep the same patch filename
+
+**Error case**: If no patch exists for the version, `--overwrite` will error:
+```bash
+spack extract-patch --overwrite mylib  # No existing patch for inferred version
+# Error: No existing patch found for version 1.2.3.
+#        Use without --overwrite to create a new patch.
+```
+
+#### Example 7: Extract patch without updating package.py
 
 ```bash
 spack extract-patch --no-update-package zlib

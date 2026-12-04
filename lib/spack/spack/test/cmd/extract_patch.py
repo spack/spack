@@ -494,6 +494,127 @@ class TestExtractPatch:
                         f"Expected 1 patch file, found {len(patch_files)}"
                     )
 
+    def test_extract_patch_overwrite_flag(
+        self, tmp_path, mutable_mock_repo, git_repo_with_versions
+    ):
+        """Test extract-patch with --overwrite flag to update an existing patch"""
+        git_repo_path = git_repo_with_versions["path"]
+        git_url = f"file://{git_repo_path}"
+        commits = {
+            "1.1": git_repo_with_versions["commits"]["1.1"],
+            "1.0": git_repo_with_versions["commits"]["1.0"],
+        }
+
+        with custom_spack_repo(
+            tmp_path, "test_overwrite", "gitpkg4", "Gitpkg4", git_url, commits
+        ) as repo_info:
+            package_dir = repo_info["package_dir"]
+            work_dir = repo_info["work_dir"]
+            package_py = package_dir / "package.py"
+
+            # Manually add an existing patch directive to the package
+            original_content = package_py.read_text()
+            # Insert a patch directive for @1.1
+            existing_patch_name = "gitpkg4-existing.patch"
+            patch_line = f'\n    patch("{existing_patch_name}", when="@1.1")\n'
+            # Find the install method and insert before it
+            updated_content = original_content.replace(
+                "    def install(", f'{patch_line}\n    def install('
+            )
+            package_py.write_text(updated_content)
+
+            # Create a dummy existing patch file
+            existing_patch_path = package_dir / existing_patch_name
+            existing_patch_path.write_text("dummy patch content\n")
+
+            with working_directory(work_dir):
+                env("create", "test_overwrite")
+                with ev.read("test_overwrite") as e:
+                    e.add("gitpkg4@1.1")
+                    e.concretize()
+                    e.write()
+
+                    develop("gitpkg4@1.1")
+
+                    # Get the developed source path
+                    dev_entry = e.dev_specs["gitpkg4"]
+                    dev_path = spack.config.canonicalize_path(
+                        dev_entry.get("path", "gitpkg4"), default_wd=e.path
+                    )
+
+                    # Make a modification to the source
+                    modified_src = pathlib.Path(dev_path) / "main.c"
+                    modified_src.write_text(
+                        '#include <stdio.h>\n'
+                        'int main() { printf("overwrite test!\\n"); return 0; }\n'
+                    )
+
+                    # Extract patch with --overwrite flag
+                    extract_patch("--overwrite", "gitpkg4")
+
+                    # Verify the existing patch file was overwritten
+                    updated_patch_content = existing_patch_path.read_text()
+                    assert "overwrite test" in updated_patch_content, (
+                        "Patch file was not overwritten with new content"
+                    )
+                    assert updated_patch_content != "dummy patch content\n", (
+                        "Patch file still has old content"
+                    )
+
+                    # Verify package.py was NOT modified (patch directive already existed)
+                    final_package_content = package_py.read_text()
+                    assert final_package_content == updated_content, (
+                        "package.py should not be modified when using --overwrite"
+                    )
+
+                    # Verify there's still only one patch directive for @1.1
+                    patch_count = final_package_content.count('when="@1.1"')
+                    assert patch_count == 1, f"Expected 1 patch directive, found {patch_count}"
+
+    def test_extract_patch_overwrite_without_existing_patch(
+        self, tmp_path, mutable_mock_repo, git_repo_with_versions
+    ):
+        """Test that --overwrite errors when no existing patch exists"""
+        git_repo_path = git_repo_with_versions["path"]
+        git_url = f"file://{git_repo_path}"
+        commits = {
+            "1.1": git_repo_with_versions["commits"]["1.1"],
+            "1.0": git_repo_with_versions["commits"]["1.0"],
+        }
+
+        with custom_spack_repo(
+            tmp_path, "test_overwrite_err", "gitpkg5", "Gitpkg5", git_url, commits
+        ) as repo_info:
+            work_dir = repo_info["work_dir"]
+
+            with working_directory(work_dir):
+                env("create", "test_overwrite_err")
+                with ev.read("test_overwrite_err") as e:
+                    e.add("gitpkg5@1.1")
+                    e.concretize()
+                    e.write()
+
+                    develop("gitpkg5@1.1")
+
+                    # Get the developed source path
+                    dev_entry = e.dev_specs["gitpkg5"]
+                    dev_path = spack.config.canonicalize_path(
+                        dev_entry.get("path", "gitpkg5"), default_wd=e.path
+                    )
+
+                    # Make a modification
+                    modified_src = pathlib.Path(dev_path) / "main.c"
+                    modified_src.write_text(
+                        '#include <stdio.h>\n'
+                        'int main() { printf("test!\\n"); return 0; }\n'
+                    )
+
+                    # Try to extract with --overwrite when no existing patch exists
+                    # Should error
+                    with pytest.raises(Exception) as exc_info:
+                        extract_patch("--overwrite", "gitpkg5")
+                    assert "No existing patch found" in str(exc_info.value)
+
     def test_extract_patch_fallback_non_git(self, tmp_path, mutable_mock_repo):
         """Test extract-patch fallback logic for non-git/tarball-based packages"""
         # URL-based package (None for git_url, versions dict for URL packages)
