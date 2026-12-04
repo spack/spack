@@ -21,7 +21,11 @@ import spack.util.filesystem as fs
 from spack.config import Configuration
 from spack.enums import ConfigScopePriority
 from spack.environment import SpackEnvironmentConfigError
-from spack.environment.environment import CURRENT_LOCKFILE_VERSION, EnvironmentManifestFile
+from spack.environment.environment import (
+    CURRENT_LOCKFILE_VERSION,
+    EnvironmentManifestFile,
+    environment_name,
+)
 from spack.environment.list import UndefinedReferenceError
 from spack.traverse import traverse_nodes
 from spack.util.lang import Singleton, ensure_unwrapped
@@ -1067,6 +1071,102 @@ def test_cannot_create_env_above_another_env(mutable_mock_env_path):
     ev.create("group/inner")
     with pytest.raises(ev.SpackEnvironmentError, match="would contain existing environment"):
         ev.create("group")
+
+
+def test_environment_name_with_symlinked_path(mutable_mock_env_path, tmp_path):
+    """Test that environment_name correctly handles symlinked paths."""
+    env = ev.create("test_env")
+    symlink_dir = tmp_path / "symlinked"
+    symlink_dir.mkdir()
+    symlink_to_env = symlink_dir / "env_link"
+    symlink_to_env.symlink_to(env.path)
+
+    result = environment_name(symlink_to_env)
+    assert result == "test_env", f"Expected 'test_env', got '{result}'"
+
+    nested_env = ev.create("group/nested_env")
+    symlink_to_nested = symlink_dir / "nested_link"
+    symlink_to_nested.symlink_to(nested_env.path)
+
+    result = environment_name(symlink_to_nested)
+    assert result == "group/nested_env", f"Expected 'group/nested_env', got '{result}'"
+
+
+@pytest.mark.parametrize("alias", ["alias", "group/alias"])
+def test_environment_name_of_tracked_env_inside_env_root(mutable_mock_env_path, alias):
+    """A tracked environment whose target is inside the environment root is named after
+    the link, not after the target."""
+    target = mutable_mock_env_path / ".storage" / "target"
+    ev.create_in_dir(target)
+    link = mutable_mock_env_path / alias
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(target)
+
+    assert ev.all_environment_names() == [alias]
+    assert environment_name(link) == alias
+    assert ev.read(alias).name == alias
+
+    assert environment_name(target) == str(target)
+    with ev.Environment(target):
+        assert ev.active(alias)
+
+
+def test_environment_name_in_symlinked_group(mutable_mock_env_path, tmp_path):
+    """A group directory that is a symlink keeps its name in the environment name."""
+    external = tmp_path / "external"
+    ev.create_in_dir(external / "demo")
+    mutable_mock_env_path.mkdir(parents=True, exist_ok=True)
+    (mutable_mock_env_path / "group").symlink_to(external)
+
+    assert ev.all_environment_names() == ["group/demo"]
+    assert environment_name(mutable_mock_env_path / "group" / "demo") == "group/demo"
+    assert ev.read("group/demo").name == "group/demo"
+
+
+def test_environment_name_resolves_symlinks_before_parent_dirs(mutable_mock_env_path, tmp_path):
+    """ENV_ROOT/group/../demo is not ENV_ROOT/demo if ENV_ROOT/group is a symlink."""
+    ev.create("demo")
+    ev.create_in_dir(tmp_path / "external" / "demo")
+    (tmp_path / "external" / "subdir").mkdir()
+    (mutable_mock_env_path / "group").symlink_to(tmp_path / "external" / "subdir")
+
+    path = os.path.join(str(mutable_mock_env_path), "group", "..", "demo")
+    assert environment_name(path) == path
+
+
+@pytest.mark.parametrize("link", ["group", "env", "root", "loop", "alias"])
+def test_active_through_symlinks(mutable_mock_env_path, tmp_path, link):
+    """An environment activated through any path is highlighted under its listed name."""
+    if link == "group":
+        ev.create_in_dir(tmp_path / "external" / "demo")
+        mutable_mock_env_path.mkdir(parents=True, exist_ok=True)
+        (mutable_mock_env_path / "group").symlink_to(tmp_path / "external")
+    else:
+        ev.create("group/demo")
+    paths = {
+        "group": mutable_mock_env_path / "group" / "demo",
+        "env": tmp_path / "link",
+        "root": tmp_path / "envs-link" / "group" / "demo",
+        "loop": mutable_mock_env_path / "loop" / "group" / "demo",
+        "alias": mutable_mock_env_path / "alias",
+    }
+    targets = {
+        "env": mutable_mock_env_path / "group" / "demo",
+        "root": mutable_mock_env_path,
+        "loop": mutable_mock_env_path,
+        "alias": mutable_mock_env_path / "group" / "demo",
+    }
+    if link in targets:
+        (paths[link] if link in ("env", "alias") else paths[link].parents[1]).symlink_to(
+            targets[link]
+        )
+
+    names = ev.all_environment_names()
+    assert len(names) == 1
+    assert ev.read(names[0]).name == names[0]
+    for path in (paths[link], mutable_mock_env_path / "group" / "demo"):
+        with ev.Environment(path):
+            assert ev.active(names[0])
 
 
 def test_env_include_configs(mutable_mock_env_path, mutable_config: Configuration):
