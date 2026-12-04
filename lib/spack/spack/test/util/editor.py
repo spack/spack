@@ -8,6 +8,7 @@ import sys
 import pytest
 
 import spack.util.editor as ed
+import spack.util.executable as exe
 from spack.util.filesystem import set_executable
 
 pytestmark = pytest.mark.usefixtures("working_env")
@@ -74,17 +75,17 @@ def gvim_exe(tmp_path_factory: pytest.TempPathFactory):
 
 def test_find_exe_from_env_var(good_exe):
     os.environ["EDITOR"] = good_exe
-    assert ed._find_exe_from_env_var("EDITOR") == (good_exe, [good_exe])
+    assert exe.find_exe_from_env_var("EDITOR") == (good_exe, [good_exe])
 
 
 def test_find_exe_from_env_var_with_args(good_exe):
     os.environ["EDITOR"] = good_exe + " a b c"
-    assert ed._find_exe_from_env_var("EDITOR") == (good_exe, [good_exe, "a", "b", "c"])
+    assert exe.find_exe_from_env_var("EDITOR") == (good_exe, [good_exe, "a", "b", "c"])
 
 
 def test_find_exe_from_env_var_bad_path(nosuch_exe):
     os.environ["EDITOR"] = nosuch_exe
-    assert ed._find_exe_from_env_var("FOO") == (None, [])
+    assert exe.find_exe_from_env_var("FOO") == (None, [])
 
 
 def test_editor_gvim_special_case(gvim_exe):
@@ -129,7 +130,7 @@ def test_editor_precedence(good_exe, gvim_exe, vim_exe, bad_exe):
 def test_find_exe_from_env_var_no_editor():
     if "FOO" in os.environ:
         os.environ.unset("FOO")
-    assert ed._find_exe_from_env_var("FOO") == (None, [])
+    assert exe.find_exe_from_env_var("FOO") == (None, [])
 
 
 def test_editor(editor_var, good_exe):
@@ -238,7 +239,7 @@ def test_exec_fn_executable(editor_var, good_exe, bad_exe):
     ],
 )
 def test_split_windows_args(cmdline, expected):
-    assert ed._split_windows_args(cmdline) == expected
+    assert exe._split_windows_args(cmdline) == expected
 
 
 @pytest.fixture(scope="session")
@@ -254,7 +255,7 @@ def spaced_exe(tmp_path_factory: pytest.TempPathFactory):
 def test_find_exe_from_env_var_windows_path_with_spaces(spaced_exe, quoted):
     value = f'"{spaced_exe}"' if quoted else spaced_exe
     os.environ["EDITOR"] = value + r' --wait "C:\a dir\b.txt"'
-    assert ed._find_exe_from_env_var("EDITOR") == (
+    assert exe.find_exe_from_env_var("EDITOR") == (
         spaced_exe,
         [spaced_exe, "--wait", r"C:\a dir\b.txt"],
     )

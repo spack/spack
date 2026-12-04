@@ -787,3 +787,22 @@ A handful of additional environment variables influence Spack's runtime behavior
    Override the ``grep`` binary used by ``spack pkg grep``.
    Useful for substituting a faster alternative such as ``ripgrep`` or
    ``ugrep``.
+
+.. envvar:: SPACK_PAGER
+
+   Set the pager command for long interactive output, for example ``export SPACK_PAGER='less -R'``.
+   Spack accepts a command with arguments and quoted paths.
+   It uses :envvar:`PAGER` when ``SPACK_PAGER`` is unset.
+   Set ``SPACK_PAGER`` to an empty string to disable paging even when ``PAGER`` is set.
+   If neither variable supplies a command, Spack writes directly to the terminal.
+
+   Paging applies to help and human-readable reports such as ``spack list``, ``spack find``, ``spack info``, and ``spack config get``.
+   For ``spack concretize``, only the final spec report is paged, after the environment lockfile is written.
+   Spack starts the pager only when the output exceeds the available terminal rows, both stdin and stdout are terminals, and ``TERM`` is different from ``dumb``.
+   Color settings still apply.
+   Use a pager that can display ANSI colors, such as ``less -R``, to see them.
+   If the pager fails to start, Spack writes the output directly.
+
+.. envvar:: PAGER
+
+   Standard pager command used when :envvar:`SPACK_PAGER` is unset.

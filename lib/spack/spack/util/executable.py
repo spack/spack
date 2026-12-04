@@ -9,7 +9,19 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path, PurePath
-from typing import BinaryIO, Callable, Dict, List, Optional, Sequence, Tuple, Type, Union, overload
+from typing import (
+    BinaryIO,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Optional,
+    Sequence,
+    Tuple,
+    Type,
+    Union,
+    overload,
+)
 
 from spack.vendor.typing_extensions import Literal
 
@@ -18,7 +30,14 @@ from spack.util import tty
 from spack.util.environment import EnvironmentModifications
 from spack.util.path import system_path_filter
 
-__all__ = ["Executable", "resolve_exe", "which", "which_string", "ProcessError"]
+__all__ = [
+    "Executable",
+    "find_exe_from_env_var",
+    "resolve_exe",
+    "which",
+    "which_string",
+    "ProcessError",
+]
 
 #: Extensions Windows considers executable, when ``PATHEXT`` is not set in the environment
 WINDOWS_DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"
@@ -441,6 +460,81 @@ def resolve_exe(path: Union[str, Path]) -> Optional[str]:
     if sys.platform == "win32":
         return _win_resolve_exe(file_path)
     return file_path if os.path.isfile(file_path) and os.access(file_path, os.X_OK) else None
+
+
+def _split_windows_args(args: str) -> List[str]:
+    """Split a Windows command line string into arguments, following the MSVC runtime rules.
+
+    Whitespace separates arguments, double quotes group them, and backslashes are literal
+    unless they precede a double quote (``2n`` backslashes + ``"`` yield ``n`` backslashes and
+    toggle quoting, ``2n+1`` backslashes + ``"`` yield ``n`` backslashes and a literal ``"``).
+    """
+    result: List[str] = []
+    current: Optional[str] = None
+    in_quotes = False
+    for match in re.finditer(r'(\\*)"|(\\+)|(\s+)|([^\\"\s]+)', args):
+        slashes_before_quote, slashes, space, text = match.groups()
+        if space is not None and not in_quotes:
+            if current is not None:
+                result.append(current)
+                current = None
+            continue
+        current = current or ""
+        if slashes_before_quote is not None:
+            current += "\\" * (len(slashes_before_quote) // 2)
+            if len(slashes_before_quote) % 2:
+                current += '"'
+            else:
+                in_quotes = not in_quotes
+        else:
+            current += slashes or space or text
+    if current is not None:
+        result.append(current)
+    return result
+
+
+def _windows_exe_candidates(value: str) -> Iterator[Tuple[str, List[str]]]:
+    """Yield possible ``(program, args)`` splits of a Windows command line, in the order
+    ``CreateProcess`` would try them."""
+    if value.startswith('"'):
+        program, _, rest = value[1:].partition('"')
+        yield program, _split_windows_args(rest)
+        return
+
+    # An unquoted program path may contain spaces (e.g. C:\Program Files\...), so like
+    # CreateProcess, try each whitespace-delimited prefix, shortest first.
+    for match in re.finditer(r"\s+|$", value):
+        yield value[: match.start()], _split_windows_args(value[match.end() :])
+
+
+def find_exe_from_env_var(var: str) -> Tuple[Optional[str], List[str]]:
+    """Find an executable from an environment variable.
+
+    Args:
+        var: environment variable name
+
+    Returns:
+        executable path (or None if not found) and the full argument list parsed from the env
+        var, starting with the executable path itself (i.e. ``argv`` for ``os.execv``)
+    """
+    value = os.environ.get(var, "").strip()
+    if not value:
+        return None, []
+
+    # split env var into executable and args if needed
+    if sys.platform == "win32":
+        # backslashes are path separators on Windows, not escapes, so shlex can't be used
+        candidates: Iterator[Tuple[str, List[str]]] = _windows_exe_candidates(value)
+    else:
+        args = shlex.split(value)
+        candidates = iter([(args[0], args[1:])] if args else [])
+
+    for program, args in candidates:
+        exe = which_string(program)
+        if exe:
+            return exe, [exe] + args
+
+    return None, []
 
 
 @overload
