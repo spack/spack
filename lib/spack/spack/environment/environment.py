@@ -2695,7 +2695,7 @@ class Environment:
 
         concretized_order = [x.hash for x in self.concretized_roots]
         first_seen, concretized_order = self._filter_specs(
-            reader, json_specs_by_hash, concretized_order
+            reader, json_specs_by_hash, concretized_order, current_lockfile_format
         )
         for idx, spec_dag_hash in enumerate(concretized_order):
             self.concretized_roots[idx].hash = spec_dag_hash
@@ -2707,7 +2707,7 @@ class Environment:
             for env_name, roots in self.included_concretized_roots.items():
                 order = [x.hash for x in roots]
                 filtered_spec, new_order = self._filter_specs(
-                    reader, included_json_specs_by_hash, order
+                    reader, included_json_specs_by_hash, order, current_lockfile_format
                 )
                 first_seen.update(filtered_spec)
                 for idx, spec_dag_hash in enumerate(new_order):
@@ -2716,15 +2716,12 @@ class Environment:
             for env_path, roots in self.included_concretized_roots.items():
                 self.included_specs_by_hash[env_path] = {x.hash: first_seen[x.hash] for x in roots}
 
-    def _filter_specs(self, reader, json_specs_by_hash, order_concretized):
+    def _filter_specs(self, reader, json_specs_by_hash, order_concretized, lockfile_version):
         # Track specs by their lockfile key.  Currently, spack uses the finest
         # grained hash as the lockfile key, while older formats used the build
         # hash or a previous incarnation of the DAG hash (one that did not
         # include build deps or package hash).
         specs_by_hash = {}
-
-        # Track specs by their DAG hash, allows handling DAG hash collisions
-        first_seen = {}
 
         # First pass: Put each spec in the map ignoring dependencies
         for lockfile_key, node_dict in json_specs_by_hash.items():
@@ -2754,20 +2751,16 @@ class Environment:
         if reader.SPEC_VERSION < 6:
             spack.repo.reconstruct_virtuals(specs_by_hash.values(), repo=spack.repo.PATH)
 
-        # Traverse the root specs one at a time in the order they appear.
-        # The first time we see each DAG hash, that's the one we want to
-        # keep.  This is only required as long as we support older lockfile
-        # formats where the mapping from DAG hash to lockfile key is possibly
-        # one-to-many.
+        # Lockfiles other than v2 and v3 are keyed by DAG hash
+        if lockfile_version not in (2, 3):
+            return specs_by_hash, order_concretized
 
-        for lockfile_key in order_concretized:
-            for s in specs_by_hash[lockfile_key].traverse():
-                if s.dag_hash() not in first_seen:
-                    first_seen[s.dag_hash()] = s
-
-        # Now make sure concretized_order and our internal specs dict
-        # contains the keys used by modern spack (i.e. the dag_hash
-        # that includes build deps and package hash).
+        # Lockfiles v2 and v3 are keyed by build hash, so nodes differing only in build deps share
+        # a DAG hash. The first of them reached from the roots, in order, is kept.
+        first_seen = {}
+        roots = [specs_by_hash[lockfile_key] for lockfile_key in order_concretized]
+        for s in traverse.traverse_nodes(roots):
+            first_seen.setdefault(s.dag_hash(), s)
 
         order_concretized = [specs_by_hash[h_key].dag_hash() for h_key in order_concretized]
 
