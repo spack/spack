@@ -252,7 +252,7 @@ The copies differ from the originals in a few ways:
 * Each copy contains a ``.migration-<hash>`` file that lets Spack recognize its own copy if the migration is run again.
   In an environment kept in Git, add it to ``.gitignore``.
 
-Some environments cannot be copied safely, and Spack keeps **all** environments in the old location rather than splitting them (the summary message says ``Retained: environments``):
+Some environments cannot be copied safely, and Spack keeps **all** environments in the old location rather than splitting them (the summary message lists them under "Kept resources in place in the Spack prefix"):
 
 * an environment that contains an install tree (a ``.spack-db`` directory), because the installed binaries contain hardcoded absolute paths;
 * an environment with develop specs (``dev_path`` in ``spack.lock``), because their hashes depend on the path;
