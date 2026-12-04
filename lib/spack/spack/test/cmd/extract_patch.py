@@ -437,9 +437,62 @@ class TestExtractPatch:
                         "package.py missing patch directive with when='@1.1.0.1'"
                     )
 
-    # TODO: Add test for --apply-for-version/-A flag when implemented
-    # The flag should let users specify the version: e.g., "-A develop" -> when="@develop"
-    # Test would need: git repo with develop branch + extra commit beyond v1.1
+    def test_extract_patch_apply_for_version_flag(
+        self, tmp_path, mutable_mock_repo, git_repo_with_versions
+    ):
+        """Test extract-patch with --apply-for-version flag to override version inference"""
+        git_repo_path = git_repo_with_versions["path"]
+        git_url = f"file://{git_repo_path}"
+        commits = {
+            "1.1": git_repo_with_versions["commits"]["1.1"],
+            "1.0": git_repo_with_versions["commits"]["1.0"],
+        }
+
+        with custom_spack_repo(
+            tmp_path, "test_apply_version", "gitpkg3", "Gitpkg3", git_url, commits
+        ) as repo_info:
+            package_dir = repo_info["package_dir"]
+            work_dir = repo_info["work_dir"]
+            package_py = package_dir / "package.py"
+
+            with working_directory(work_dir):
+                env("create", "test_override")
+                with ev.read("test_override") as e:
+                    e.add("gitpkg3@1.1")
+                    e.concretize()
+                    e.write()
+
+                    develop("gitpkg3@1.1")
+
+                    # Get the developed source path
+                    dev_entry = e.dev_specs["gitpkg3"]
+                    dev_path = spack.config.canonicalize_path(
+                        dev_entry.get("path", "gitpkg3"), default_wd=e.path
+                    )
+
+                    # Make a modification to the source
+                    modified_src = pathlib.Path(dev_path) / "main.c"
+                    modified_src.write_text(
+                        "#include <stdio.h>\n"
+                        'int main() { printf("version with override!\\n"); return 0; }\n'
+                    )
+
+                    # Extract patch with explicit version override
+                    # Even though we're at v1.1, force it to apply to "develop"
+                    extract_patch("--apply-for-version", "develop", "gitpkg3")
+
+                    # Verify package.py was updated with patch for "develop" (not 1.1)
+                    updated_package_py = package_py.read_text()
+                    patch_pattern = r'patch\([^)]*\.patch[^)]*when="@develop"[^)]*\)'
+                    assert re.search(patch_pattern, updated_package_py), (
+                        'package.py missing patch directive with when="@develop"'
+                    )
+
+                    # Verify patch file was created
+                    patch_files = [f for f in os.listdir(package_dir) if f.endswith(".patch")]
+                    assert len(patch_files) == 1, (
+                        f"Expected 1 patch file, found {len(patch_files)}"
+                    )
 
     def test_extract_patch_fallback_non_git(self, tmp_path, mutable_mock_repo):
         """Test extract-patch fallback logic for non-git/tarball-based packages"""

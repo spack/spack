@@ -27,6 +27,11 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
         "-o", "--output", help="output patch filename (default: <package>-<sha>.patch)"
     )
     subparser.add_argument(
+        "-A",
+        "--apply-for-version",
+        help='version to apply patch to (e.g., "develop", "1.2.3"); overrides automatic inference',
+    )
+    subparser.add_argument(
         "--no-update-package",
         action="store_true",
         help="don't update package.py with patch directive",
@@ -337,17 +342,25 @@ def extract_patch(parser, args):
 
     tty.msg(f"Patch file created: {output_path}")
 
-    # Infer version for the patch
-    # Try to get concretized spec
-    concretized_spec = None
-    matching_specs = env.all_matching_specs(spack.spec.Spec(package_name))
-    if matching_specs:
-        concretized_spec = matching_specs[0]
+    # Determine version for the patch
+    if args.apply_for_version:
+        # User provided explicit version override
+        version = args.apply_for_version
+        when_clause = f"@{version}"
+        new_commit = None
+        tty.msg(f"Using user-specified version for patch: {version} (when clause: {when_clause})")
+    else:
+        # Infer version automatically
+        # Try to get concretized spec
+        concretized_spec = None
+        matching_specs = env.all_matching_specs(spack.spec.Spec(package_name))
+        if matching_specs:
+            concretized_spec = matching_specs[0]
 
-    version, when_clause, new_commit = _infer_version_for_patch(
-        pkg_cls, src_path, concretized_spec
-    )
-    tty.msg(f"Inferred version for patch: {version} (when clause: {when_clause})")
+        version, when_clause, new_commit = _infer_version_for_patch(
+            pkg_cls, src_path, concretized_spec
+        )
+        tty.msg(f"Inferred version for patch: {version} (when clause: {when_clause})")
 
     if new_commit:
         tty.msg(f'New version entry needed: version("{version}", commit="{new_commit}")')

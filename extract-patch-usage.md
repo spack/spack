@@ -46,6 +46,7 @@ spack extract-patch [OPTIONS] PACKAGE
 
 **Options:**
 - `-o OUTPUT, --output OUTPUT`: Specify the output patch filename (default: auto-generated based on package name and git SHA)
+- `-A VERSION, --apply-for-version VERSION`: Explicitly specify which version to apply the patch to (overrides automatic inference)
 - `--no-update-package`: Don't automatically add the patch directive to package.py
 
 ### Examples
@@ -156,7 +157,29 @@ patch("urlpkg-c3d4e5f6.patch", when="@2.0")
 spack extract-patch -o fix-memory-leak.patch zlib
 ```
 
-#### Example 5: Extract patch without updating package.py
+#### Example 5: Override version with --apply-for-version
+
+```bash
+# You're developing @1.1 but want the patch to apply to @develop
+spack add mylib@1.1
+spack concretize
+spack develop mylib@1.1
+cd $(spack location -p mylib)
+vim src/main.c
+spack extract-patch --apply-for-version develop mylib
+```
+
+Result in package.py (patch forced to @develop regardless of inference):
+```python
+patch("mylib-abc123.patch", when="@develop")
+```
+
+This is useful when:
+- You want to apply a patch to a branch version like `@develop` even though you're developing a tagged version
+- You need to explicitly control which version gets the patch
+- You're testing a fix that should apply to multiple versions
+
+#### Example 6: Extract patch without updating package.py
 
 ```bash
 spack extract-patch --no-update-package zlib
