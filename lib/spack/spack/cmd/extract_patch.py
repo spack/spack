@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 
 import argparse
+import datetime
 import os
 import re
 import subprocess
@@ -29,12 +30,9 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
     subparser.add_argument(
         "-A",
         "--apply-for-version",
-        help='version to apply patch to (e.g., "develop", "1.2.3"); overrides automatic inference',
-    )
-    subparser.add_argument(
-        "--overwrite",
-        action="store_true",
-        help="overwrite existing patch file for this version (errors if no existing patch)",
+        metavar="VERSION",
+        help='version to apply patch to: explicit version ("develop", "1.2.3"), '
+        '".calver" (generate calver from commit date), or ".next" (next numeric version)',
     )
     subparser.add_argument(
         "--no-update-package",
@@ -257,6 +255,168 @@ def _update_package_py(pkg_cls, patch_filename: str, when_clause: str) -> None:
     tty.msg(f"Updated {package_py_path} with patch directive")
 
 
+def _generate_calver(src_path: str, pkg_cls, current_commit: str) -> str:
+    """
+    Generate a calendar version based on the current commit date.
+
+    If the generated calver already exists with a different commit,
+    generates an incremented version (calver.1, calver.2, etc.)
+
+    Returns:
+        Calendar version in format YYYY.MM.DD[.N]
+    """
+    try:
+        result = subprocess.run(
+            ["git", "log", "-1", "--format=%ci"],
+            cwd=src_path,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        commit_date_str = result.stdout.strip()
+        # Parse: "2024-12-04 10:30:45 -0800"
+        commit_date = datetime.datetime.strptime(commit_date_str.split()[0], "%Y-%m-%d")
+        base_calver = f"{commit_date.year}.{commit_date.month:02d}.{commit_date.day:02d}"
+
+        # Check if this calver exists as a version with a different commit
+        versions = pkg_cls.versions
+
+        # Try base calver first
+        if base_calver in versions:
+            version_data = versions[base_calver]
+            if hasattr(version_data, "get"):
+                existing_commit = version_data.get("commit")
+                if existing_commit and not existing_commit.startswith(current_commit[:7]):
+                    # Different commit - need to increment
+                    # Find highest .N suffix for this calver
+                    max_suffix = 0
+                    for v in versions.keys():
+                        v_str = str(v)
+                        if v_str.startswith(base_calver + "."):
+                            try:
+                                suffix = int(v_str.split(".")[-1])
+                                max_suffix = max(max_suffix, suffix)
+                            except ValueError:
+                                pass
+                    return f"{base_calver}.{max_suffix + 1}"
+
+        return base_calver
+
+    except subprocess.CalledProcessError as e:
+        raise SpackError(f"Failed to get commit date: {e}")
+
+
+def _generate_next_version(pkg_cls, concretized_spec: Optional[spack.spec.Spec]) -> str:
+    """
+    Generate the next numeric version.
+
+    Returns:
+        Next version string (e.g., "1.2.3.1" or "1.2.0.1")
+    """
+    if not concretized_spec or not concretized_spec.version:
+        raise SpackError("Cannot generate next version without concretized spec")
+
+    dev_version = concretized_spec.version
+    dev_version_str = str(dev_version)
+
+    # If developing a branch version, find the latest numbered version
+    if dev_version_str in ["develop", "main"] or dev_version.isdevelop():
+        versions = pkg_cls.versions
+        numbered_versions = [
+            v
+            for v in versions.keys()
+            if not str(v).startswith("develop") and not str(v).startswith("main")
+        ]
+
+        if not numbered_versions:
+            raise SpackError("Cannot generate next version: no numbered versions in package")
+
+        latest = max(numbered_versions)
+        dev_version_str = str(latest)
+
+    # Apply x.y.z.t inference
+    parts = dev_version_str.split(".")
+
+    if len(parts) == 2:
+        # x.y -> x.y.0.1
+        return f"{dev_version_str}.0.1"
+    elif len(parts) == 3:
+        # x.y.z -> x.y.z.1
+        return f"{dev_version_str}.1"
+    elif len(parts) == 4:
+        # x.y.z.t -> x.y.z.{t+1}
+        base = ".".join(parts[:3])
+        patch_num = int(parts[3]) + 1
+        return f"{base}.{patch_num}"
+    else:
+        # Fallback: append .1
+        return f"{dev_version_str}.1"
+
+
+def _get_git_remote_url(src_path: str) -> Optional[str]:
+    """Get the git remote URL from the source directory."""
+    try:
+        result = subprocess.run(
+            ["git", "remote", "get-url", "origin"],
+            cwd=src_path,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return result.stdout.strip()
+    except subprocess.CalledProcessError:
+        return None
+
+
+def _remove_patch_directive(pkg_cls, when_clause: str) -> None:
+    """
+    Remove a patch directive from package.py for the given when clause.
+    """
+    package_py_path = pkg_cls.module.__file__
+
+    with open(package_py_path, "r") as f:
+        content = f.read()
+
+    # Pattern to match patch() directive with this when clause
+    # Match the entire line including indentation and newline
+    pattern = r'^\s*patch\([^)]*when="' + re.escape(when_clause) + r'"[^)]*\)\s*\n'
+
+    new_content = re.sub(pattern, "", content, flags=re.MULTILINE)
+
+    with open(package_py_path, "w") as f:
+        f.write(new_content)
+
+    tty.msg(f"Removed patch directive for {when_clause} from package.py")
+
+
+def _add_git_attribute(pkg_cls, git_url: str) -> None:
+    """
+    Add git= attribute to package.py if it doesn't exist.
+    """
+    package_py_path = pkg_cls.module.__file__
+
+    with open(package_py_path, "r") as f:
+        content = f.read()
+
+    # Check if git attribute already exists
+    if re.search(r'^\s*git\s*=', content, re.MULTILINE):
+        return
+
+    # Find the homepage line and insert after it
+    # Pattern: find "homepage = ..." and insert git= after it
+    pattern = r'(^\s*homepage\s*=\s*[^\n]+\n)'
+    replacement = r'\1    git = "' + git_url + '"\n'
+
+    new_content = re.sub(pattern, replacement, content, flags=re.MULTILINE, count=1)
+
+    if new_content != content:
+        with open(package_py_path, "w") as f:
+            f.write(new_content)
+        tty.msg(f"Added git attribute to package.py: {git_url}")
+    else:
+        tty.warn("Could not automatically add git attribute to package.py")
+
+
 def _find_existing_patch_for_version(pkg_cls, version: str) -> Optional[str]:
     """
     Find an existing patch file that applies to the given version.
@@ -345,88 +505,166 @@ def extract_patch(parser, args):
     if not os.path.exists(src_path):
         raise SpackError(f"Source path {src_path} does not exist")
 
+    # Check if source is git-based (REQUIRED)
+    if not os.path.exists(os.path.join(src_path, ".git")):
+        raise SpackError(
+            f"Source directory {src_path} is not a git repository. "
+            "extract-patch requires git-based package source."
+        )
+
     tty.msg(f"Extracting patch from {src_path}")
 
     # Get package class
     pkg_cls = spack.repo.PATH.get_pkg_class(package_name)
 
-    # Get git info for naming
+    # Get concretized spec
+    concretized_spec = None
+    matching_specs = env.all_matching_specs(spack.spec.Spec(package_name))
+    if matching_specs:
+        concretized_spec = matching_specs[0]
+
+    # Get git info
     current_sha, uncommitted_sha, has_uncommitted = _get_git_info(src_path)
+    if not current_sha:
+        raise SpackError("Failed to get git commit information")
 
-    if not has_uncommitted:
-        tty.warn("No uncommitted changes found in the source directory")
-        return
+    # Get current commit (full)
+    result = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=src_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    current_commit = result.stdout.strip()
 
-    # Determine version for the patch (need this before determining filename for --overwrite)
+    # Determine version
+    new_commit = None
     if args.apply_for_version:
-        # User provided explicit version override
-        version = args.apply_for_version
-        when_clause = f"@{version}"
-        new_commit = None
-        tty.msg(f"Using user-specified version for patch: {version} (when clause: {when_clause})")
+        if args.apply_for_version == ".calver":
+            version = _generate_calver(src_path, pkg_cls, current_commit)
+            tty.msg(f"Generated calver: {version}")
+            new_commit = current_commit
+        elif args.apply_for_version == ".next":
+            version = _generate_next_version(pkg_cls, concretized_spec)
+            tty.msg(f"Generated next version: {version}")
+            new_commit = current_commit
+        else:
+            version = args.apply_for_version
+            tty.msg(f"Using user-specified version: {version}")
     else:
-        # Infer version automatically
-        # Try to get concretized spec
-        concretized_spec = None
-        matching_specs = env.all_matching_specs(spack.spec.Spec(package_name))
-        if matching_specs:
-            concretized_spec = matching_specs[0]
+        # Default: use concretized version
+        if not concretized_spec or not concretized_spec.version:
+            raise SpackError("Cannot infer version without concretized spec")
 
-        version, when_clause, new_commit = _infer_version_for_patch(
-            pkg_cls, src_path, concretized_spec
-        )
-        tty.msg(f"Inferred version for patch: {version} (when clause: {when_clause})")
+        version = str(concretized_spec.version)
+        tty.msg(f"Using concretized version: {version}")
 
-    if new_commit:
-        tty.msg(f'New version entry needed: version("{version}", commit="{new_commit}")')
+        # Check if we're on the wrong commit for this version
+        versions = pkg_cls.versions
+        if version in versions:
+            version_data = versions[version]
+            if hasattr(version_data, "get"):
+                expected_commit = version_data.get("commit")
+                if expected_commit and not expected_commit.startswith(current_commit[:7]):
+                    tty.warn(
+                        f"You are developing @{version} but on a different commit than expected."
+                    )
+                    tty.warn(f"Expected commit: {expected_commit}")
+                    tty.warn(f"Current commit: {current_commit}")
+                    tty.warn("Consider using -A=.next to create a new version")
+            elif version_data and os.path.exists(os.path.join(src_path, ".git")):
+                # Version exists but has no commit info, and we're in a git repo
+                tty.warn(f"Version @{version} has no associated commit")
+                tty.warn("Consider using -A=.next to create a new version")
 
-    # Handle --overwrite flag
-    if args.overwrite:
-        # Find existing patch for this version
-        existing_patch = _find_existing_patch_for_version(pkg_cls, version)
-        if not existing_patch:
-            raise SpackError(
-                f"No existing patch found for version {version}. "
-                f"Use without --overwrite to create a new patch."
-            )
+    when_clause = f"@{version}"
+
+    # Check for existing patch
+    existing_patch = _find_existing_patch_for_version(pkg_cls, version)
+
+    # Generate patch content
+    if has_uncommitted:
+        tty.msg("Generating patch from uncommitted changes")
+        patch_content = subprocess.run(
+            ["git", "diff", "HEAD"],
+            cwd=src_path,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    else:
+        patch_content = ""
+
+    # Handle no diff case
+    if not patch_content.strip():
+        if existing_patch:
+            # Remove existing patch directive
+            tty.msg(f"No uncommitted changes found and patch exists for {when_clause}")
+            _remove_patch_directive(pkg_cls, when_clause)
+            # Optionally remove the patch file
+            package_dir = os.path.dirname(pkg_cls.module.__file__)
+            patch_path = os.path.join(package_dir, existing_patch)
+            if os.path.exists(patch_path):
+                os.remove(patch_path)
+                tty.msg(f"Removed patch file: {existing_patch}")
+            return
+        else:
+            tty.warn("No uncommitted changes found")
+            return
+
+    # Determine patch filename
+    if existing_patch:
         patch_filename = existing_patch
         tty.msg(f"Overwriting existing patch: {patch_filename}")
+        is_new_patch = False
+    elif args.output:
+        patch_filename = args.output
+        is_new_patch = True
     else:
-        # Determine output filename
-        if args.output:
-            patch_filename = args.output
-        else:
-            sha_to_use = uncommitted_sha or current_sha or "unknown"
-            patch_filename = f"{package_name}-{sha_to_use}.patch"
+        sha_to_use = uncommitted_sha or current_sha or "unknown"
+        patch_filename = f"{package_name}-{sha_to_use}.patch"
+        is_new_patch = True
 
-    # Get package directory
+    # Write patch file
     package_dir = os.path.dirname(pkg_cls.module.__file__)
     output_path = os.path.join(package_dir, patch_filename)
 
-    # Generate the patch
-    tty.msg(f"Generating patch file: {patch_filename}")
-    if not _generate_patch(src_path, output_path):
-        tty.warn("No changes to generate patch from")
-        return
+    with open(output_path, "w") as f:
+        f.write(patch_content)
 
-    tty.msg(f"Patch file created: {output_path}")
+    tty.msg(f"Patch file {'created' if is_new_patch else 'updated'}: {output_path}")
 
-    # Update package.py (skip if --overwrite since directive already exists)
-    if args.overwrite:
-        tty.msg("Patch directive already exists in package.py (not modified)")
-    elif not args.no_update_package:
-        _update_package_py(pkg_cls, patch_filename, when_clause)
-        tty.msg("Successfully added patch directive to package.py")
+    # Handle git attribute for git-based source without git= attribute
+    is_git_package = hasattr(pkg_cls, "git") and pkg_cls.git
+    if not is_git_package and args.apply_for_version:
+        # Need to add git attribute
+        git_url = _get_git_remote_url(src_path)
+        if git_url:
+            _add_git_attribute(pkg_cls, git_url)
+
+    # Update package.py
+    if not args.no_update_package:
+        if is_new_patch:
+            _update_package_py(pkg_cls, patch_filename, when_clause)
+            tty.msg(f"Added patch directive to package.py for {when_clause}")
+        else:
+            tty.msg(f"Patch directive for {when_clause} already exists (not modified)")
+
         if new_commit:
             tty.warn("You need to manually add the version entry:")
             tty.msg(f'    version("{version}", commit="{new_commit}")')
     else:
-        tty.msg(f"To apply this patch, add the following to {package_name}/package.py:")
         if new_commit:
-            tty.msg(f'    version("{version}", commit="{new_commit}")')
-        tty.msg(f'    patch("{patch_filename}", when="{when_clause}")')
+            tty.msg(f'Add to package.py: version("{version}", commit="{new_commit}")')
+        tty.msg(f'Add to package.py: patch("{patch_filename}", when="{when_clause}")')
 
     tty.msg("\nDone! Next steps:")
     tty.msg("  1. Review the patch file")
-    tty.msg("  2. Test the patch by installing the package")
-    tty.msg("  3. Commit the patch and package.py changes")
+    if new_commit:
+        tty.msg("  2. Add the version entry to package.py")
+        tty.msg("  3. Test the patch by installing the package")
+        tty.msg("  4. Commit the patch and package.py changes")
+    else:
+        tty.msg("  2. Test the patch by installing the package")
+        tty.msg("  3. Commit the patch and package.py changes")
