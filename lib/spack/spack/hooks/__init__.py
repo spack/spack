@@ -29,6 +29,7 @@ class _HookRunner:
         "spack.hooks.windows_runtime_linkage",
         "spack.hooks.drop_redundant_rpaths",
         "spack.hooks.permissions_setters",
+        "spack.hooks.generate_spec_scripts",
         "spack.hooks.resolve_shared_libraries",
         # after all mutations to the install prefix, write metadata
         "spack.hooks.sbom_generate",
