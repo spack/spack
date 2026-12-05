@@ -625,12 +625,8 @@ def test_env_install_include_concrete_env(
     for spec in combined.all_specs():
         assert temporary_store.db.installed(spec)
 
-    assert test1_user_spec_hashes == [
-        x.hash for x in combined.included_concretized_roots[test1.path]
-    ]
-    assert test2_user_spec_hashes == [
-        x.hash for x in combined.included_concretized_roots[test2.path]
-    ]
+    assert test1_user_spec_hashes == [x.hash for x in combined.included_envs.roots[test1.path]]
+    assert test2_user_spec_hashes == [x.hash for x in combined.included_envs.roots[test2.path]]
 
     mpileaks_hash = combined.concretized_roots[0].hash
     mpileaks = combined.specs_by_hash[mpileaks_hash]
@@ -2572,7 +2568,7 @@ def test_env_include_concrete_add_env():
     new_env.write()
 
     # add new env to combined
-    combined.included_concrete_env_root_dirs.append(new_env.path)
+    combined.included_envs.root_dirs.append(new_env.path)
 
     # assert thing haven't changed yet
     with open(combined.lock_path, encoding="utf-8") as f:
@@ -2595,7 +2591,7 @@ def test_env_include_concrete_remove_env():
     test1, test2, combined = setup_combined_multiple_env()
 
     # remove test2 from combined
-    combined.included_concrete_env_root_dirs = [test1.path]
+    combined.included_envs.root_dirs = [test1.path]
 
     # assert test2 is still in combined's lockfile
     with open(combined.lock_path, encoding="utf-8") as f:
@@ -2762,14 +2758,12 @@ def test_concretize_include_concrete_env():
 
     # Check the test1 environment includes mpileaks, while the combined environment does not
     assert Spec("mpileaks") in {x.root for x in test1.concretized_roots}
-    assert Spec("mpileaks") not in {
-        x.root for x in combined.included_concretized_roots[test1.path]
-    }
+    assert Spec("mpileaks") not in {x.root for x in combined.included_envs.roots[test1.path]}
 
     # If we update the combined environment, it will include mpileaks too
     combined.concretize()
     combined.write()
-    assert Spec("mpileaks") in {x.root for x in combined.included_concretized_roots[test1.path]}
+    assert Spec("mpileaks") in {x.root for x in combined.included_envs.roots[test1.path]}
     with open(combined.lock_path, "rb") as f:
         assert f.read() != lockfile_before
 
@@ -2802,7 +2796,7 @@ def test_concretize_nested_include_concrete_envs():
         in lockfile_as_dict[ev.lockfile_include_key][test2.path][ev.lockfile_include_key]
     )
 
-    assert Spec("zlib") in {x.root for x in test3.included_concretized_roots[test1.path]}
+    assert Spec("zlib") in {x.root for x in test3.included_envs.roots[test1.path]}
 
 
 def test_concretize_nested_included_concrete():
@@ -2823,7 +2817,7 @@ def test_concretize_nested_included_concrete():
     test2.concretize()
     test2.write()
 
-    assert Spec("zlib") in {x.root for x in test2.included_concretized_roots[test1.path]}
+    assert Spec("zlib") in {x.root for x in test2.included_envs.roots[test1.path]}
 
     # Modify/re-concretize test1 to replace zlib with mpileaks
     with test1:
@@ -2840,7 +2834,7 @@ def test_concretize_nested_included_concrete():
     test3.concretize()
     test3.write()
 
-    included_roots = test3.included_concretized_roots[test1.path]
+    included_roots = test3.included_envs.roots[test1.path]
     assert len(included_roots) == 1
     assert Spec("mpileaks") in {x.root for x in included_roots}
 
@@ -2851,7 +2845,7 @@ def test_concretize_nested_included_concrete():
     test4 = ev.read("test4")
 
     def included_included_spec(path1, path2):
-        included_path1 = test4.included_concrete_spec_data[path1]
+        included_path1 = test4.included_envs.data[path1]
         included_path2 = included_path1[ev.lockfile_include_key][path2]
         return included_path2["roots"][0]["spec"]
 
@@ -5710,3 +5704,20 @@ def test_remove_reports_only_the_specs_it_removed(tmp_path: pathlib.Path):
 
         output = remove("mpileaks")
         assert "mpileaks has been removed" in output
+
+
+def test_env_without_includes_ignores_included_specs_in_lockfile():
+    """Tests that the specs of included environments in spack.lock are not part of the
+    environment once spack.yaml includes no environment.
+    """
+    _, _, combined = setup_combined_multiple_env()
+    with open(combined.manifest_path, "w", encoding="utf-8") as f:
+        f.write("spack:\n  specs: []\n")
+
+    e = ev.Environment(combined.path)
+    assert not list(e.concretized_specs())
+
+    with e:
+        add("libdwarf")
+        e.concretize()
+    assert [str(x) for x, _ in e.concretized_specs()] == ["libdwarf"]
