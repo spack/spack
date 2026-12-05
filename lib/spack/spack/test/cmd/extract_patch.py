@@ -223,8 +223,10 @@ class TestExtractPatch:
             # Verify warning about no uncommitted changes
             assert "No uncommitted changes found" in output
 
-    def test_extract_patch_with_changes(self, tmp_path):
-        """Test extract-patch with uncommitted changes"""
+    def test_not_git_based(self, tmp_path):
+        """Non-git-based package; the user initializes a git repository
+        and adds the source so that changes can be tracked. In this case
+        spack should be able to generate a patch file."""
         env("create", "test")
         with ev.read("test") as e:
             # Create a git repo in tmp_path
@@ -282,10 +284,15 @@ class TestExtractPatch:
             # Clean up
             os.remove(patch_path)
 
-    def test_extract_patch_git_based_package_simple(
+    # TODO: question: what if we set `-A=.next` (or any `-A`)? should
+    # this fail? that would be awkward because generally a user would
+    # be ok with overwriting.
+    def test_git_based_same_commit(
         self, tmp_path, mutable_mock_repo, git_repo_with_versions
     ):
-        """Test extract-patch with a git-based package at same commit"""
+        """Test extract-patch with a git-based package at same commit
+        (i.e. the user did not check out a different commit, they just
+        started editing the one that was checked out for the version)."""
         git_repo_path = git_repo_with_versions["path"]
         git_url = f"file://{git_repo_path}"
         commits = {
