@@ -8,7 +8,10 @@ import io
 import os
 import shutil
 import sys
+import tempfile
 from typing import Any, BinaryIO, Callable, Dict, List, Optional
+
+import spack.vendor.untar as untar
 
 import spack.util.url
 from spack.error import SpackError
@@ -595,3 +598,25 @@ def extension_from_magic_numbers(path: str, decompress: bool = False) -> Optiona
 
     # Otherwise, use the extension from the file name.
     return spack.util.url.extension_from_path(path)
+
+
+class InvalidTarballError(SpackError):
+    """Raised for a tarball that tar implementations may extract differently, or not at all."""
+
+
+def ensure_valid_tarball(path: str) -> None:
+    """Extract the tarball at ``path`` with untar, a strict extractor, into a temporary directory
+    next to it, and raise :py:class:`InvalidTarballError` if it rejects it: if tar
+    implementations may extract it differently, or it is truncated. Files that are not tarballs
+    are not checked, nor are compressions that this Python cannot decompress."""
+    ext = extension_from_magic_numbers(path, decompress=True)
+    ext = spack.util.url.expand_contracted_extension(ext) if ext else None
+    if ext not in ("tar", "tar.gz", "tar.bz2", "tar.xz"):
+        return
+    try:
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(path)) as tmp:
+            untar.extract(path, tmp)
+    except untar.UnsupportedCompression:
+        return
+    except (untar.Error, OSError) as e:
+        raise InvalidTarballError(f"{os.path.basename(path)} is not a valid tarball: {e}") from e

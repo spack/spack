@@ -19,6 +19,7 @@ import pytest
 import spack.config
 import spack.error
 import spack.fetch_strategy
+import spack.paths
 import spack.stage
 import spack.util.executable
 import spack.util.url as url_util
@@ -1011,3 +1012,22 @@ def test_get_checksums_for_versions_all_fail(tmp_path: pathlib.Path, config):
 
     assert result.hashes == {}
     assert list(result.failures) == [v1]
+
+
+def test_get_checksums_for_versions_invalid_tarballs(tmp_build_stage_dir, mutable_config):
+    """An invalid tarball is reported by version, and still checksummed."""
+    tmp_path, _ = tmp_build_stage_dir
+    data = pathlib.Path(spack.paths.test_path, "data", "compression", "Foo.tar").read_bytes()
+    archives = {}
+    for version, contents in (("1.0", data), ("2.0", data * 2)):
+        path = tmp_path / f"pkg-{version}.tar"
+        path.write_bytes(contents)
+        archives[StandardVersion.from_string(version)] = url_util.path_to_file_url(str(path))
+
+    result = spack.stage.get_checksums_for_versions(
+        archives, "pkg", validate_tarballs=True, config=mutable_config
+    )
+    v2 = StandardVersion.from_string("2.0")
+    assert set(result.hashes) == set(archives)
+    assert list(result.invalid_tarballs) == [v2]
+    assert "end-of-archive marker" in result.invalid_tarballs[v2]
