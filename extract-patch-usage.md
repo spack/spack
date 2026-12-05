@@ -47,11 +47,10 @@ spack extract-patch [OPTIONS] PACKAGE
 **Options:**
 - `-o OUTPUT, --output OUTPUT`: Specify the output patch filename (default: auto-generated based on package name and git SHA)
 - `-A VERSION`: Specify which version to apply the patch to:
-  - **Explicit version**: e.g., `-A develop`, `-A 1.2.3`
-  - **`.calver`**: Generate calendar version (YYYY.MM.DD) from commit date
-  - **`.next`**: Generate next incremented version using x.y.z.t logic
+  - **Explicit version**: e.g., `-A develop`, `-A 1.2.3`, `-A 2026.12.04`
+  - **`.next`**: Auto-detect and generate next version (CalVer or semantic)
 - `--no-update-package`: Don't automatically add the patch directive to package.py
-- `--force`: With `-A=.next` or `-A=.calver`, error if current commit matches existing version (default is to use that version)
+- `--force`: With `-A=.next`, error if current commit matches existing version (default is to use that version)
 
 ## Version Inference
 
@@ -139,34 +138,16 @@ This is useful for:
 - Maintaining a series of incremental fixes
 - Working with git-based packages where you need a new version for each commit
 
-### With `-A .calver`
+### Explicit CalVer Version
 
-Generate a calendar version (YYYY.MM.DD) based on the current commit date.
-
-**Smart behavior**: Like `-A .next`, if your current commit **matches an existing version's commit**, the command will use that existing version instead of creating a new calver:
+If you want to use a specific CalVer version without auto-detection, just specify it explicitly:
 
 ```bash
-# Scenario 1: On a NEW commit
-spack extract-patch -A .calver mypackage
-# Result (if today is 2026-12-04): patch("mypackage-abc123.patch", when="@2026.12.04")
-# Also prints: version("2026.12.04", commit="abc123...")
-
-# Scenario 2: On EXISTING version's commit (e.g., @1.5.2)
-spack extract-patch -A .calver mypackage
-# Output: "Warning: Current commit matches existing version @1.5.2"
-# Result: patch("mypackage-def456.patch", when="@1.5.2")  <-- Uses existing version!
+spack extract-patch -A 2026.12.04 mypackage
+# Result: patch("mypackage-abc123.patch", when="@2026.12.04")
 ```
 
-If the generated calver already exists for a **different commit**, the command will increment it (`.1`, `.2`, etc.):
-- `2026.12.04` → `2026.12.04.1`
-- `2026.12.04.1` → `2026.12.04.2`
-
-Use `--force` to error when on an existing version's commit (same as `-A .next`).
-
-This is useful for:
-- Creating snapshots from development branches
-- Working with rolling release packages
-- Generating date-based version identifiers
+**Note**: If the CalVer already exists for a different commit, you'll need to use a different version (e.g., `2026.12.04.1`) or let `-A .next` handle the increment automatically.
 
 ## Automatic Overwrite Behavior
 

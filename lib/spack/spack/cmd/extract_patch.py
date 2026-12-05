@@ -31,8 +31,8 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
         "-A",
         "--apply-for-version",
         metavar="VERSION",
-        help='version to apply patch to: explicit version ("develop", "1.2.3"), '
-        '".calver" (generate calver from commit date), or ".next" (next numeric version)',
+        help='version to apply patch to: explicit version ("develop", "1.2.3") '
+        'or ".next" (auto-detect CalVer vs semantic versioning)',
     )
     subparser.add_argument(
         "--no-update-package",
@@ -42,7 +42,7 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
     subparser.add_argument(
         "--force",
         action="store_true",
-        help="with -A=.next or -A=.calver, error if current commit matches existing version",
+        help="with -A=.next, error if current commit matches existing version",
     )
 
 
@@ -674,7 +674,7 @@ def extract_patch(parser, args):
     # Determine version
     new_commit = None
     if args.apply_for_version:
-        if args.apply_for_version == ".calver" or args.apply_for_version == ".next":
+        if args.apply_for_version == ".next":
             # Check if current commit matches an existing version
             existing_version = _find_version_for_commit(pkg_cls, current_commit)
 
@@ -683,7 +683,7 @@ def extract_patch(parser, args):
                 if args.force:
                     raise SpackError(
                         f"Current commit matches existing version @{existing_version}. "
-                        f"Cannot use --force with -A={args.apply_for_version} in this case. "
+                        f"Cannot use --force with -A=.next in this case. "
                         f"Remove --force to modify the patch for @{existing_version}."
                     )
                 else:
@@ -695,21 +695,18 @@ def extract_patch(parser, args):
                     )
                     new_commit = None
             else:
-                # Generate new version
-                if args.apply_for_version == ".calver":
-                    version = _generate_calver(src_path, pkg_cls, current_commit)
-                    tty.msg(f"Generated calver: {version}")
-                else:  # .next
-                    version = _generate_next_version(
-                        pkg_cls, concretized_spec, src_path, current_commit
-                    )
-                    # Determine if it's calver or semantic based on the result
-                    if _is_calver_format(version):
-                        tty.msg(f"Auto-detected CalVer: generated {version}")
-                    else:
-                        tty.msg(f"Generated next version: {version}")
+                # Generate new version with auto-detection
+                version = _generate_next_version(
+                    pkg_cls, concretized_spec, src_path, current_commit
+                )
+                # Determine if it's calver or semantic based on the result
+                if _is_calver_format(version):
+                    tty.msg(f"Auto-detected CalVer: generated {version}")
+                else:
+                    tty.msg(f"Generated next version: {version}")
                 new_commit = current_commit
         else:
+            # Explicit version string
             version = args.apply_for_version
             tty.msg(f"Using user-specified version: {version}")
     else:
