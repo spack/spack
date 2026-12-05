@@ -717,3 +717,77 @@ class TestExtractPatch:
                         extract_patch("-A", ".next", "--force", "gitpkg")
                     assert "matches existing version" in str(exc_info.value)
                     assert "Cannot use --force" in str(exc_info.value)
+
+    def test_extract_patch_next_autodetects_calver(
+        self, tmp_path, mutable_mock_repo, git_repo_with_versions
+    ):
+        """Test that -A=.next auto-detects CalVer when latest version is CalVer format"""
+        git_repo_path = git_repo_with_versions["path"]
+        git_url = f"file://{git_repo_path}"
+
+        # Create a package with CalVer versions
+        import datetime
+        today = datetime.date.today()
+        calver_str = f"{today.year}.{today.month:02d}.{today.day:02d}"
+
+        commits = {
+            calver_str: git_repo_with_versions["commits"]["1.1"],  # Latest is calver
+            "2026.01.15": git_repo_with_versions["commits"]["1.0"],
+        }
+
+        with custom_spack_repo(
+            tmp_path, "test_calver_auto", "gitpkg", "Gitpkg", git_url, commits
+        ) as repo_info:
+            package_dir = repo_info["package_dir"]
+            work_dir = repo_info["work_dir"]
+            package_py = package_dir / "package.py"
+
+            with working_directory(work_dir):
+                env("create", "test_calver_auto")
+                with ev.read("test_calver_auto") as e:
+                    e.add(f"gitpkg@{calver_str}")
+                    e.concretize()
+                    e.write()
+
+                    develop(f"gitpkg@{calver_str}")
+
+                    # Get the developed source path
+                    dev_entry = e.dev_specs["gitpkg"]
+                    dev_path = spack.config.canonicalize_path(
+                        dev_entry.get("path", "gitpkg"), default_wd=e.path
+                    )
+
+                    # Move to a new commit
+                    src_file = pathlib.Path(dev_path) / "main.c"
+                    src_file.write_text(
+                        "#include <stdio.h>\n"
+                        'int main() { printf("calver test\\n"); return 0; }\n'
+                    )
+                    subprocess.run(
+                        ["git", "add", "."], cwd=dev_path, check=True, capture_output=True
+                    )
+                    subprocess.run(
+                        ["git", "commit", "-m", "new commit"],
+                        cwd=dev_path,
+                        check=True,
+                        capture_output=True,
+                    )
+
+                    # Make uncommitted changes
+                    src_file.write_text(
+                        "#include <stdio.h>\n"
+                        'int main() { printf("calver test with patch\\n"); return 0; }\n'
+                    )
+
+                    # Use -A=.next, should auto-detect CalVer and generate a new calver
+                    output = extract_patch("-A", ".next", "gitpkg")
+
+                    # Should mention auto-detection
+                    assert "Auto-detected CalVer" in output or "Generated" in output
+
+                    # Verify it generated a CalVer-format version
+                    updated_package_py = package_py.read_text()
+                    # Should have YYYY.MM.DD format
+                    import re
+                    # Look for a version that looks like YYYY.MM.DD
+                    assert re.search(r'202\d\.\d{2}\.\d{2}', updated_package_py)

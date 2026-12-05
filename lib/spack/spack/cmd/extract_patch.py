@@ -223,6 +223,84 @@ def _infer_version_for_patch(
         raise SpackError(f"Failed to query git repository: {e}")
 
 
+def _is_calver_format(version_str: str) -> bool:
+    """
+    Check if version string looks like CalVer format (YYYY.MM.DD or YYYY.MM or YYYY.M.D).
+
+    Rules:
+    - First component: 1900 <= YYYY <= 2100
+    - Second component (if present): 1 <= MM <= 12
+    - Third component (if present): 1 <= DD <= 31
+    - Accepts both zero-padded (01) and non-padded (1)
+
+    Args:
+        version_str: Version string to check
+
+    Returns:
+        True if it looks like CalVer, False otherwise
+    """
+    parts = version_str.split(".")
+    if len(parts) < 2:
+        return False
+
+    try:
+        # Check year (first component)
+        year = int(parts[0])
+        if not (1900 <= year <= 2100):
+            return False
+
+        # Check month (second component)
+        month = int(parts[1])
+        if not (1 <= month <= 12):
+            return False
+
+        # Check day (third component, if present)
+        if len(parts) >= 3:
+            day = int(parts[2])
+            if not (1 <= day <= 31):
+                return False
+
+        return True
+    except ValueError:
+        return False
+
+
+def _should_use_calver(pkg_cls) -> bool:
+    """
+    Determine if the package uses CalVer based on existing versions.
+
+    Returns True if:
+    - Latest numeric version is CalVer format, OR
+    - Only branch versions exist (no numeric versions)
+
+    Args:
+        pkg_cls: Package class
+
+    Returns:
+        True if CalVer should be used, False otherwise
+    """
+    versions = pkg_cls.versions
+
+    # Find all numeric versions (not branch names like 'develop', 'main')
+    numeric_versions = []
+    for ver_str in versions.keys():
+        # Try to parse as version - if it has dots and starts with digit, it's numeric
+        ver_str_stripped = str(ver_str).strip()
+        if ver_str_stripped and ver_str_stripped[0].isdigit():
+            numeric_versions.append(ver_str_stripped)
+
+    # If no numeric versions, use CalVer
+    if not numeric_versions:
+        return True
+
+    # Check if the latest (first) version is CalVer
+    # Spack's versions are usually ordered newest first
+    if numeric_versions and _is_calver_format(numeric_versions[0]):
+        return True
+
+    return False
+
+
 def _find_version_for_commit(pkg_cls, commit: str) -> Optional[str]:
     """
     Find if the given commit matches any version in the package.
@@ -333,9 +411,37 @@ def _generate_calver(src_path: str, pkg_cls, current_commit: str) -> str:
         raise SpackError(f"Failed to get commit date: {e}")
 
 
-def _generate_next_version(pkg_cls, concretized_spec: Optional[spack.spec.Spec]) -> str:
+def _generate_next_version(
+    pkg_cls, concretized_spec: Optional[spack.spec.Spec], src_path: str, current_commit: str
+) -> str:
     """
-    Generate the next numeric version.
+    Generate the next version using auto-detection of CalVer vs semantic versioning.
+
+    Auto-detects CalVer if:
+    - Latest numeric version is CalVer format, OR
+    - Only branch versions exist
+
+    Args:
+        pkg_cls: Package class
+        concretized_spec: Concretized spec
+        src_path: Path to source directory
+        current_commit: Current git commit SHA
+
+    Returns:
+        Next version string (e.g., "2026.12.04" or "1.2.3.1")
+    """
+    # Auto-detect whether to use CalVer or semantic versioning
+    if _should_use_calver(pkg_cls):
+        return _generate_calver(src_path, pkg_cls, current_commit)
+    else:
+        return _generate_next_semantic_version(pkg_cls, concretized_spec)
+
+
+def _generate_next_semantic_version(
+    pkg_cls, concretized_spec: Optional[spack.spec.Spec]
+) -> str:
+    """
+    Generate the next semantic version using x.y.z.t logic.
 
     Returns:
         Next version string (e.g., "1.2.3.1" or "1.2.0.1")
@@ -594,8 +700,14 @@ def extract_patch(parser, args):
                     version = _generate_calver(src_path, pkg_cls, current_commit)
                     tty.msg(f"Generated calver: {version}")
                 else:  # .next
-                    version = _generate_next_version(pkg_cls, concretized_spec)
-                    tty.msg(f"Generated next version: {version}")
+                    version = _generate_next_version(
+                        pkg_cls, concretized_spec, src_path, current_commit
+                    )
+                    # Determine if it's calver or semantic based on the result
+                    if _is_calver_format(version):
+                        tty.msg(f"Auto-detected CalVer: generated {version}")
+                    else:
+                        tty.msg(f"Generated next version: {version}")
                 new_commit = current_commit
         else:
             version = args.apply_for_version

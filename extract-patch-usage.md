@@ -86,10 +86,20 @@ This is useful when:
 
 ### With `-A .next`
 
-Generate the next incremented version using x.y.z.t logic:
-- `1.2` → `1.2.0.1`
-- `1.2.3` → `1.2.3.1`
-- `1.2.3.1` → `1.2.3.2`
+**Auto-detects** whether to use CalVer or semantic versioning based on existing versions:
+- If latest numeric version is CalVer format (YYYY.MM.DD) → generates CalVer
+- If only branch versions exist (`@develop`) → generates CalVer  
+- Otherwise → generates semantic version using x.y.z.t logic:
+  - `1.2` → `1.2.0.1`
+  - `1.2.3` → `1.2.3.1`
+  - `1.2.3.1` → `1.2.3.2`
+
+**CalVer detection rules**:
+- First component: 1900 ≤ YYYY ≤ 2100
+- Second component: 1 ≤ MM ≤ 12
+- Third component (if present): 1 ≤ DD ≤ 31
+- Accepts both `2026.01.12` (zero-padded) and `2026.1.12` (non-padded)
+- Always generates **zero-padded** output for consistency
 
 **Smart behavior**: If your current commit **matches an existing version's commit**, the command will use that existing version instead of creating a new one:
 
