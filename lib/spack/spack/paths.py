@@ -56,7 +56,7 @@ isolate_scope_path = os.path.join(etc_path, "isolate")
 layout_scope_path = os.path.join(etc_path, "layout")
 
 #: Data location used by ``spack isolate --self``
-self_isolation_prefix = os.path.join(prefix, ".isolate")
+self_isolation_prefix = os.path.join(prefix, "isolate")
 
 #
 # Things in $spack/var/spack

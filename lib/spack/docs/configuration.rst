@@ -752,7 +752,7 @@ This is implemented through configuration scopes, so higher-precedence scopes ca
 This facilitates working with many independent Spack instances without worrying about overlapping configuration.
 ``spack isolate --undo`` reverts the changes to Spack made by ``spack isolate``.
 
-``spack isolate --self`` is a shortcut that isolates Spack to its own prefix: configuration added with ``spack config add`` and other config modifying commands goes to ``$spack/etc/spack/isolate/user/``, and data normally written to the home directory is written to ``$spack/.isolate/``.
+``spack isolate --self`` is a shortcut that isolates Spack to its own prefix: configuration added with ``spack config add`` and other config modifying commands goes to ``$spack/etc/spack/isolate/user/``, and data normally written to the home directory is written to ``$spack/isolate/``.
 
 Concretely, ``spack isolate`` writes a scope in ``$spack/etc/spack/isolate/`` whose ``include.yaml`` *replaces* the standard list of included scopes (see :ref:`include-yaml`) with:
 

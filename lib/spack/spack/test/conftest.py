@@ -130,7 +130,7 @@ def patch_spack_prefix(monkeypatch, prefix: str) -> None:
         "etc_path": os.path.join(prefix, "etc", "spack"),
         "isolate_scope_path": os.path.join(prefix, "etc", "spack", "isolate"),
         "layout_scope_path": os.path.join(prefix, "etc", "spack", "layout"),
-        "self_isolation_prefix": os.path.join(prefix, ".isolate"),
+        "self_isolation_prefix": os.path.join(prefix, "isolate"),
         "var_path": os.path.join(prefix, "var", "spack"),
         "old_envs_path": os.path.join(prefix, "var", "spack", "environments"),
         "old_gpg_path": os.path.join(prefix, "opt", "spack", "gpg"),

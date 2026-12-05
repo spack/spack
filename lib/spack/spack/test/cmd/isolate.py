@@ -280,9 +280,9 @@ def test_isolate_reuse_old_self_target(isolate_paths, tmp_path, args):
     cfg = spack.config.create()
     # Config in the old isolate scope is preserved
     assert cfg.get("config:build_jobs") == 3
-    # With --self, data goes to .isolate at spack root, not etc/spack/isolate
+    # With --self, data goes to isolate/ at spack root, not etc/spack/isolate
     expected_data_location = (
-        str(base_prefix / ".isolate") if args == ["--self"] else str(isolate_scope_path)
+        str(base_prefix / "isolate") if args == ["--self"] else str(isolate_scope_path)
     )
     assert cfg.get("config:locations:data")[0] == expected_data_location
     # ... and old install dir is used
