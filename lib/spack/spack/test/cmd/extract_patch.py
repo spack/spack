@@ -791,3 +791,63 @@ class TestExtractPatch:
                     import re
                     # Look for a version that looks like YYYY.MM.DD
                     assert re.search(r'202\d\.\d{2}\.\d{2}', updated_package_py)
+
+    def test_extract_patch_removes_patch_on_empty_diff(
+        self, tmp_path, mutable_mock_repo, git_repo_with_versions
+    ):
+        """Test that extract-patch removes patch directive when diff is empty and patch exists"""
+        git_repo_path = git_repo_with_versions["path"]
+        git_url = f"file://{git_repo_path}"
+        commits = {
+            "1.1": git_repo_with_versions["commits"]["1.1"],
+            "1.0": git_repo_with_versions["commits"]["1.0"],
+        }
+
+        with custom_spack_repo(
+            tmp_path, "test_remove_patch", "gitpkg5", "Gitpkg5", git_url, commits
+        ) as repo_info:
+            package_dir = repo_info["package_dir"]
+            work_dir = repo_info["work_dir"]
+            package_py = package_dir / "package.py"
+
+            # Manually add an existing patch directive to the package
+            original_content = package_py.read_text()
+            existing_patch_name = "gitpkg5-existing.patch"
+            patch_line = f'\n    patch("{existing_patch_name}", when="@1.1")\n'
+            # Find the install method and insert before it
+            updated_content = original_content.replace(
+                "    def install(", f'{patch_line}\n    def install('
+            )
+            package_py.write_text(updated_content)
+
+            # Create an existing patch file
+            existing_patch_path = package_dir / existing_patch_name
+            existing_patch_path.write_text("--- a/main.c\n+++ b/main.c\n@@ -1 +1 @@\n")
+
+            with working_directory(work_dir):
+                env("create", "test_remove_patch")
+                with ev.read("test_remove_patch") as e:
+                    e.add("gitpkg5@1.1")
+                    e.concretize()
+                    e.write()
+
+                    develop("gitpkg5@1.1")
+
+                    # We're on v1.1 commit with NO uncommitted changes
+                    # Extract patch should remove the patch directive
+                    output = extract_patch("gitpkg5")
+
+                    # Should report removing the patch
+                    assert "No uncommitted changes" in output
+                    assert "Removed patch" in output
+
+                    # Verify package.py no longer has the patch directive
+                    final_package_py = package_py.read_text()
+                    assert existing_patch_name not in final_package_py, (
+                        "Patch directive should have been removed"
+                    )
+
+                    # Verify patch file was deleted
+                    assert not existing_patch_path.exists(), (
+                        "Patch file should have been deleted"
+                    )
