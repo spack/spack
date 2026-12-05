@@ -282,6 +282,14 @@ def test_unknown_hash(checksum_type):
         crypto.Checker("a")
 
 
+def test_checker_accepts_uppercase_hex_digest(tmp_path: pathlib.Path, checksum_type):
+    path = tmp_path / "archive.tar.gz"
+    path.write_bytes(b"spack")
+    digest = crypto.checksum(crypto.hash_fun_for_algo(checksum_type), str(path))
+    assert crypto.Checker(digest.upper()).check(str(path))
+    assert crypto.Checker(digest).check(str(path))
+
+
 @pytest.mark.skipif(which("curl") is None, reason="Urllib does not have built-in status bar")
 def test_url_with_status_bar(
     mutable_config: Configuration, tmp_path: pathlib.Path, mock_archive, monkeypatch, capfd
