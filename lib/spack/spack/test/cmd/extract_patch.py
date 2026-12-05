@@ -194,7 +194,7 @@ class TestExtractPatch:
     def test_extract_patch_no_changes(self, tmp_path):
         """Test extract-patch when there are no uncommitted changes"""
         env("create", "test")
-        with ev.read("test"):
+        with ev.read("test") as e:
             # Create a git repo in tmp_path
             repo_path = tmp_path / "mpich-repo"
             repo_path.mkdir()
@@ -209,6 +209,11 @@ class TestExtractPatch:
             test_file.write_text("initial content\n")
             subprocess.run(["git", "add", "."], cwd=repo_path, check=True)
             subprocess.run(["git", "commit", "-m", "initial commit"], cwd=repo_path, check=True)
+
+            # Add and concretize
+            e.add("mpich@1.0")
+            e.concretize()
+            e.write()
 
             # Develop the package
             develop("--no-clone", "-p", str(repo_path), "mpich@1.0")
@@ -372,10 +377,10 @@ class TestExtractPatch:
                         "Applied patch doesn't contain modification"
                     )
 
-    def test_extract_patch_git_moved_commit(
+    def test_extract_patch_git_moved_commit_with_next(
         self, tmp_path, mutable_mock_repo, git_repo_with_versions
     ):
-        """Test extract-patch when developed version has moved to a new commit"""
+        """Test extract-patch with -A=.next when developed version has moved to a new commit"""
         git_repo_path = git_repo_with_versions["path"]
         git_url = f"file://{git_repo_path}"
         commits = {
@@ -427,8 +432,8 @@ class TestExtractPatch:
                         'int main() { printf("version 1.1 PLUS FIX AND PATCH\\n"); return 0; }\n'
                     )
 
-                    # Extract patch
-                    extract_patch("gitpkg2")
+                    # Extract patch with -A=.next to get incremented version
+                    extract_patch("-A", ".next", "gitpkg2")
 
                     # Verify package.py was updated with patch for 1.1.0.1 (incremented from 1.1)
                     updated_package_py = package_py.read_text()
@@ -440,7 +445,7 @@ class TestExtractPatch:
     def test_extract_patch_apply_for_version_flag(
         self, tmp_path, mutable_mock_repo, git_repo_with_versions
     ):
-        """Test extract-patch with --apply-for-version flag to override version inference"""
+        """Test extract-patch with -A flag to override version inference"""
         git_repo_path = git_repo_with_versions["path"]
         git_url = f"file://{git_repo_path}"
         commits = {
@@ -477,9 +482,9 @@ class TestExtractPatch:
                         'int main() { printf("version with override!\\n"); return 0; }\n'
                     )
 
-                    # Extract patch with explicit version override
+                    # Extract patch with explicit version override using -A
                     # Even though we're at v1.1, force it to apply to "develop"
-                    extract_patch("--apply-for-version", "develop", "gitpkg3")
+                    extract_patch("-A", "develop", "gitpkg3")
 
                     # Verify package.py was updated with patch for "develop" (not 1.1)
                     updated_package_py = package_py.read_text()
@@ -494,10 +499,10 @@ class TestExtractPatch:
                         f"Expected 1 patch file, found {len(patch_files)}"
                     )
 
-    def test_extract_patch_overwrite_flag(
+    def test_extract_patch_implicit_overwrite(
         self, tmp_path, mutable_mock_repo, git_repo_with_versions
     ):
-        """Test extract-patch with --overwrite flag to update an existing patch"""
+        """Test that extract-patch automatically overwrites existing patches"""
         git_repo_path = git_repo_with_versions["path"]
         git_url = f"file://{git_repo_path}"
         commits = {
@@ -549,8 +554,8 @@ class TestExtractPatch:
                         'int main() { printf("overwrite test!\\n"); return 0; }\n'
                     )
 
-                    # Extract patch with --overwrite flag
-                    extract_patch("--overwrite", "gitpkg4")
+                    # Extract patch WITHOUT explicit --overwrite flag (implicit overwrite)
+                    extract_patch("gitpkg4")
 
                     # Verify the existing patch file was overwritten
                     updated_patch_content = existing_patch_path.read_text()
@@ -564,93 +569,29 @@ class TestExtractPatch:
                     # Verify package.py was NOT modified (patch directive already existed)
                     final_package_content = package_py.read_text()
                     assert final_package_content == updated_content, (
-                        "package.py should not be modified when using --overwrite"
+                        "package.py should not be modified when patch directive exists"
                     )
 
                     # Verify there's still only one patch directive for @1.1
                     patch_count = final_package_content.count('when="@1.1"')
                     assert patch_count == 1, f"Expected 1 patch directive, found {patch_count}"
 
-    def test_extract_patch_overwrite_without_existing_patch(
-        self, tmp_path, mutable_mock_repo, git_repo_with_versions
-    ):
-        """Test that --overwrite errors when no existing patch exists"""
-        git_repo_path = git_repo_with_versions["path"]
-        git_url = f"file://{git_repo_path}"
-        commits = {
-            "1.1": git_repo_with_versions["commits"]["1.1"],
-            "1.0": git_repo_with_versions["commits"]["1.0"],
-        }
-
-        with custom_spack_repo(
-            tmp_path, "test_overwrite_err", "gitpkg5", "Gitpkg5", git_url, commits
-        ) as repo_info:
-            work_dir = repo_info["work_dir"]
-
-            with working_directory(work_dir):
-                env("create", "test_overwrite_err")
-                with ev.read("test_overwrite_err") as e:
-                    e.add("gitpkg5@1.1")
-                    e.concretize()
-                    e.write()
-
-                    develop("gitpkg5@1.1")
-
-                    # Get the developed source path
-                    dev_entry = e.dev_specs["gitpkg5"]
-                    dev_path = spack.config.canonicalize_path(
-                        dev_entry.get("path", "gitpkg5"), default_wd=e.path
-                    )
-
-                    # Make a modification
-                    modified_src = pathlib.Path(dev_path) / "main.c"
-                    modified_src.write_text(
-                        '#include <stdio.h>\n'
-                        'int main() { printf("test!\\n"); return 0; }\n'
-                    )
-
-                    # Try to extract with --overwrite when no existing patch exists
-                    # Should error
-                    with pytest.raises(Exception) as exc_info:
-                        extract_patch("--overwrite", "gitpkg5")
-                    assert "No existing patch found" in str(exc_info.value)
-
-    def test_extract_patch_fallback_non_git(self, tmp_path, mutable_mock_repo):
-        """Test extract-patch fallback logic for non-git/tarball-based packages"""
+    def test_extract_patch_requires_git(self, tmp_path, mutable_mock_repo):
+        """Test that extract-patch requires git-based source directory"""
         # URL-based package (None for git_url, versions dict for URL packages)
         commits = {"1.0": None, "1.1": None}  # URL packages don't have commits
 
         with custom_spack_repo(
             tmp_path, "test_url_extract", "urlpkg", "Urlpkg", None, commits
         ) as repo_info:
-            package_dir = repo_info["package_dir"]
             work_dir = repo_info["work_dir"]
-            package_py = package_dir / "package.py"
 
-            # Create a git source directory (even though package is URL-based,
-            # user might still use git for local development)
+            # Create a NON-git source directory
             src_path = tmp_path / "setup" / "urlpkg-dev"
             src_path.mkdir()
-            subprocess.run(["git", "init"], cwd=src_path, check=True, capture_output=True)
-            subprocess.run(
-                ["git", "config", "user.email", "test@test.com"],
-                cwd=src_path,
-                check=True,
-                capture_output=True,
-            )
-            subprocess.run(
-                ["git", "config", "user.name", "Test User"],
-                cwd=src_path,
-                check=True,
-                capture_output=True,
-            )
 
             src_file = src_path / "code.c"
             src_file.write_text("// version 1.0\n")
-            subprocess.run(["git", "add", "."], cwd=src_path, check=True, capture_output=True)
-            subprocess.run(
-                ["git", "commit", "-m", "initial"], cwd=src_path, check=True, capture_output=True
-            )
 
             with working_directory(work_dir):
                 # Create environment and develop
@@ -665,12 +606,7 @@ class TestExtractPatch:
                     # Make a change
                     src_file.write_text("// version 1.0 with fix\n")
 
-                    # Extract patch
-                    extract_patch("urlpkg")
-
-                    # Verify package.py was updated with patch for 1.0 (URL-based, no increment)
-                    updated_package_py = package_py.read_text()
-                    patch_pattern = r'patch\([^)]*\.patch[^)]*when="@1\.0"[^)]*\)'
-                    assert re.search(patch_pattern, updated_package_py), (
-                        "package.py missing patch directive with when='@1.0'"
-                    )
+                    # Try to extract patch - should error because source is not git
+                    with pytest.raises(Exception) as exc_info:
+                        extract_patch("urlpkg")
+                    assert "not a git repository" in str(exc_info.value)

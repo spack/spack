@@ -4,14 +4,14 @@ The `spack extract-patch` command generates a patch file from modifications made
 
 ## Overview
 
-When you use `spack develop` to work on a package's source code locally, you may want to extract your changes as a patch that can be applied to the package. The `extract-patch` command automates this process.
+When you use `spack develop` to work on a package's source code locally, you may want to extract your changes as a patch that can be applied to the package. The `extract-patch` command automates this process by capturing uncommitted changes and creating a properly formatted patch file.
 
 ## Requirements
 
 - An active Spack environment
 - A package that has been added and concretized in the environment
 - A package that has been set to develop mode with `spack develop`
-- The package source must be a git repository (for git-based packages)
+- **The package source MUST be a git repository**
 - Uncommitted changes in the developed package's source directory
 
 ## Usage
@@ -34,9 +34,9 @@ spack extract-patch mypackage
 
 This will:
 1. Generate a patch file in the package's directory (e.g., `mypackage-a1b2c3d4.patch`)
-2. Infer the appropriate version for the patch based on package type and git state
+2. Use the concretized version for the patch (e.g., `@1.2.3`)
 3. Add a `patch()` directive to the package.py file
-4. For git-based packages that moved to a new commit, notify you to add a new `version()` directive
+4. Automatically overwrite existing patches for the same version if they exist
 
 ### Command Options
 
@@ -46,32 +46,147 @@ spack extract-patch [OPTIONS] PACKAGE
 
 **Options:**
 - `-o OUTPUT, --output OUTPUT`: Specify the output patch filename (default: auto-generated based on package name and git SHA)
-- `-A VERSION, --apply-for-version VERSION`: Explicitly specify which version to apply the patch to (overrides automatic inference)
-- `--overwrite`: Overwrite an existing patch file for this version (errors if no existing patch found)
+- `-A VERSION`: Specify which version to apply the patch to:
+  - **Explicit version**: e.g., `-A develop`, `-A 1.2.3`
+  - **`.calver`**: Generate calendar version (YYYY.MM.DD) from commit date
+  - **`.next`**: Generate next incremented version using x.y.z.t logic
 - `--no-update-package`: Don't automatically add the patch directive to package.py
 
-### Examples
+## Version Inference
 
-#### Example 1: Git-based package at same commit
+The command uses the following logic to determine which version the patch applies to:
+
+### Default Behavior (No `-A` flag)
+
+Uses the **concretized version** from the environment. If you're developing `mypackage@1.2.3`, the patch applies to `@1.2.3`.
 
 ```bash
+spack add mypackage@1.2.3
+spack concretize
+spack develop mypackage@1.2.3
+# Make changes...
+spack extract-patch mypackage
+# Result: patch("mypackage-abc123.patch", when="@1.2.3")
+```
+
+### With `-A <explicit-version>`
+
+Override the version inference with an explicit version string:
+
+```bash
+spack extract-patch -A develop mypackage
+# Result: patch("mypackage-abc123.patch", when="@develop")
+```
+
+This is useful when:
+- You want to apply a patch to a branch version like `@develop` even though you're developing a tagged version
+- You need to explicitly control which version gets the patch
+- You're testing a fix that should apply to multiple versions
+
+### With `-A .next`
+
+Generate the next incremented version using x.y.z.t logic:
+- `1.2` → `1.2.0.1`
+- `1.2.3` → `1.2.3.1`
+- `1.2.3.1` → `1.2.3.2`
+
+```bash
+spack add mypackage@1.2.3
+spack concretize
+spack develop mypackage@1.2.3
+# Make changes...
+spack extract-patch -A .next mypackage
+# Result: patch("mypackage-abc123.patch", when="@1.2.3.1")
+# Also prints: version("1.2.3.1", commit="abc123...")
+```
+
+**Note**: You must manually add the `version()` directive that the command prints.
+
+This is useful for:
+- Creating a patch version when you've moved beyond a tagged release
+- Maintaining a series of incremental fixes
+- Working with git-based packages where you need a new version for each commit
+
+### With `-A .calver`
+
+Generate a calendar version (YYYY.MM.DD) based on the current commit date:
+
+```bash
+spack extract-patch -A .calver mypackage
+# Result (if today is 2026-12-04): patch("mypackage-abc123.patch", when="@2026.12.04")
+# Also prints: version("2026.12.04", commit="abc123...")
+```
+
+If the generated calver already exists for a **different commit**, the command will increment it (`.1`, `.2`, etc.):
+- `2026.12.04` → `2026.12.04.1`
+- `2026.12.04.1` → `2026.12.04.2`
+
+This is useful for:
+- Creating snapshots from development branches
+- Working with rolling release packages
+- Generating date-based version identifiers
+
+## Automatic Overwrite Behavior
+
+The command **automatically overwrites existing patches** for the same version. No special flag is needed.
+
+```bash
+# First time - creates patch
+spack extract-patch mypackage
+# Output: Created patch("mypackage-abc123.patch", when="@1.2.3")
+
+# Make more changes to the same version
+# Second time - overwrites the existing patch
+spack extract-patch mypackage
+# Output: Updated patch("mypackage-abc123.patch", when="@1.2.3")
+```
+
+If a patch directive exists for the version, the patch file is automatically updated. This makes iterative development straightforward - just keep editing and re-extracting.
+
+## Removing Patches When No Changes Exist
+
+If you run `extract-patch` when there are **no uncommitted changes** and a patch **already exists** for the version:
+
+```bash
+# Patch exists but no uncommitted changes
+spack extract-patch mypackage
+```
+
+The command will:
+1. Remove the patch directive from package.py
+2. Delete the patch file
+3. Report the cleanup
+
+This helps keep package.py clean when patches are no longer needed.
+
+## Examples
+
+### Example 1: Basic patch extraction
+
+```bash
+# Create environment and develop the package
+spack env create debug-zlib
+spack env activate debug-zlib
 spack add zlib@1.2.11
 spack concretize
 spack develop zlib@1.2.11
+
+# Make your changes (uncommitted only)
 cd $(spack location -p zlib)
-# Make changes to source files (uncommitted changes only)
-vim deflate.c
+vim deflate.c  # Fix the bug
+git diff  # Review your changes
+
+# Extract the patch
 spack extract-patch zlib
 ```
 
-Output (still at v1.2.11 commit):
+Output:
 ```
 ==> Extracting patch from /path/to/zlib
-==> Generating patch file: zlib-a1b2c3d4.patch
+==> Using concretized version: 1.2.11
+==> Generating patch from uncommitted changes
 ==> Patch file created: /path/to/spack/var/spack/repos/builtin/packages/zlib/zlib-a1b2c3d4.patch
-==> Inferred version for patch: 1.2.11 (when clause: @1.2.11)
-==> Updated /path/to/spack/var/spack/repos/builtin/packages/zlib/package.py with patch directive
-==> Successfully added patch directive to package.py
+==> Added patch directive to package.py for @1.2.11
 
 Done! Next steps:
   1. Review the patch file
@@ -84,81 +199,75 @@ Result in package.py:
 patch("zlib-a1b2c3d4.patch", when="@1.2.11")
 ```
 
-#### Example 2: Git-based package moved to new commit
+### Example 2: Using `.next` for incremented version
 
 ```bash
-spack add mylib@1.5
+spack add mylib@2.3
 spack concretize
-spack develop mylib@1.5
+spack develop mylib@2.3
 cd $(spack location -p mylib)
-# Commit a fix on top of v1.5
+
+# Make changes
 vim src/core.c
-git add .
-git commit -m "Fix segfault in core"
-# Then make additional uncommitted changes
-vim src/core.c
-spack extract-patch mylib
+
+# Extract patch with auto-incremented version
+spack extract-patch -A .next mylib
 ```
 
-Output (moved beyond v1.5 commit):
+Output:
 ```
 ==> Extracting patch from /path/to/mylib
-==> Generating patch file: mylib-b2c3d4e5.patch
-==> Patch file created: /path/to/spack/packages/mylib/mylib-b2c3d4e5.patch
-==> Inferred version for patch: 1.5.1 (when clause: @1.5.1)
-==> New version entry needed: version("1.5.1", commit="b2c3d4e5f6...")
-==> Updated /path/to/spack/packages/mylib/package.py with patch directive
-==> Successfully added patch directive to package.py
+==> Generated next version: 2.3.0.1
+==> Patch file created: /path/to/mylib/mylib-b2c3d4e5.patch
+==> Added patch directive to package.py for @2.3.0.1
 ==> Warning: You need to manually add the version entry:
-    version("1.5.1", commit="b2c3d4e5f6...")
+    version("2.3.0.1", commit="b2c3d4e5...")
 
 Done! Next steps:
   1. Review the patch file
-  2. Add the new version() entry to package.py
+  2. Add the version entry to package.py
   3. Test the patch by installing the package
   4. Commit the patch and package.py changes
 ```
 
-Result in package.py (you must manually add the version line):
+Result in package.py (you must add the version line manually):
 ```python
-version("1.5.1", commit="b2c3d4e5f6...")  # Add this manually
-patch("mylib-b2c3d4e5.patch", when="@1.5.1")
+version("2.3.0.1", commit="b2c3d4e5...")  # Add this manually
+patch("mylib-b2c3d4e5.patch", when="@2.3.0.1")
 ```
 
-#### Example 3: URL-based package
+### Example 3: Using `.calver` for calendar versioning
 
 ```bash
-spack add urlpkg@2.0
+spack add mylib@develop
 spack concretize
-spack develop urlpkg@2.0
-cd $(spack location -p urlpkg)
-# Make changes (using git for local development even though package uses url)
-vim main.c
-spack extract-patch urlpkg
+spack develop mylib@develop
+cd $(spack location -p mylib)
+
+# Make changes
+vim src/main.c
+
+# Extract patch with calendar version
+spack extract-patch -A .calver mylib
 ```
 
-Output (URL-based package):
+Output (assuming today is 2026-12-04):
 ```
-==> Extracting patch from /path/to/urlpkg
-==> Generating patch file: urlpkg-c3d4e5f6.patch
-==> Patch file created: /path/to/spack/packages/urlpkg/urlpkg-c3d4e5f6.patch
-==> Inferred version for patch: 2.0 (when clause: @2.0)
-==> Updated /path/to/spack/packages/urlpkg/package.py with patch directive
-==> Successfully added patch directive to package.py
+==> Extracting patch from /path/to/mylib
+==> Generated calver: 2026.12.04
+==> Patch file created: /path/to/mylib/mylib-c3d4e5f6.patch
+==> Added patch directive to package.py for @2026.12.04
+==> Warning: You need to manually add the version entry:
+    version("2026.12.04", commit="c3d4e5f6...")
 ```
 
-Result in package.py (uses concretized version directly):
+Result in package.py (you must add the version line manually):
 ```python
-patch("urlpkg-c3d4e5f6.patch", when="@2.0")
+version("2026.12.04", commit="c3d4e5f6...")  # Add this manually
+patch("mylib-c3d4e5f6.patch", when="@2026.12.04")
 ```
 
-#### Example 4: Extract patch with custom filename
-
-```bash
-spack extract-patch -o fix-memory-leak.patch zlib
-```
-
-#### Example 5: Override version with --apply-for-version
+### Example 4: Explicit version override
 
 ```bash
 # You're developing @1.1 but want the patch to apply to @develop
@@ -167,137 +276,127 @@ spack concretize
 spack develop mylib@1.1
 cd $(spack location -p mylib)
 vim src/main.c
-spack extract-patch --apply-for-version develop mylib
+
+spack extract-patch -A develop mylib
 ```
 
-Result in package.py (patch forced to @develop regardless of inference):
+Result in package.py:
 ```python
 patch("mylib-abc123.patch", when="@develop")
 ```
 
-This is useful when:
-- You want to apply a patch to a branch version like `@develop` even though you're developing a tagged version
-- You need to explicitly control which version gets the patch
-- You're testing a fix that should apply to multiple versions
-
-#### Example 6: Overwrite an existing patch
+### Example 5: Iterating on a patch
 
 ```bash
-# Package already has: patch("mfem-dev-fix.patch", when="@develop")
-# You've made more changes and want to update that patch
-spack add mfem@develop
-spack concretize
-spack develop mfem@develop
-cd $(spack location -p mfem)
-# Make additional changes
-vim src/file.cpp
-# Overwrite the existing patch file
-spack extract-patch --overwrite mfem
+# First extraction
+spack extract-patch mylib
+# Creates: patch("mylib-abc123.patch", when="@1.2.3")
+
+# Make more changes
+cd $(spack location -p mylib)
+vim src/core.c
+
+# Extract again - automatically overwrites
+spack extract-patch mylib
+# Updates: patch("mylib-abc123.patch", when="@1.2.3")
 ```
 
-This will:
-- Find the existing patch file for `@develop` (e.g., `mfem-dev-fix.patch`)
-- Overwrite it with the new patch content
-- **Not** add a new patch directive (the existing one is kept)
+No special flag needed - the existing patch is automatically overwritten.
 
-Use this when:
-- Iterating on a patch - making incremental improvements
-- The patch already exists in package.py but needs updating
-- You want to keep the same patch filename
+### Example 6: Custom patch filename
 
-**Error case**: If no patch exists for the version, `--overwrite` will error:
 ```bash
-spack extract-patch --overwrite mylib  # No existing patch for inferred version
-# Error: No existing patch found for version 1.2.3.
-#        Use without --overwrite to create a new patch.
+spack extract-patch -o fix-memory-leak.patch zlib
 ```
 
-#### Example 7: Extract patch without updating package.py
+Result:
+```python
+patch("fix-memory-leak.patch", when="@1.2.11")
+```
+
+### Example 7: Extract without updating package.py
 
 ```bash
 spack extract-patch --no-update-package zlib
 ```
 
-## Version Inference
-
-The command automatically infers which version the patch should apply to based on the package type and git state:
-
-### For Git-Based Packages (packages with `git = "..."` attribute)
-
-The logic depends on whether you're still at the same commit as the developed version:
-
-#### Case 1: Developing a branch version (`@develop`, `@main`)
-The patch applies directly to that branch:
-```python
-# Developing mylib@develop
-patch("mylib-abc123.patch", when="@develop")
+The patch file is created, but package.py is not modified. You'll see:
+```
+Add to package.py: patch("zlib-def456.patch", when="@1.2.11")
 ```
 
-#### Case 2: Still at the same commit as the developed version
-If the current HEAD matches the commit for the version you're developing, the patch applies to that version:
-```python
-# Developing zlib@1.2.11, still at v1.2.11 commit
-patch("zlib-def456.patch", when="@1.2.11")
+## Warnings and Error Handling
+
+### Wrong Commit Warning
+
+If you're developing a version but on a different commit than expected:
+
+```bash
+spack extract-patch mylib
 ```
 
-#### Case 3: Moved to a new commit beyond the developed version
-If you've committed changes on top of the developed version, an incremented version is created:
-
-- `x.y` → `x.y.0.1` (e.g., `1.2` → `1.2.0.1`)
-- `x.y.z` → `x.y.z.1` (e.g., `1.2.3` → `1.2.3.1`)
-- `x.y.z.t` → `x.y.z.{t+1}` (e.g., `1.2.3.1` → `1.2.3.2`)
-
-```python
-# Developing mylib@1.5, moved to new commit abc123
-version("1.5.1", commit="abc123...")  # You must add this manually
-patch("mylib-def456.patch", when="@1.5.1")
+Output:
+```
+==> Warning: You are developing @1.2.3 but on a different commit than expected.
+Expected commit: abc123
+Current commit: def456
+Consider using -A=.next to create a new version
 ```
 
-**Important**: When a new version is needed, the command will tell you the exact `version()` directive to add manually.
+This helps you catch situations where you've moved beyond the version's commit.
 
-### For URL-Based Packages (packages with `url = "..."` attribute)
+### Git Requirement
 
-The patch applies directly to the concretized version being developed, with no increment:
-```python
-# Developing urlpkg@2.0 (URL-based)
-patch("urlpkg-abc123.patch", when="@2.0")
+If the source directory is not a git repository:
+
+```bash
+spack extract-patch mylib
 ```
 
-This applies even if you're using git for local development—the package type determines the behavior, not whether the source directory is a git repository.
-
-## How It Works
-
-1. **Validation**: Checks that the package is in the environment's develop specs and has a concretized spec
-2. **Package Type Detection**: Determines if the package is git-based (`git = "..."`) or URL-based (`url = "..."`)
-3. **Git Diff**: Runs `git diff HEAD` in the source directory to capture uncommitted changes
-4. **Version Inference**: 
-   - For git-based packages: Compares current commit with the developed version's commit
-   - For URL-based packages: Uses the concretized version directly
-5. **Patch Generation**: Writes the diff to a .patch file in the package's directory
-6. **Package Update**: (Optional) Adds a `patch()` directive to package.py
-7. **Version Notification**: If a new version entry is needed, prints the `version()` directive to add
-
-## Generated Package.py Entry
-
-The command adds a line like this to your package.py:
-
-```python
-patch("mypackage-a1b2c3d4.patch", when="@1.2.3.1")
+Output:
+```
+Error: Source directory /path/to/mylib is not a git repository.
+       extract-patch requires git-based package source.
 ```
 
-The patch directive is inserted in a sensible location:
-- After existing `patch()` directives if present
-- After `version()` or `depends_on()` directives otherwise
-- After the class definition as a fallback
+**Solution**: Initialize git in the source directory or use `spack develop` without `--no-clone`.
+
+### No Concretized Spec
+
+If the package hasn't been concretized:
+
+```bash
+spack extract-patch mylib
+```
+
+Output:
+```
+Error: Cannot infer version without concretized spec
+```
+
+**Solution**: Run `spack add mylib@version` and `spack concretize` before extracting.
+
+### No Uncommitted Changes
+
+If there are no uncommitted changes and no existing patch:
+
+```bash
+spack extract-patch mylib
+```
+
+Output:
+```
+==> Warning: No uncommitted changes found
+```
 
 ## Workflow Examples
 
-### Workflow 1: Simple patch for git-based package (same commit)
+### Workflow 1: Simple bug fix
 
 ```bash
 # 1. Create environment and develop the package
-spack env create debug-zlib
-spack env activate debug-zlib
+spack env create fix-bug
+spack env activate fix-bug
 spack add zlib@1.2.11
 spack concretize
 spack develop zlib@1.2.11
@@ -309,7 +408,6 @@ git diff  # Review your changes
 
 # 3. Extract the patch
 spack extract-patch zlib
-# Output: patch applies to @1.2.11
 
 # 4. Test the patch
 spack install zlib
@@ -323,84 +421,140 @@ git commit -m "zlib: add patch to fix memory leak in deflate"
 gh pr create
 ```
 
-### Workflow 2: Patch after new commits (requires new version)
+### Workflow 2: Creating a new patch version
 
 ```bash
 # 1. Create environment and develop the package
-spack env create fix-mylib
-spack env activate fix-mylib
+spack env create new-version
+spack env activate new-version
 spack add mylib@2.3
 spack concretize
 spack develop mylib@2.3
 
-# 2. Make and commit your fixes
+# 2. Make changes
 cd $(spack location -p mylib)
 vim src/core.c
-git add .
-git commit -m "Fix critical bug"
 
-# 3. Make additional uncommitted changes
-vim src/core.c
+# 3. Extract patch with incremented version
+spack extract-patch -A .next mylib
+# Output tells you: version("2.3.0.1", commit="abc123...")
 
-# 4. Extract the patch
-spack extract-patch mylib
-# Output: 
-#   Inferred version for patch: 2.3.1 (when clause: @2.3.1)
-#   New version entry needed: version("2.3.1", commit="abc123...")
-#   Warning: You need to manually add the version entry
-
-# 5. Add the new version to package.py
+# 4. Add the version to package.py
 cd /path/to/spack/var/spack/repos/builtin/packages/mylib
 vim package.py
-# Add: version("2.3.1", commit="abc123...")
+# Add: version("2.3.0.1", commit="abc123...")
 
-# 6. Test the patch with the new version
-spack install mylib@2.3.1
+# 5. Test the new version
+spack install mylib@2.3.0.1
 
-# 7. Commit everything
+# 6. Commit everything
 git add .
-git commit -m "mylib: add v2.3.1 with critical bug fix patch"
+git commit -m "mylib: add v2.3.0.1 with bug fix patch"
 
-# 8. Submit PR
+# 7. Submit PR
 gh pr create
 ```
 
-### Workflow 3: Patch for URL-based package
+### Workflow 3: Calendar-versioned snapshot
 
 ```bash
-# 1. Create environment and develop the package
-spack env create patch-urlpkg
-spack env activate patch-urlpkg
-spack add urlpkg@1.0
+# 1. Develop from main/develop branch
+spack env create snapshot
+spack env activate snapshot
+spack add mylib@develop
 spack concretize
-spack develop urlpkg@1.0
+spack develop mylib@develop
 
-# 2. Make changes (can use git locally even for URL packages)
-cd $(spack location -p urlpkg)
-vim main.c
-git diff  # Review your changes
+# 2. Make changes
+cd $(spack location -p mylib)
+vim src/main.c
 
-# 3. Extract the patch
-spack extract-patch urlpkg
-# Output: patch applies to @1.0 (no increment)
+# 3. Extract with calendar version
+spack extract-patch -A .calver mylib
+# Output (2026-12-04): version("2026.12.04", commit="...")
 
-# 4. Test and commit
-spack install urlpkg@1.0
-cd /path/to/spack
-git add var/spack/repos/builtin/packages/urlpkg/
-git commit -m "urlpkg: add patch for v1.0"
+# 4. Add version and test
+cd /path/to/spack/var/spack/repos/builtin/packages/mylib
+vim package.py
+# Add version line
+spack install mylib@2026.12.04
+
+# 5. Commit and submit
+git add .
+git commit -m "mylib: add 2026.12.04 snapshot with fixes"
 gh pr create
 ```
+
+### Workflow 4: Iterative patch development
+
+```bash
+# 1. Set up environment
+spack env create iterative
+spack env activate iterative
+spack add mylib@1.5
+spack concretize
+spack develop mylib@1.5
+
+# 2. First iteration
+cd $(spack location -p mylib)
+vim src/api.c
+spack extract-patch mylib
+spack install mylib@1.5  # Test
+
+# 3. Second iteration - fix doesn't work, need more changes
+vim src/api.c
+vim src/helpers.c
+spack extract-patch mylib  # Automatically overwrites
+spack install mylib@1.5  # Test again
+
+# 4. Third iteration - almost there
+vim src/api.c
+spack extract-patch mylib  # Overwrites again
+spack install mylib@1.5  # Test
+
+# 5. Done - commit the final patch
+cd /path/to/spack
+git add .
+git commit -m "mylib: fix API stability issue"
+```
+
+## Git-Based Sources and Attributes
+
+### Packages without `git` attribute
+
+If you use `-A` with a package that doesn't have a `git = "..."` attribute in package.py, the command will automatically add it:
+
+```python
+# Before
+class Mylib(Package):
+    homepage = "http://example.com"
+    url = "http://example.com/mylib-1.0.tar.gz"
+    
+    version("1.0", sha256="...")
+
+# After spack extract-patch -A .next mylib
+class Mylib(Package):
+    homepage = "http://example.com"
+    url = "http://example.com/mylib-1.0.tar.gz"
+    git = "https://github.com/example/mylib.git"  # Added automatically
+    
+    version("1.0", sha256="...")
+    version("1.0.0.1", commit="abc123")  # You add this
+    patch("mylib-abc123.patch", when="@1.0.0.1")
+```
+
+The `git` URL is extracted from the source directory's `git remote origin`.
 
 ## Notes
 
-- The source directory must be a git repository (regardless of package type)
+- The source directory must be a git repository
 - Only uncommitted changes are captured by `git diff HEAD`
 - The patch file is placed in the package's directory alongside package.py
 - The generated patch filename includes a hash to avoid collisions
-- For git-based packages, committed changes beyond the developed version trigger a new version increment
-- URL-based packages always use the concretized version without increment
-- When a new version is needed, you must manually add the `version()` directive to package.py
+- Existing patches for the same version are automatically overwritten
+- When a new version is needed (with `-A .next` or `-A .calver`), you must manually add the `version()` directive
+- The command warns you when you're on a different commit than expected for a version
+- Patches are removed automatically if you re-run the command with no uncommitted changes
 
 ## Troubleshooting
 
@@ -414,30 +568,10 @@ gh pr create
 - Solution: Make some changes to the source files before running extract-patch. Only uncommitted changes (shown by `git diff HEAD`) are captured.
 
 **"Source directory is not a git repository"**
-- Solution: The source directory must be initialized as a git repo, even for URL-based packages. If using `spack develop` without `--no-clone`, this is automatic. For manual development, run `git init` in the source directory.
+- Solution: The source directory must be initialized as a git repo. If using `spack develop` without `--no-clone`, this is automatic. For manual development, run `git init` in the source directory.
 
-## Understanding Package Types
+**Patch directive not found when trying to overwrite**
+- The command automatically finds and overwrites existing patches. If you're getting unexpected behavior, check that the version matches exactly (e.g., `@1.2.3` vs `@1.2.3.1`).
 
-### Git-Based Packages
-Packages with `git = "..."` attribute fetch from a git repository. Version inference checks if you've moved beyond the developed commit.
-
-```python
-class Mylib(Package):
-    git = "https://github.com/example/mylib.git"
-    
-    version("2.3", commit="abc123...")
-    version("2.2", commit="def456...")
-```
-
-### URL-Based Packages
-Packages with `url = "..."` attribute fetch from tarballs. Version inference uses the concretized version directly.
-
-```python
-class Urlpkg(Package):
-    url = "https://example.com/urlpkg-1.0.tar.gz"
-    
-    version("1.0", sha256="...")
-    version("1.1", sha256="...")
-```
-
-You can still use git for local development of URL-based packages—the package type, not the source directory, determines version increment behavior.
+**Calendar version already exists but generates .1 suffix unexpectedly**
+- This happens when the existing calver is associated with a different git commit. The command increments to avoid conflicts. If this is not desired, use `-A <explicit-version>` instead.
