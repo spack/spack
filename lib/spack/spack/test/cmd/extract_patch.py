@@ -851,3 +851,72 @@ class TestExtractPatch:
                     assert not existing_patch_path.exists(), (
                         "Patch file should have been deleted"
                     )
+
+    def test_extract_patch_warns_on_wrong_commit(
+        self, tmp_path, mutable_mock_repo, git_repo_with_versions
+    ):
+        """Test that extract-patch warns when on different commit than expected for version"""
+        git_repo_path = git_repo_with_versions["path"]
+        git_url = f"file://{git_repo_path}"
+        commits = {
+            "1.1": git_repo_with_versions["commits"]["1.1"],
+            "1.0": git_repo_with_versions["commits"]["1.0"],
+        }
+
+        with custom_spack_repo(
+            tmp_path, "test_wrong_commit", "gitpkg6", "Gitpkg6", git_url, commits
+        ) as repo_info:
+            package_dir = repo_info["package_dir"]
+            work_dir = repo_info["work_dir"]
+            package_py = package_dir / "package.py"
+
+            with working_directory(work_dir):
+                env("create", "test_wrong_commit")
+                with ev.read("test_wrong_commit") as e:
+                    e.add("gitpkg6@1.1")
+                    e.concretize()
+                    e.write()
+
+                    develop("gitpkg6@1.1")
+
+                    # Get the developed source path
+                    dev_entry = e.dev_specs["gitpkg6"]
+                    dev_path = spack.config.canonicalize_path(
+                        dev_entry.get("path", "gitpkg6"), default_wd=e.path
+                    )
+
+                    # Move to a NEW commit (not in package.py)
+                    src_file = pathlib.Path(dev_path) / "main.c"
+                    src_file.write_text(
+                        "#include <stdio.h>\n"
+                        'int main() { printf("moved commit\\n"); return 0; }\n'
+                    )
+                    subprocess.run(
+                        ["git", "add", "."], cwd=dev_path, check=True, capture_output=True
+                    )
+                    subprocess.run(
+                        ["git", "commit", "-m", "move to new commit"],
+                        cwd=dev_path,
+                        check=True,
+                        capture_output=True,
+                    )
+
+                    # Make uncommitted changes
+                    src_file.write_text(
+                        "#include <stdio.h>\n"
+                        'int main() { printf("moved commit with patch\\n"); return 0; }\n'
+                    )
+
+                    # Extract patch WITHOUT -A flag (uses concretized version)
+                    output = extract_patch("gitpkg6")
+
+                    # Should warn about being on different commit
+                    assert "different commit than expected" in output
+                    assert "Consider using -A=.next" in output
+
+                    # Should still create patch for @1.1 (the concretized version)
+                    updated_package_py = package_py.read_text()
+                    patch_pattern = r'patch\([^)]*\.patch[^)]*when="@1\.1"[^)]*\)'
+                    assert re.search(patch_pattern, updated_package_py), (
+                        "package.py should have patch for @1.1"
+                    )

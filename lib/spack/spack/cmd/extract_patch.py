@@ -719,8 +719,10 @@ def extract_patch(parser, args):
 
         # Check if we're on the wrong commit for this version
         versions = pkg_cls.versions
-        if version in versions:
-            version_data = versions[version]
+        # Convert string version to Version object for lookup
+        version_obj = spack.version.Version(version)
+        if version_obj in versions:
+            version_data = versions[version_obj]
             if hasattr(version_data, "get"):
                 expected_commit = version_data.get("commit")
                 if expected_commit and not expected_commit.startswith(current_commit[:7]):
