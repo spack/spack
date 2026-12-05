@@ -617,3 +617,103 @@ class TestExtractPatch:
                     with pytest.raises(Exception) as exc_info:
                         extract_patch("urlpkg")
                     assert "not a git repository" in str(exc_info.value)
+
+    def test_extract_patch_next_on_existing_commit(
+        self, tmp_path, mutable_mock_repo, git_repo_with_versions
+    ):
+        """Test that -A=.next with current commit matching existing version uses that version"""
+        git_repo_path = git_repo_with_versions["path"]
+        git_url = f"file://{git_repo_path}"
+        commits = {
+            "1.1": git_repo_with_versions["commits"]["1.1"],
+            "1.0": git_repo_with_versions["commits"]["1.0"],
+        }
+
+        with custom_spack_repo(
+            tmp_path, "test_next_existing", "gitpkg", "Gitpkg", git_url, commits
+        ) as repo_info:
+            package_dir = repo_info["package_dir"]
+            work_dir = repo_info["work_dir"]
+            package_py = package_dir / "package.py"
+
+            with working_directory(work_dir):
+                env("create", "test_next_existing")
+                with ev.read("test_next_existing") as e:
+                    e.add("gitpkg@1.1")
+                    e.concretize()
+                    e.write()
+
+                    develop("gitpkg@1.1")
+
+                    # Get the developed source path
+                    dev_entry = e.dev_specs["gitpkg"]
+                    dev_path = spack.config.canonicalize_path(
+                        dev_entry.get("path", "gitpkg"), default_wd=e.path
+                    )
+
+                    # We're on v1.1 commit, make uncommitted changes
+                    modified_src = pathlib.Path(dev_path) / "main.c"
+                    modified_src.write_text(
+                        "#include <stdio.h>\n"
+                        'int main() { printf("modified on existing commit\\n"); return 0; }\n'
+                    )
+
+                    # Use -A=.next but we're on existing commit, should use @1.1
+                    output = extract_patch("-A", ".next", "gitpkg")
+
+                    # Should warn about using existing version
+                    assert "matches existing version @1.1" in output
+                    assert "Modifying patch" in output
+
+                    # Verify package.py was updated for @1.1, NOT @1.1.0.1
+                    updated_package_py = package_py.read_text()
+                    patch_pattern = r'patch\([^)]*\.patch[^)]*when="@1\.1"[^)]*\)'
+                    assert re.search(patch_pattern, updated_package_py), (
+                        "package.py should have patch for @1.1"
+                    )
+                    # Make sure it didn't create 1.1.0.1
+                    assert "1.1.0.1" not in updated_package_py
+
+    def test_extract_patch_next_with_force_on_existing(
+        self, tmp_path, mutable_mock_repo, git_repo_with_versions
+    ):
+        """Test that -A=.next --force errors when on existing version's commit"""
+        git_repo_path = git_repo_with_versions["path"]
+        git_url = f"file://{git_repo_path}"
+        commits = {
+            "1.1": git_repo_with_versions["commits"]["1.1"],
+            "1.0": git_repo_with_versions["commits"]["1.0"],
+        }
+
+        with custom_spack_repo(
+            tmp_path, "test_force", "gitpkg", "Gitpkg", git_url, commits
+        ) as repo_info:
+            work_dir = repo_info["work_dir"]
+
+            with working_directory(work_dir):
+                env("create", "test_force")
+                with ev.read("test_force") as e:
+                    e.add("gitpkg@1.1")
+                    e.concretize()
+                    e.write()
+
+                    develop("gitpkg@1.1")
+
+                    # Get the developed source path
+                    dev_entry = e.dev_specs["gitpkg"]
+                    dev_path = spack.config.canonicalize_path(
+                        dev_entry.get("path", "gitpkg"), default_wd=e.path
+                    )
+
+                    # We're on v1.1 commit, make uncommitted changes
+                    modified_src = pathlib.Path(dev_path) / "main.c"
+                    modified_src.write_text(
+                        "#include <stdio.h>\n"
+                        'int main() { printf("test\\n"); return 0; }\n'
+                    )
+
+                    # Use -A=.next --force on existing commit, should error
+                    with pytest.raises(Exception) as exc_info:
+                        extract_patch("-A", ".next", "--force", "gitpkg")
+                    assert "matches existing version" in str(exc_info.value)
+                    assert "Cannot use --force" in str(exc_info.value)

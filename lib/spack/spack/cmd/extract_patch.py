@@ -39,6 +39,11 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="don't update package.py with patch directive",
     )
+    subparser.add_argument(
+        "--force",
+        action="store_true",
+        help="with -A=.next or -A=.calver, error if current commit matches existing version",
+    )
 
 
 def _get_git_info(src_path: str) -> Tuple[Optional[str], Optional[str], bool]:
@@ -216,6 +221,28 @@ def _infer_version_for_patch(
 
     except subprocess.CalledProcessError as e:
         raise SpackError(f"Failed to query git repository: {e}")
+
+
+def _find_version_for_commit(pkg_cls, commit: str) -> Optional[str]:
+    """
+    Find if the given commit matches any version in the package.
+
+    Args:
+        pkg_cls: Package class
+        commit: Full commit SHA or prefix
+
+    Returns:
+        Version string if found, None otherwise
+    """
+    versions = pkg_cls.versions
+    for ver_str, ver_data in versions.items():
+        if hasattr(ver_data, "get"):
+            ver_commit = ver_data.get("commit")
+            if ver_commit:
+                # Check if commits match (handle prefix matching)
+                if ver_commit.startswith(commit[:7]) or commit.startswith(ver_commit[:7]):
+                    return str(ver_str)
+    return None
 
 
 def _update_package_py(pkg_cls, patch_filename: str, when_clause: str) -> None:
@@ -541,14 +568,35 @@ def extract_patch(parser, args):
     # Determine version
     new_commit = None
     if args.apply_for_version:
-        if args.apply_for_version == ".calver":
-            version = _generate_calver(src_path, pkg_cls, current_commit)
-            tty.msg(f"Generated calver: {version}")
-            new_commit = current_commit
-        elif args.apply_for_version == ".next":
-            version = _generate_next_version(pkg_cls, concretized_spec)
-            tty.msg(f"Generated next version: {version}")
-            new_commit = current_commit
+        if args.apply_for_version == ".calver" or args.apply_for_version == ".next":
+            # Check if current commit matches an existing version
+            existing_version = _find_version_for_commit(pkg_cls, current_commit)
+
+            if existing_version:
+                # We're on a commit that matches an existing version
+                if args.force:
+                    raise SpackError(
+                        f"Current commit matches existing version @{existing_version}. "
+                        f"Cannot use --force with -A={args.apply_for_version} in this case. "
+                        f"Remove --force to modify the patch for @{existing_version}."
+                    )
+                else:
+                    # Use the existing version
+                    version = existing_version
+                    tty.warn(
+                        f"Current commit matches existing version @{existing_version}. "
+                        f"Modifying patch for this version instead of creating new version."
+                    )
+                    new_commit = None
+            else:
+                # Generate new version
+                if args.apply_for_version == ".calver":
+                    version = _generate_calver(src_path, pkg_cls, current_commit)
+                    tty.msg(f"Generated calver: {version}")
+                else:  # .next
+                    version = _generate_next_version(pkg_cls, concretized_spec)
+                    tty.msg(f"Generated next version: {version}")
+                new_commit = current_commit
         else:
             version = args.apply_for_version
             tty.msg(f"Using user-specified version: {version}")

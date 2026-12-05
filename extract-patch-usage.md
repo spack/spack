@@ -51,6 +51,7 @@ spack extract-patch [OPTIONS] PACKAGE
   - **`.calver`**: Generate calendar version (YYYY.MM.DD) from commit date
   - **`.next`**: Generate next incremented version using x.y.z.t logic
 - `--no-update-package`: Don't automatically add the patch directive to package.py
+- `--force`: With `-A=.next` or `-A=.calver`, error if current commit matches existing version (default is to use that version)
 
 ## Version Inference
 
@@ -90,17 +91,38 @@ Generate the next incremented version using x.y.z.t logic:
 - `1.2.3` → `1.2.3.1`
 - `1.2.3.1` → `1.2.3.2`
 
+**Smart behavior**: If your current commit **matches an existing version's commit**, the command will use that existing version instead of creating a new one:
+
 ```bash
+# Scenario 1: On a NEW commit (not in package.py)
 spack add mypackage@1.2.3
 spack concretize
 spack develop mypackage@1.2.3
-# Make changes...
+# Move to new commit...
+git commit -am "some fix"
+# Make uncommitted changes...
 spack extract-patch -A .next mypackage
 # Result: patch("mypackage-abc123.patch", when="@1.2.3.1")
 # Also prints: version("1.2.3.1", commit="abc123...")
+
+# Scenario 2: On EXISTING version's commit
+spack add mypackage@1.2.3
+spack concretize
+spack develop mypackage@1.2.3
+# Make uncommitted changes (but DON'T commit)...
+spack extract-patch -A .next mypackage
+# Output: "Warning: Current commit matches existing version @1.2.3"
+# Result: patch("mypackage-def456.patch", when="@1.2.3")  <-- Uses existing version!
 ```
 
-**Note**: You must manually add the `version()` directive that the command prints.
+To force an error when on an existing version's commit, use `--force`:
+
+```bash
+spack extract-patch -A .next --force mypackage
+# Error: Current commit matches existing version @1.2.3. Cannot use --force...
+```
+
+**Note**: When a new version is created, you must manually add the `version()` directive that the command prints.
 
 This is useful for:
 - Creating a patch version when you've moved beyond a tagged release
@@ -109,17 +131,27 @@ This is useful for:
 
 ### With `-A .calver`
 
-Generate a calendar version (YYYY.MM.DD) based on the current commit date:
+Generate a calendar version (YYYY.MM.DD) based on the current commit date.
+
+**Smart behavior**: Like `-A .next`, if your current commit **matches an existing version's commit**, the command will use that existing version instead of creating a new calver:
 
 ```bash
+# Scenario 1: On a NEW commit
 spack extract-patch -A .calver mypackage
 # Result (if today is 2026-12-04): patch("mypackage-abc123.patch", when="@2026.12.04")
 # Also prints: version("2026.12.04", commit="abc123...")
+
+# Scenario 2: On EXISTING version's commit (e.g., @1.5.2)
+spack extract-patch -A .calver mypackage
+# Output: "Warning: Current commit matches existing version @1.5.2"
+# Result: patch("mypackage-def456.patch", when="@1.5.2")  <-- Uses existing version!
 ```
 
 If the generated calver already exists for a **different commit**, the command will increment it (`.1`, `.2`, etc.):
 - `2026.12.04` → `2026.12.04.1`
 - `2026.12.04.1` → `2026.12.04.2`
+
+Use `--force` to error when on an existing version's commit (same as `-A .next`).
 
 This is useful for:
 - Creating snapshots from development branches
