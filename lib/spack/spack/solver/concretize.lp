@@ -843,6 +843,25 @@ error(100, "Cannot satisfy the request on {0} to have {1}={2}", BuildDependency,
    attr("concrete_build_dependency", ParentNode, BuildDependency, BuildDependencyHash),
    not hash_attr(BuildDependencyHash, "variant_value", BuildDependency, Variant, Value).
 
+error(100, "Cannot satisfy the request on {0} to have {1}:={2}", BuildDependency, Variant, Value)
+:- attr("direct_dependency", ParentNode, node_requirement("concrete_variant_set", BuildDependency, Variant, Value)),
+   concrete_build_requirement(ParentNode, BuildDependency),
+   attr("concrete_build_dependency", ParentNode, BuildDependency, BuildDependencyHash),
+   not hash_attr(BuildDependencyHash, "variant_value", BuildDependency, Variant, Value).
+
+error(100, "The variant {1} in package {0} specified as := has the extra value {2}", BuildDependency, Variant, Value)
+:- attr("direct_dependency", ParentNode, node_requirement("concrete_variant_set", BuildDependency, Variant, _)),
+   concrete_build_requirement(ParentNode, BuildDependency),
+   attr("concrete_build_dependency", ParentNode, BuildDependency, BuildDependencyHash),
+   hash_attr(BuildDependencyHash, "variant_value", BuildDependency, Variant, Value),
+   not attr("direct_dependency", ParentNode, node_requirement("concrete_variant_set", BuildDependency, Variant, Value)).
+
+error(100, "Cannot satisfy the request on {0} to have {1}={2}", BuildDependency, FlagType, Flag)
+:- attr("direct_dependency", ParentNode, node_requirement("node_flag_set", BuildDependency, node_flag(FlagType, Flag, _, _))),
+   concrete_build_requirement(ParentNode, BuildDependency),
+   attr("concrete_build_dependency", ParentNode, BuildDependency, BuildDependencyHash),
+   not hash_imposes_node_flag(BuildDependencyHash, BuildDependency, FlagType, Flag).
+
 error(100, "Cannot satisfy the request on {0} to have the target set to {1}", BuildDependency, Target)
 :- attr("direct_dependency", ParentNode, node_requirement("node_target_set", BuildDependency, Target)),
    concrete_build_requirement(ParentNode, BuildDependency),
@@ -894,45 +913,7 @@ build_requirement(ParentNode, ProviderNode)  :-
   not attr("depends_on", ParentNode, ProviderNode, "run"),
   attr("depends_on", ParentNode, ProviderNode, "build").
 
-% From cli we can have literal expressions like:
-%
-% root %gcc@12.0 ^dep %gcc@11.2
-%
-% Adding a "direct_dependency" is a way to discriminate between the incompatible
-% version constraints on "gcc" in the "imposed_constraint".
-attr("node_version_satisfies", node(X, BuildDependency), Constraint) :-
-  attr("direct_dependency", ParentNode, node_requirement("node_version_satisfies", BuildDependency, Constraint)),
-  build_requirement(ParentNode, node(X, BuildDependency)).
-
-% Account for properties on the build requirements
-%
-% root %gcc@12.0 <properties for gcc> ^dep
-%
-attr("variant_set", node(X, BuildDependency), Variant, Value) :-
-  attr("direct_dependency", ParentNode, node_requirement("variant_set", BuildDependency, Variant, Value)),
-  build_requirement(ParentNode, node(X, BuildDependency)).
-
 attr("depends_on",  node(X, Parent), node(Y, BuildDependency), "build") :- build_requirement(node(X, Parent), node(Y, BuildDependency)).
-
-attr("node_target_set", node(X, BuildDependency), Target) :-
-  attr("direct_dependency", ParentNode, node_requirement("node_target_set", BuildDependency, Target)),
-  build_requirement(ParentNode, node(X, BuildDependency)).
-
-attr("node_os_set", node(X, BuildDependency), NodeOS) :-
-  attr("direct_dependency", ParentNode, node_requirement("node_os_set", BuildDependency, NodeOS)),
-  build_requirement(ParentNode, node(X, BuildDependency)).
-
-attr("node_platform_set", node(X, BuildDependency), NodePlatform) :-
-  attr("direct_dependency", ParentNode, node_requirement("node_platform_set", BuildDependency, NodePlatform)),
-  build_requirement(ParentNode, node(X, BuildDependency)).
-
-attr("node_flag_set", node(X, BuildDependency), NodeFlag) :-
-  attr("direct_dependency", ParentNode, node_requirement("node_flag_set", BuildDependency, NodeFlag)),
-  build_requirement(ParentNode, node(X, BuildDependency)).
-
-attr("hash", node(X, BuildDependency), BuildHash) :-
-  attr("direct_dependency", ParentNode, node_requirement("hash", BuildDependency, BuildHash)),
-  build_requirement(ParentNode, node(X, BuildDependency)).
 
 % For a spec like `hdf5 %cxx=gcc` we need to ensure that
 % 1. gcc is a provider for cxx

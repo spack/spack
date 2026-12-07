@@ -43,19 +43,75 @@ attr("depends_on", node(X, Parent), node(Y, BuildDependency), "build") :-
 :- runtime_requirement(ParentNode, ChildNode),
    not 1 { attr("depends_on", ParentNode, ChildNode, "link"); attr("depends_on", ParentNode, ChildNode, "run") }.
 
+%%%%
+% Attributes requested on a direct dependency, e.g. %gcc@14 or %c=gcc languages:=c
+%%%%
+
 attr(AttributeName, node(X, ChildPackage), A1)
-  :- runtime_requirement(ParentNode, node(X, ChildPackage)),
+  :- direct_dependency(ParentNode, node(X, ChildPackage)),
      attr("direct_dependency", ParentNode, node_requirement(AttributeName, ChildPackage, A1)),
-     AttributeName != "provider_set".
+     AttributeName != "provider_set",
+     AttributeName != "edge_type".
 
 attr(AttributeName, node(X, ChildPackage), A1, A2)
-  :- runtime_requirement(ParentNode, node(X, ChildPackage)),
-     attr("direct_dependency", ParentNode, node_requirement(AttributeName, ChildPackage, A1, A2)).
+  :- direct_dependency(ParentNode, node(X, ChildPackage)),
+     attr("direct_dependency", ParentNode, node_requirement(AttributeName, ChildPackage, A1, A2)),
+     AttributeName != "concrete_variant_set",
+     AttributeName != "virtual_on_edge".
+
+% The origin of := is the parent, so that requests from different parents are checked separately
+attr("concrete_variant_set", node(X, ChildPackage), Variant, Value, ParentNode)
+  :- direct_dependency(ParentNode, node(X, ChildPackage)),
+     attr("direct_dependency", ParentNode, node_requirement("concrete_variant_set", ChildPackage, Variant, Value)).
 
 attr(AttributeName, node(X, ChildPackage), A1, A2, A3)
-  :- runtime_requirement(ParentNode, node(X, ChildPackage)),
+  :- direct_dependency(ParentNode, node(X, ChildPackage)),
      attr("direct_dependency", ParentNode, node_requirement(AttributeName, ChildPackage, A1, A2, A3)).
 
 attr(AttributeName, node(X, ChildPackage), A1, A2, A3, A4)
-  :- runtime_requirement(ParentNode, node(X, ChildPackage)),
+  :- direct_dependency(ParentNode, node(X, ChildPackage)),
      attr("direct_dependency", ParentNode, node_requirement(AttributeName, ChildPackage, A1, A2, A3, A4)).
+
+%%%%
+% Dependency types requested on a direct dependency, e.g. %[deptypes=link] foo
+%%%%
+
+requested_edge_type(ParentNode, Child, Type)
+  :- attr("direct_dependency", ParentNode, node_requirement("edge_type", Child, Type)).
+
+% For grounding performance, the 4th argument keeps the matched node in the head, so that gringo
+% does not project it into an auxiliary rule without the requested_edge_type guard, grounded for
+% every possible dependency.
+% Child is a package, or a virtual provided on the edge.
+edge_type_met(ParentNode, Child, Type, node(ID, Child))
+  :- requested_edge_type(ParentNode, Child, Type),
+     attr("depends_on", ParentNode, node(ID, Child), Type).
+
+edge_type_met(ParentNode, Virtual, Type, ProviderNode)
+  :- requested_edge_type(ParentNode, Virtual, Type),
+     attr("virtual_on_edge", ParentNode, ProviderNode, Virtual),
+     attr("depends_on", ParentNode, ProviderNode, Type).
+
+% Reused specs have no "depends_on" fact for the build type of their edges
+edge_type_met(ParentNode, Child, "build", Hash)
+  :- requested_edge_type(ParentNode, Child, "build"),
+     attr("concrete_build_dependency", ParentNode, Child, Hash).
+
+edge_type_met(ParentNode, Virtual, "build", Provider)
+  :- requested_edge_type(ParentNode, Virtual, "build"),
+     attr("virtual_on_build_edge", ParentNode, Provider, Virtual).
+
+edge_type_met(ParentNode, Child, "build", Child)
+  :- requested_edge_type(ParentNode, Child, "build"),
+     attr("concrete_edge_has_also_build_type", ParentNode, Child).
+
+edge_type_met(ParentNode, Virtual, "build", node(ID, Provider))
+  :- requested_edge_type(ParentNode, Virtual, "build"),
+     attr("virtual_on_edge", ParentNode, node(ID, Provider), Virtual),
+     attr("concrete_edge_has_also_build_type", ParentNode, Provider).
+
+edge_type_met(ParentNode, Child, Type) :- edge_type_met(ParentNode, Child, Type, _).
+
+error(10, "{0} cannot have a '{2}' dependency on {1}", Parent, Child, Type)
+  :- requested_edge_type(node(ID, Parent), Child, Type),
+     not edge_type_met(node(ID, Parent), Child, Type).
