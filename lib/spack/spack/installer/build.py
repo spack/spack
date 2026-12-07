@@ -62,6 +62,10 @@ else:
 if TYPE_CHECKING:
     import spack.package_base
 
+# Import the hook modules once, before build processes are started, instead of in each build
+# process, where the sandbox may not allow it.
+spack.hooks.load()
+
 #: Suffix for temporary backup during overwrite install
 OVERWRITE_BACKUP_SUFFIX = ".old"
 
@@ -653,6 +657,9 @@ def _enable_sandbox(config: dict, spec: spack.spec.Spec, stage_path: str) -> Non
         raise spack.error.InstallError(f"Cannot enable build sandbox: {e}") from e
 
     for dep in spec.traverse(root=False):
+        # Load the package classes of all dependencies while the repositories are readable,
+        # since post-install hooks (SBOM generation) use them.
+        dep.package
         if not dep.external:
             sandbox.allow_read(dep.prefix)
 
