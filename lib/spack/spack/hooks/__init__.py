@@ -18,7 +18,7 @@ Currently the following hooks are supported:
 
 import importlib
 import types
-from typing import List, Optional
+from typing import List
 
 
 class _HookRunner:
@@ -37,24 +37,26 @@ class _HookRunner:
         "spack.hooks.autopush",
     ]
 
-    #: Contains all hook modules after first call, shared among all HookRunner objects
-    _hooks: Optional[List[types.ModuleType]] = None
-
     def __init__(self, hook_name):
         self.hook_name = hook_name
 
-    @property
-    def hooks(self) -> List[types.ModuleType]:
-        if not self._hooks:
-            self._hooks = [importlib.import_module(module_name) for module_name in self.HOOK_ORDER]
-        return self._hooks
-
     def __call__(self, *args, **kwargs):
-        for module in self.hooks:
+        for module in load():
             if hasattr(module, self.hook_name):
                 hook = getattr(module, self.hook_name)
                 if hasattr(hook, "__call__"):
                     hook(*args, **kwargs)
+
+
+#: All hook modules, in order, once imported
+_hooks: List[types.ModuleType] = []
+
+
+def load() -> List[types.ModuleType]:
+    """Import all hook modules, if not done before, and return them in order."""
+    if not _hooks:
+        _hooks.extend(importlib.import_module(name) for name in _HookRunner.HOOK_ORDER)
+    return _hooks
 
 
 # pre/post install and run by the install subprocess
