@@ -285,7 +285,7 @@ def test_isolate_reuse_old_self_target(isolate_paths, tmp_path, args):
         str(base_prefix / "isolate") if args == ["--self"] else str(isolate_scope_path)
     )
     data = cfg.get("config:locations:data")[0]
-    assert data.startswith("$spack/")
+    assert Path(data).parts[0] == "$spack"
     assert spack.config.canonicalize_path(data) == expected_data_location
     # ... and old install dir is used
     assert spack.config.canonicalize_path(cfg.get("config:install_tree:root")) == str(old_install)
