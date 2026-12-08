@@ -709,6 +709,38 @@ def extract_patch(parser, args):
             # Explicit version string
             version = args.apply_for_version
             tty.msg(f"Using user-specified version: {version}")
+
+            # Check if version exists in package.py
+            version_obj = spack.version.Version(version)
+            versions = pkg_cls.versions
+
+            if version_obj not in versions:
+                # Version doesn't exist - need to handle differently based on package type
+                if hasattr(pkg_cls, "git") and pkg_cls.git:
+                    # Git-based package: auto-add version with current commit
+                    existing_version = _find_version_for_commit(pkg_cls, current_commit)
+
+                    if existing_version:
+                        # Warn that another version already has this commit
+                        tty.warn(
+                            f"Version @{version} does not exist in package.py. "
+                            f"Creating it with commit {current_commit[:7]}, but note that "
+                            f"@{existing_version} already references this commit."
+                        )
+                    else:
+                        tty.msg(
+                            f"Version @{version} does not exist in package.py. "
+                            f"Will add: version(\"{version}\", commit=\"{current_commit}\")"
+                        )
+
+                    new_commit = current_commit
+                else:
+                    # Non-git package: error
+                    raise SpackError(
+                        f"Version @{version} does not exist in package.py. "
+                        f"For non-git-based packages, you must add the version directive manually "
+                        f"before using -A with a non-existent version."
+                    )
     else:
         # Default: use concretized version
         if not concretized_spec or not concretized_spec.version:

@@ -920,3 +920,130 @@ class TestExtractPatch:
                     assert re.search(patch_pattern, updated_package_py), (
                         "package.py should have patch for @1.1"
                     )
+
+    def test_extract_patch_explicit_new_version_git(
+        self, tmp_path, mutable_mock_repo, git_repo_with_versions
+    ):
+        """Test -A with non-existent version on git-based package creates version directive"""
+        git_repo_path = git_repo_with_versions["path"]
+        git_url = f"file://{git_repo_path}"
+        commits = {
+            "1.1": git_repo_with_versions["commits"]["1.1"],
+            "1.0": git_repo_with_versions["commits"]["1.0"],
+        }
+
+        with custom_spack_repo(
+            tmp_path, "test_explicit_new", "gitpkg7", "Gitpkg7", git_url, commits
+        ) as repo_info:
+            package_dir = repo_info["package_dir"]
+            work_dir = repo_info["work_dir"]
+            package_py = package_dir / "package.py"
+
+            with working_directory(work_dir):
+                env("create", "test_explicit_new")
+                with ev.read("test_explicit_new") as e:
+                    e.add("gitpkg7@1.1")
+                    e.concretize()
+                    e.write()
+
+                    develop("gitpkg7@1.1")
+
+                    # Get the developed source path
+                    dev_entry = e.dev_specs["gitpkg7"]
+                    dev_path = spack.config.canonicalize_path(
+                        dev_entry.get("path", "gitpkg7"), default_wd=e.path
+                    )
+
+                    # Move to a new commit
+                    src_file = pathlib.Path(dev_path) / "main.c"
+                    src_file.write_text(
+                        "#include <stdio.h>\n"
+                        'int main() { printf("new version\\n"); return 0; }\n'
+                    )
+                    subprocess.run(
+                        ["git", "add", "."], cwd=dev_path, check=True, capture_output=True
+                    )
+                    subprocess.run(
+                        ["git", "commit", "-m", "new commit"],
+                        cwd=dev_path,
+                        check=True,
+                        capture_output=True,
+                    )
+
+                    # Make uncommitted changes
+                    src_file.write_text(
+                        "#include <stdio.h>\n"
+                        'int main() { printf("new version patched\\n"); return 0; }\n'
+                    )
+
+                    # Use -A with version that doesn't exist (2.0.0)
+                    output = extract_patch("-A", "2.0.0", "gitpkg7")
+
+                    # Should report creating new version
+                    assert "does not exist" in output
+                    assert 'version("2.0.0"' in output
+
+                    # Should create patch for @2.0.0
+                    updated_package_py = package_py.read_text()
+                    patch_pattern = r'patch\([^)]*\.patch[^)]*when="@2\.0\.0"[^)]*\)'
+                    assert re.search(patch_pattern, updated_package_py), (
+                        "package.py should have patch for @2.0.0"
+                    )
+
+    def test_extract_patch_explicit_new_version_non_git(
+        self, tmp_path, mutable_mock_repo
+    ):
+        """Test -A with non-existent version on non-git package errors"""
+        # URL-based package (None for git_url)
+        commits = {"1.0": None, "1.1": None}
+
+        with custom_spack_repo(
+            tmp_path, "test_explicit_non_git", "urlpkg2", "Urlpkg2", None, commits
+        ) as repo_info:
+            work_dir = repo_info["work_dir"]
+
+            # Create a git source directory (user initialized it manually)
+            src_path = tmp_path / "setup" / "urlpkg2-dev"
+            src_path.mkdir()
+
+            subprocess.run(["git", "init"], cwd=src_path, check=True, capture_output=True)
+            subprocess.run(
+                ["git", "config", "user.email", "test@test.com"],
+                cwd=src_path,
+                check=True,
+                capture_output=True,
+            )
+            subprocess.run(
+                ["git", "config", "user.name", "Test User"],
+                cwd=src_path,
+                check=True,
+                capture_output=True,
+            )
+
+            src_file = src_path / "code.c"
+            src_file.write_text("// version 1.0\n")
+            subprocess.run(["git", "add", "."], cwd=src_path, check=True, capture_output=True)
+            subprocess.run(
+                ["git", "commit", "-m", "initial"],
+                cwd=src_path,
+                check=True,
+                capture_output=True,
+            )
+
+            # Make a change
+            src_file.write_text("// version 1.0 with fix\n")
+
+            with working_directory(work_dir):
+                env("create", "test_explicit_non_git")
+                with ev.read("test_explicit_non_git") as e:
+                    e.add("urlpkg2@1.0")
+                    e.concretize()
+                    e.write()
+
+                    develop("--no-clone", "-p", str(src_path), "urlpkg2@1.0")
+
+                    # Try to use -A with non-existent version - should error
+                    with pytest.raises(Exception) as exc_info:
+                        extract_patch("-A", "2.0.0", "urlpkg2")
+                    assert "does not exist" in str(exc_info.value)
+                    assert "non-git-based" in str(exc_info.value)
