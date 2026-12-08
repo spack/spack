@@ -33,6 +33,29 @@ class DestinationCheck(Enum):
     FAIL = "fail"  # Conflict detected, abort migration
 
 
+def _die_if_unreadable(e: OSError) -> None:
+    if isinstance(e, PermissionError):
+        tty.die(
+            f"Spack encountered a permission error at {e.filename} while attempting to read "
+            "old storage locations to migrate data. Fix the permissions or contact an admin "
+            "of this Spack instance to run spack migration."
+        )
+
+
+def _has_installs(root: str) -> bool:
+    """Whether the old install tree holds anything besides what Spack leaves in an empty one:
+    the database, the sbang script, padding directories, and the GPG keyring."""
+    sbang = os.path.join(root, "bin", "sbang")
+    for dirpath, dirnames, filenames in os.walk(root, onerror=_die_if_unreadable):
+        dirnames[:] = [d for d in dirnames if d != ".spack-db" and (dirpath, d) != (root, "gpg")]
+        if any(os.path.join(dirpath, f) != sbang for f in filenames):
+            return True
+        # a directory we can't read may hold a prefix, e.g. one installed with `read: group`
+        if not all(os.access(os.path.join(dirpath, d), os.R_OK | os.X_OK) for d in dirnames):
+            return True
+    return False
+
+
 def detect_old_resources() -> Dict[str, bool]:
     """Detect presence of old Spack-internal resources.
 
@@ -61,13 +84,12 @@ def detect_old_resources() -> Dict[str, bool]:
                 "of this Spack instance to run spack migration."
             )
 
-    opt_spack = os.path.join(spack.paths.opt_path, "spack")
-
     return {
         # The installed prefixes are what would be lost by changing the install root; the
         # database is only an index of them. A read-only command on a fresh clone creates
-        # `.spack-db/` on its own, and `uninstall --all` leaves it behind.
-        "installs": _has_entries(opt_spack, ignore=["gpg", ".spack-db"]),
+        # `.spack-db/` on its own, and `uninstall --all` leaves it behind along with
+        # `bin/sbang` and any padding directories.
+        "installs": _has_installs(os.path.join(spack.paths.opt_path, "spack")),
         "gpg_keys": _has_entries(spack.paths.old_gpg_path)
         or _has_entries(spack.paths.old_gpg_keys_path),
         "licenses": _has_entries(spack.paths.old_licenses_path),
@@ -1379,17 +1401,9 @@ def _find_environments(root: str) -> List[str]:
     if not os.path.isdir(root):
         return []
 
-    def unreadable(e: OSError) -> None:
-        if isinstance(e, PermissionError):
-            tty.die(
-                f"Spack encountered a permission error at {e.filename} while attempting to read "
-                "old storage locations to migrate data. Fix the permissions or contact an admin "
-                "of this Spack instance to run spack migration."
-            )
-
     envs: List[str] = []
     links: List[str] = []
-    for dirpath, dirnames, filenames in os.walk(root, onerror=unreadable):
+    for dirpath, dirnames, filenames in os.walk(root, onerror=_die_if_unreadable):
         rel = os.path.relpath(dirpath, root)
         if rel != os.curdir and "spack.yaml" in filenames:
             envs.append(rel)
