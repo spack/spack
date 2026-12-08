@@ -284,13 +284,16 @@ def test_isolate_reuse_old_self_target(isolate_paths, tmp_path, args):
     expected_data_location = (
         str(base_prefix / "isolate") if args == ["--self"] else str(isolate_scope_path)
     )
-    assert cfg.get("config:locations:data")[0] == expected_data_location
+    data = cfg.get("config:locations:data")[0]
+    assert Path(data).parts[0] == "$spack"
+    assert spack.config.canonicalize_path(data) == expected_data_location
     # ... and old install dir is used
     assert spack.config.canonicalize_path(cfg.get("config:install_tree:root")) == str(old_install)
     # ... and new isolation user redirect scope is available (and is highest-precedence
     # scope for writing)
     assert cfg.highest_precedence_scope().name == "user"
-    assert cfg.highest_precedence_scope().path == str(isolate_scope_path / "user")
+    user_scope_path = cfg.highest_precedence_scope().path
+    assert spack.config.canonicalize_path(user_scope_path) == str(isolate_scope_path / "user")
 
 
 def test_isolate_path_self_target_requires_reuse(isolate_paths):
@@ -347,6 +350,17 @@ packages:
   gcc:
     buildable: false"""
     assert text == expected_text
+
+
+def test_self_isolate_is_relocatable(isolate_paths):
+    """Make sure `spack isolate --self` still works after the Spack prefix is moved."""
+    home_dir, base_prefix, etc_spack, isolate_scope_path = isolate_paths
+    (base_prefix / "opt" / "spack" / "pkg").mkdir(parents=True)
+
+    sp_isolate("--self")
+
+    for path in isolate_scope_path.rglob("*.yaml"):
+        assert str(base_prefix) not in path.read_text(encoding="utf-8"), path
 
 
 def test_isolate_overwrite_self(isolate_paths, tmp_path):
@@ -480,7 +494,8 @@ def test_isolate_after_migration_keeps_retained_resources(isolate_paths, tmp_pat
 
     # Isolation locations apply
     isolation_target = Path(spack.paths.self_isolation_prefix) if use_self else tmp_path / "iso"
-    assert cfg.get("config:locations:data")[0] == str(isolation_target)
+    data = cfg.get("config:locations:data")[0]
+    assert spack.config.canonicalize_path(data) == str(isolation_target)
 
     # `spack migrate undo` still reaches the isolated instance through the layout scope
     (layout_dir / "config.yaml").write_text(
