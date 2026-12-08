@@ -275,7 +275,7 @@ class TestExtractPatch:
 
             # Verify the patch content
             patch_path = os.path.join(package_dir, patch_files[0])
-            with open(patch_path, "r") as f:
+            with open(patch_path, "r", encoding="utf-8") as f:
                 patch_content = f.read()
 
             assert "modified content" in patch_content

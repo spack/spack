@@ -106,7 +106,7 @@ def _generate_patch(src_path: str, output_path: str) -> bool:
             return False
 
         # Write the patch file
-        with open(output_path, "w") as f:
+        with open(output_path, "w", encoding="utf-8") as f:
             f.write(diff_content)
 
         return True
@@ -329,7 +329,7 @@ def _update_package_py(pkg_cls, patch_filename: str, when_clause: str) -> None:
     """
     package_py_path = pkg_cls.module.__file__
 
-    with open(package_py_path, "r") as f:
+    with open(package_py_path, "r", encoding="utf-8") as f:
         content = f.read()
 
     # Find a good place to insert the patch directive
@@ -354,7 +354,7 @@ def _update_package_py(pkg_cls, patch_filename: str, when_clause: str) -> None:
         # No existing patches, insert after class definition or version/depends_on
         new_content = _insert_after_class_def(content, patch_line)
 
-    with open(package_py_path, "w") as f:
+    with open(package_py_path, "w", encoding="utf-8") as f:
         f.write(new_content)
 
     tty.msg(f"Updated {package_py_path} with patch directive")
@@ -505,7 +505,7 @@ def _remove_patch_directive(pkg_cls, when_clause: str) -> None:
     """
     package_py_path = pkg_cls.module.__file__
 
-    with open(package_py_path, "r") as f:
+    with open(package_py_path, "r", encoding="utf-8") as f:
         content = f.read()
 
     # Pattern to match patch() directive with this when clause
@@ -514,7 +514,7 @@ def _remove_patch_directive(pkg_cls, when_clause: str) -> None:
 
     new_content = re.sub(pattern, "", content, flags=re.MULTILINE)
 
-    with open(package_py_path, "w") as f:
+    with open(package_py_path, "w", encoding="utf-8") as f:
         f.write(new_content)
 
     tty.msg(f"Removed patch directive for {when_clause} from package.py")
@@ -526,7 +526,7 @@ def _add_git_attribute(pkg_cls, git_url: str) -> None:
     """
     package_py_path = pkg_cls.module.__file__
 
-    with open(package_py_path, "r") as f:
+    with open(package_py_path, "r", encoding="utf-8") as f:
         content = f.read()
 
     # Check if git attribute already exists
@@ -541,7 +541,7 @@ def _add_git_attribute(pkg_cls, git_url: str) -> None:
     new_content = re.sub(pattern, replacement, content, flags=re.MULTILINE, count=1)
 
     if new_content != content:
-        with open(package_py_path, "w") as f:
+        with open(package_py_path, "w", encoding="utf-8") as f:
             f.write(new_content)
         tty.msg(f"Added git attribute to package.py: {git_url}")
     else:
@@ -556,7 +556,7 @@ def _find_existing_patch_for_version(pkg_cls, version: str) -> Optional[str]:
         The patch filename if found, None otherwise
     """
     package_py_path = pkg_cls.module.__file__
-    with open(package_py_path, "r") as f:
+    with open(package_py_path, "r", encoding="utf-8") as f:
         content = f.read()
 
     # Look for patch() directives that apply to this version
@@ -585,7 +585,7 @@ def _patch_filename_exists_in_package(pkg_cls, filename: str) -> bool:
         True if the filename is used in any patch() directive, False otherwise
     """
     package_py_path = pkg_cls.module.__file__
-    with open(package_py_path, "r") as f:
+    with open(package_py_path, "r", encoding="utf-8") as f:
         content = f.read()
 
     # Look for patch() directives with this filename
@@ -848,7 +848,7 @@ def extract_patch(parser, args):
     package_dir = os.path.dirname(pkg_cls.module.__file__)
     output_path = os.path.join(package_dir, patch_filename)
 
-    with open(output_path, "w") as f:
+    with open(output_path, "w", encoding="utf-8") as f:
         f.write(patch_content)
 
     tty.msg(f"Patch file {'created' if is_new_patch else 'updated'}: {output_path}")
