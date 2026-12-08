@@ -1036,3 +1036,123 @@ class TestExtractPatch:
                         extract_patch("-A", "2.0.0", "urlpkg2")
                     assert "does not exist" in str(exc_info.value)
                     assert "non-git-based" in str(exc_info.value)
+
+    def test_extract_patch_output_flag_new_filename(
+        self, tmp_path, mutable_mock_repo, git_repo_with_versions
+    ):
+        """Test -o with new filename creates new patch directive"""
+        git_repo_path = git_repo_with_versions["path"]
+        git_url = f"file://{git_repo_path}"
+        commits = {
+            "1.1": git_repo_with_versions["commits"]["1.1"],
+            "1.0": git_repo_with_versions["commits"]["1.0"],
+        }
+
+        with custom_spack_repo(
+            tmp_path, "test_output_new", "gitpkg8", "Gitpkg8", git_url, commits
+        ) as repo_info:
+            package_dir = repo_info["package_dir"]
+            work_dir = repo_info["work_dir"]
+            package_py = package_dir / "package.py"
+
+            # Manually add an existing patch
+            original_content = package_py.read_text()
+            existing_patch = "gitpkg8-existing.patch"
+            patch_line = f'\n    patch("{existing_patch}", when="@1.1")\n'
+            updated_content = original_content.replace(
+                "    def install(", f"{patch_line}\n    def install("
+            )
+            package_py.write_text(updated_content)
+
+            # Create existing patch file
+            (package_dir / existing_patch).write_text("old patch\n")
+
+            with working_directory(work_dir):
+                env("create", "test_output_new")
+                with ev.read("test_output_new") as e:
+                    e.add("gitpkg8@1.1")
+                    e.concretize()
+                    e.write()
+
+                    develop("gitpkg8@1.1")
+
+                    dev_entry = e.dev_specs["gitpkg8"]
+                    dev_path = spack.config.canonicalize_path(
+                        dev_entry.get("path", "gitpkg8"), default_wd=e.path
+                    )
+
+                    # Make changes
+                    src_file = pathlib.Path(dev_path) / "main.c"
+                    src_file.write_text(
+                        '#include <stdio.h>\nint main() { printf("new patch\\n"); return 0; }\n'
+                    )
+
+                    # Use -o with DIFFERENT filename
+                    extract_patch("-o", "my-custom-fix.patch", "gitpkg8")
+
+                    # Should create NEW patch directive (not update existing one)
+                    final_content = package_py.read_text()
+                    assert 'patch("my-custom-fix.patch"' in final_content
+                    assert 'patch("gitpkg8-existing.patch"' in final_content
+
+                    # Should have TWO patch directives for @1.1
+                    assert final_content.count('when="@1.1"') == 2
+
+                    # Both files should exist
+                    assert (package_dir / "my-custom-fix.patch").exists()
+                    assert (package_dir / existing_patch).exists()
+
+    def test_extract_patch_output_flag_with_A_errors(
+        self, tmp_path, mutable_mock_repo, git_repo_with_versions
+    ):
+        """Test -o with existing filename + -A flag errors"""
+        git_repo_path = git_repo_with_versions["path"]
+        git_url = f"file://{git_repo_path}"
+        commits = {
+            "1.1": git_repo_with_versions["commits"]["1.1"],
+            "1.0": git_repo_with_versions["commits"]["1.0"],
+        }
+
+        with custom_spack_repo(
+            tmp_path, "testoutputa", "gitpkg9", "Gitpkg9", git_url, commits
+        ) as repo_info:
+            package_dir = repo_info["package_dir"]
+            work_dir = repo_info["work_dir"]
+            package_py = package_dir / "package.py"
+
+            # Add existing patch
+            original_content = package_py.read_text()
+            existing_patch = "gitpkg9-existing.patch"
+            patch_line = f'\n    patch("{existing_patch}", when="@1.0")\n'
+            updated_content = original_content.replace(
+                "    def install(", f"{patch_line}\n    def install("
+            )
+            package_py.write_text(updated_content)
+            (package_dir / existing_patch).write_text("old\n")
+
+            with working_directory(work_dir):
+                env("create", "testoutputa")
+                with ev.read("testoutputa") as e:
+                    e.add("gitpkg9@1.1")
+                    e.concretize()
+                    e.write()
+
+                    develop("gitpkg9@1.1")
+
+                    dev_entry = e.dev_specs["gitpkg9"]
+                    dev_path = spack.config.canonicalize_path(
+                        dev_entry.get("path", "gitpkg9"), default_wd=e.path
+                    )
+
+                    # Make changes
+                    src_file = pathlib.Path(dev_path) / "main.c"
+                    src_file.write_text(
+                        '#include <stdio.h>\nint main() { printf("test\\n"); return 0; }\n'
+                    )
+
+                    # Try -o with existing filename + -A flag - should error
+                    with pytest.raises(Exception) as exc_info:
+                        extract_patch("-o", existing_patch, "-A", "1.1", "gitpkg9")
+
+                    assert "already exists" in str(exc_info.value)
+                    assert "Cannot use -o with -A" in str(exc_info.value)

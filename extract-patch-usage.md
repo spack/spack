@@ -337,6 +337,39 @@ Result:
 patch("fix-memory-leak.patch", when="@1.2.11")
 ```
 
+**Important `-o` behavior:**
+
+The `-o` flag **always controls the filename** and is never ignored:
+
+1. **New filename** (doesn't exist in package.py): Creates a new patch directive
+   ```bash
+   # Existing: patch("old-fix.patch", when="@1.0")
+   spack extract-patch -o new-fix.patch mylib
+   # Result: TWO patches for @1.0
+   #   patch("old-fix.patch", when="@1.0")
+   #   patch("new-fix.patch", when="@1.0")  <-- new
+   ```
+
+2. **Existing filename + no `-A` flag**: Overwrites that patch file
+   ```bash
+   # Existing: patch("my-fix.patch", when="@1.0")
+   spack extract-patch -o my-fix.patch mylib
+   # Result: Overwrites my-fix.patch content
+   ```
+
+3. **Existing filename + `-A` flag**: **ERROR**
+   ```bash
+   # Existing: patch("my-fix.patch", when="@1.0")
+   spack extract-patch -o my-fix.patch -A 1.1 mylib
+   # ERROR: Cannot use -o with -A when filename matches existing patch
+   ```
+   
+   This prevents accidentally creating a new version that uses the same 
+   patch file as an existing version. Use a different filename instead:
+   ```bash
+   spack extract-patch -o my-fix-v2.patch -A 1.1 mylib
+   ```
+
 ### Example 7: Extract without updating package.py
 
 ```bash

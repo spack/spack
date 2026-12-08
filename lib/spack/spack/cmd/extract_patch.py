@@ -577,6 +577,24 @@ def _find_existing_patch_for_version(pkg_cls, version: str) -> Optional[str]:
     return None
 
 
+def _patch_filename_exists_in_package(pkg_cls, filename: str) -> bool:
+    """
+    Check if a patch filename exists in ANY patch directive in package.py.
+
+    Returns:
+        True if the filename is used in any patch() directive, False otherwise
+    """
+    package_py_path = pkg_cls.module.__file__
+    with open(package_py_path, "r") as f:
+        content = f.read()
+
+    # Look for patch() directives with this filename
+    # Match: patch("filename", ...) or patch('filename', ...)
+    patch_pattern = r'patch\(["\']' + re.escape(filename) + r'["\']'
+
+    return bool(re.search(patch_pattern, content))
+
+
 def _insert_after_class_def(content: str, patch_line: str) -> str:
     """
     Insert patch line after class definition, ideally after version/depends_on directives.
@@ -795,14 +813,33 @@ def extract_patch(parser, args):
             return
 
     # Determine patch filename
-    if existing_patch:
+    if args.output:
+        # User specified -o: always use that filename
+        patch_filename = args.output
+
+        # Check if this filename already exists in package.py
+        if _patch_filename_exists_in_package(pkg_cls, patch_filename):
+            # Filename exists - check if we're using -A
+            if args.apply_for_version:
+                raise SpackError(
+                    f"Patch file '{patch_filename}' already exists in package.py. "
+                    f"Cannot use -o with -A when the filename matches an existing patch. "
+                    f"Either use a different filename with -o, or omit -o to update the "
+                    f"existing patch for this version."
+                )
+            # No -A flag: overwriting existing patch with explicit -o is allowed
+            tty.msg(f"Overwriting existing patch file: {patch_filename}")
+            is_new_patch = False
+        else:
+            # New filename
+            is_new_patch = True
+    elif existing_patch:
+        # No -o flag, but patch exists for this version
         patch_filename = existing_patch
         tty.msg(f"Overwriting existing patch: {patch_filename}")
         is_new_patch = False
-    elif args.output:
-        patch_filename = args.output
-        is_new_patch = True
     else:
+        # Auto-generate filename
         sha_to_use = uncommitted_sha or current_sha or "unknown"
         patch_filename = f"{package_name}-{sha_to_use}.patch"
         is_new_patch = True
