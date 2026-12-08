@@ -41,6 +41,20 @@ def get_activate_commands(
     return prefix_cmds, cmds
 
 
+def get_activate_prefix_commands(
+    env, view: Optional[str] = None, shell: str = "sh", use_cache: bool = True
+) -> str:
+    with env.manifest.use_config():
+        prefix_mods, _ = spack.environment.shell.activate(env=env, view=view)
+
+    prefix_cmds = ""
+
+    if prefix_mods:
+        prefix_cmds += prefix_mods.shell_modifications(shell, cache=use_cache)
+
+    return prefix_cmds
+
+
 def get_deactivate_commands(
     env, view: Optional[str] = None, shell: str = "sh", use_cache: bool = True
 ) -> Tuple[str, str]:
@@ -72,6 +86,31 @@ def get_deactivate_commands(
     return prefix_cmds, cmds
 
 
+def get_deactivate_prefix_commands(
+    env, view: Optional[str] = None, shell: str = "sh", use_cache: bool = True
+) -> str:
+    """Get ONLY the prefix inspection reversal commands for deactivation.
+
+    Args:
+        env: The environment to deactivate
+        view: The name of the environment's view (e.g., "default")
+        shell: The shell that the user is running (sh, csh, fish, bat, pwsh)
+        use_cache: Whether to use cached helper functions (_spack_env_unset, etc.)
+            or plain shell commands (unset, unsetenv, etc.)
+
+    Returns:
+        Shell commands to reverse prefix inspections
+    """
+    prefix_mods, _ = spack.environment.shell.deactivate(env, view)
+
+    prefix_cmds = ""
+
+    if prefix_mods:
+        prefix_cmds = prefix_mods.shell_modifications(shell, cache=use_cache)
+
+    return prefix_cmds
+
+
 def _script_matches_env(env, script_path: str, view: Optional[str] = None) -> bool:
     """Check if a script matches the environment.
 
@@ -91,27 +130,24 @@ def _script_matches_env(env, script_path: str, view: Optional[str] = None) -> bo
     return True
 
 
-def _script_needs_update(yaml_mtime: float, lockfile_mtime: float, script_path: str) -> bool:
+def _script_needs_update(lockfile_mtime: float, script_path: str) -> bool:
     """Check if a script needs to be regenerated.
 
     Args:
         lockfile_mtime: The modification time of the environment's lockfile
-        yaml_mtime: The modification time of the environment's manifest file
         script_path: Path to the cached activation/deactivation script
     Returns:
-        True if the script doesn't exist or is older than the yamlfile or lockfile
+        True if the script doesn't exist or is older than the lockfile
     """
     if not os.path.isfile(script_path):
         return True
 
-    if yaml_mtime > os.stat(script_path).st_mtime:
-        return True
+    script_mtime = os.stat(script_path).st_mtime
 
     # Script does NOT need update if no lockfile exists
     if lockfile_mtime == 0.0:
         return False
 
-    script_mtime = os.stat(script_path).st_mtime
     return lockfile_mtime >= script_mtime
 
 
@@ -123,8 +159,7 @@ def _write_env_script(
     # Ensure .env subdir exists
     env.ensure_env_directory_exists(dot_env=True)
 
-    # Get yamlfile & lockfile modification time
-    yaml_mtime = os.stat(env.manifest_path).st_mtime if os.path.isfile(env.manifest_path) else 0.0
+    # Get lockfile modification time
     lockfile_mtime = os.stat(env.lock_path).st_mtime if os.path.isfile(env.lock_path) else 0.0
 
     if activate:
@@ -137,13 +172,14 @@ def _write_env_script(
     for shell in shells:
         script_path = path_to_env_script(env, shell, script_type, view)
 
-        if _script_needs_update(
-            yaml_mtime, lockfile_mtime, script_path
-        ) or (script_type is "activate" and not _script_matches_env(env, script_path, view)):
+        if _script_needs_update(lockfile_mtime, script_path) or (
+            script_type == "activate" and not _script_matches_env(env, script_path, view)
+        ):
             if activate:
                 _, cmds = get_activate_commands(env, view=view, shell=shell, use_cache=True)
             else:
                 _, cmds = get_deactivate_commands(env, view=view, shell=shell, use_cache=True)
+
             uenv.write_shell_script(script_path, cmds, shell)
 
 

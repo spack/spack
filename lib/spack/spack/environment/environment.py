@@ -2120,7 +2120,9 @@ class Environment:
                 installed_roots = [
                     s for s in self.installable_roots() if spack.store.STORE.db.installed(s)
                 ]
-            prefix_mods = uenv.prefix_inspections_environment_modifications([*installed_roots])
+
+            external_roots = [s for s in installed_roots if s.external]
+            prefix_mods = uenv.prefix_inspections_environment_modifications(external_roots)
             env_mods = uenv.spec_environment_modifications([*installed_roots], view=view)
         except Exception as e:
             # Failing to setup spec-specific changes shouldn't be a hard error.

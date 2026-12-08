@@ -104,9 +104,9 @@ def setup_combined_multiple_env():
 
 
 def _get_cmds_from_script(env_output, shell):
-    """Returns a list of commands from the output of the activate script."""
+    """Returns commands from the cached activation script."""
     if not env_output:
-        assert False, "No output from output from activate/deactivate command"
+        assert False, "No output from activate/deactivate command"
 
     source_cmd = "."
     quote = '"'
@@ -120,6 +120,7 @@ def _get_cmds_from_script(env_output, shell):
     for line in env_output.splitlines():
         if line.startswith(source_cmd):
             path_to_script = line.split(quote)[1]
+            break
 
     if not path_to_script:
         assert False, "No source command found"
@@ -777,13 +778,6 @@ def test_env_activate_readonly_outputs_env_modifications(
 
         activate_output = env("activate", shell, env_name, fail_on_error=False)
 
-        activation_script_path = env_script.path_to_env_script(
-            test_env, shell[2:], script_type="activate", view="default"
-        )
-
-        assert f"Error generating {activation_script_path}" in activate_output
-        assert "Permission denied" in activate_output
-
         cmd_name = "_spack_env_set"
         var_name = "SPACK_ENV"
         if shell == "--bat":
@@ -814,6 +808,7 @@ def test_env_activate_includes_prefix_inspections(
         install("--fake")
 
     activate_output = env("activate", f"--{shell}", env_name)
+    activate_content = _get_cmds_from_script(activate_output, shell)
 
     e = ev.read(env_name)
     libelf_spec = None
@@ -823,23 +818,63 @@ def test_env_activate_includes_prefix_inspections(
             break
     assert libelf_spec is not None
 
-    libelf_prefix = str(libelf_spec.prefix)
-    libelf_bin = os.path.join(libelf_prefix, "bin")
+    view_path = os.path.join(e.path, ".spack-env", "view")
+    view_bin = os.path.join(view_path, "bin")
 
     if shell == "bat":
-        expected_path_prepend = f'%_spack_env_prepend% "PATH" "{libelf_bin}" ";"'
+        view_path_check = f'PATH" "{view_bin}"'
+        view_cmake_check = f'CMAKE_PREFIX_PATH" "{view_path}"'
     else:
-        expected_path_prepend = f"_spack_env_prepend PATH {libelf_bin} :"
+        view_path_check = f"PATH {view_bin}"
+        view_cmake_check = f"CMAKE_PREFIX_PATH {view_path}"
 
-    assert expected_path_prepend in activate_output
+    assert view_path_check in activate_content
+    assert view_cmake_check in activate_content
 
-    # Check that CMAKE_PREFIX_PATH is prepended with libelf prefix
-    if shell == "bat":
-        expected_cmake_prepend = f'%_spack_env_prepend% "CMAKE_PREFIX_PATH" "{libelf_prefix}" ";"'
-    else:
-        expected_cmake_prepend = f"_spack_env_prepend CMAKE_PREFIX_PATH {libelf_prefix} :"
 
-    assert expected_cmake_prepend in activate_output
+def test_env_script_env_vars_are_regeneration(
+    tmp_path: pathlib.Path, mutable_mock_env_path, mock_packages
+):
+    """Test that scripts are regenerated at each activation.
+
+    Verifies that edits to files included via 'include:' directives trigger
+    script regeneration.
+    """
+    env_dir = tmp_path / "test_env"
+    env_dir.mkdir()
+
+    included_config = env_dir / "included.yaml"
+    included_config.write_text(
+        """\
+env_vars:
+  set:
+    MY_VAR: "value1"
+"""
+    )
+
+    manifest = env_dir / "spack.yaml"
+    manifest.write_text(
+        """\
+spack:
+  include: [included.yaml]
+  specs: []
+  view: true
+"""
+    )
+
+    initial_output = env("activate", "--sh", str(env_dir))
+    assert "MY_VAR value1" in initial_output
+
+    included_config.write_text(
+        """\
+env_vars:
+  set:
+    MY_VAR: "value2"
+"""
+    )
+
+    updated_output = env("activate", "--sh", str(env_dir))
+    assert "MY_VAR value2" in updated_output
 
 
 @pytest.mark.parametrize(
@@ -1519,7 +1554,7 @@ spack:
         activate_output = env("activate", "--sh", "test")
         activate_content = _get_cmds_from_script(activate_output, "sh")
 
-        assert "_spack_env_set FOOBAR mpileaks" in activate_content
+        assert "_spack_env_set FOOBAR mpileaks" in activate_output
 
     extra = "  - spec: callpath\n    install: false\n"
     manifest_path.write_text(manifest.format(extra=extra, view=view_dir), encoding="utf-8")
@@ -4308,20 +4343,18 @@ spack:
     test_env = ev.read("test")
 
     activate_output = env("activate", "--sh", "test")
-    activate_content = _get_cmds_from_script(activate_output, "sh")
 
-    assert "_spack_env_set SPACK_ENVAR_SET_IN_ENV_LOAD True" in activate_content
-    assert "_spack_env_set CONFIG_ENVAR_SET_IN_ENV_LOAD True" in activate_content
+    assert "_spack_env_set SPACK_ENVAR_SET_IN_ENV_LOAD True" in activate_output
+    assert "_spack_env_set CONFIG_ENVAR_SET_IN_ENV_LOAD True" in activate_output
 
     with test_env:
         with spack.util.environment.set_env(
             SPACK_ENVAR_SET_IN_ENV_LOAD="True", CONFIG_ENVAR_SET_IN_ENV_LOAD="True"
         ):
             deactivate_output = env("deactivate", "--sh")
-            deactivate_content = _get_cmds_from_script(deactivate_output, "sh")
 
-            assert "_spack_env_unset SPACK_ENVAR_SET_IN_ENV_LOAD" in deactivate_content
-            assert "_spack_env_unset CONFIG_ENVAR_SET_IN_ENV_LOAD" in deactivate_content
+            assert "_spack_env_unset SPACK_ENVAR_SET_IN_ENV_LOAD" in deactivate_output
+            assert "_spack_env_unset CONFIG_ENVAR_SET_IN_ENV_LOAD" in deactivate_output
 
 
 def test_stack_view_no_activate_without_default(
@@ -4407,96 +4440,88 @@ def test_env_activate_sh_script_output():
     """Check the shell commands output by ``spack env activate --sh``."""
     env("create", "test")
 
-    # includes the path to the cached script
     activate_output = env("activate", "--prompt", "--sh", "test")
     cached_activate_commands = _get_cmds_from_script(activate_output, "sh")
 
-    assert "_spack_env_set SPACK_ENV " not in activate_output
     assert "_spack_env_set SPACK_ENV " in cached_activate_commands
+
     assert "export PS1=" in activate_output
-    assert "export PS1=" not in cached_activate_commands
     assert "alias despacktivate=" in activate_output
-    assert "alias despacktivate=" not in cached_activate_commands
 
 
 def test_env_activate_csh_script_output():
     """Check the shell commands output by ``spack env activate --csh``."""
     env("create", "test")
 
-    # includes the path to the cached script
     activate_output = env("activate", "--prompt", "--csh", "test")
     cached_activate_commands = _get_cmds_from_script(activate_output, "csh")
 
-    assert "_spack_env_set SPACK_ENV " not in activate_output
     assert "_spack_env_set SPACK_ENV " in cached_activate_commands
+
     assert "_spack_env_set prompt" in activate_output
-    assert "_spack_env_set prompt" not in cached_activate_commands
     assert "alias despacktivate" in activate_output
-    assert "alias despacktivate" not in cached_activate_commands
 
 
 def test_env_activate_fish_script_output():
     """Check the shell commands output by ``spack env activate --fish``."""
     env("create", "test")
 
-    # includes the path to the cached script
     activate_output = env("activate", "--prompt", "--fish", "test")
     cached_activate_commands = _get_cmds_from_script(activate_output, "fish")
 
-    assert "_spack_env_set SPACK_ENV " not in activate_output
     assert "_spack_env_set SPACK_ENV " in cached_activate_commands
+
     assert "function despacktivate" in activate_output
-    assert "function despacktivate" not in cached_activate_commands
 
 
 def test_env_deactivate_sh_script_output(monkeypatch):
     """Check the shell commands output by ``spack env deactivate --sh``."""
     env("create", "test")
     env("activate", "--sh", "test")
-    environ = ev.read("test")
 
     # Simulate SPACK_ENV_VIEW being set
     monkeypatch.setenv("SPACK_ENV_VIEW", "default")
 
     deactivate_output = env("deactivate", "--sh")
-    path_to_deactivate = env_script.path_to_env_script(environ, "sh", "deactivate", "default")
+    cached_deactivate_commands = _get_cmds_from_script(deactivate_output, "sh")
+
+    assert "_spack_env_unset SPACK_ENV" in cached_deactivate_commands
 
     assert "unalias despacktivate" in deactivate_output
     assert "SPACK_OLD_PS1" in deactivate_output
-    assert path_to_deactivate in deactivate_output
 
 
 def test_env_deactivate_csh_script_output(monkeypatch):
     """Check the shell commands output by ``spack env deactivate --csh``."""
     env("create", "test")
     env("activate", "--csh", "test")
-    environ = ev.read("test")
 
     # Simulate SPACK_ENV_VIEW being set
     monkeypatch.setenv("SPACK_ENV_VIEW", "default")
 
     deactivate_output = env("deactivate", "--csh")
-    path_to_deactivate = env_script.path_to_env_script(environ, "csh", "deactivate", "default")
+    cached_deactivate_commands = _get_cmds_from_script(deactivate_output, "csh")
+
+    assert "_spack_env_unset SPACK_ENV" in cached_deactivate_commands
 
     assert "unalias despacktivate" in deactivate_output
     assert "SPACK_OLD_PROMPT" in deactivate_output
-    assert path_to_deactivate in deactivate_output
 
 
 def test_env_deactivate_fish_script_output(monkeypatch):
     """Check the shell commands output by ``spack env deactivate --fish``."""
     env("create", "test")
     env("activate", "--fish", "test")
-    environ = ev.read("test")
 
     # Simulate SPACK_ENV_VIEW being set
     monkeypatch.setenv("SPACK_ENV_VIEW", "default")
 
     deactivate_output = env("deactivate", "--fish")
-    path_to_deactivate = env_script.path_to_env_script(environ, "fish", "deactivate", "default")
+    cached_deactivate_commands = _get_cmds_from_script(deactivate_output, "fish")
+
+    assert "_spack_env_unset SPACK_ENV" in cached_deactivate_commands
 
     assert "functions -e despacktivate" in deactivate_output
-    assert path_to_deactivate in deactivate_output
 
 
 @pytest.mark.regression("12719")

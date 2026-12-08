@@ -197,6 +197,7 @@ def activate(
         modifications to activate environment."""
 
     env_mods = EnvironmentModifications()
+    env_vars = EnvironmentModifications()
     prefix_mods = EnvironmentModifications()
 
     #
@@ -208,7 +209,7 @@ def activate(
 
     env_vars_yaml = spack.config.CONFIG.get("env_vars", None)
     if env_vars_yaml:
-        env_mods.extend(spack.schema.environment.parse(env_vars_yaml))
+        env_vars.extend(spack.schema.environment.parse(env_vars_yaml))
 
     try:
         if view and env.has_view(view):
@@ -225,6 +226,7 @@ def activate(
             "    spack -e {0} concretize --force".format(env.name),
         )
 
+    prefix_mods.extend(env_vars)
     return prefix_mods, env_mods
 
 
@@ -266,7 +268,7 @@ def deactivate(active_env, view) -> Tuple[EnvironmentModifications, EnvironmentM
     with active_env.manifest.use_config():
         env_vars_yaml = spack.config.CONFIG.get("env_vars", None)
     if env_vars_yaml:
-        env_mods.extend(spack.schema.environment.parse(env_vars_yaml).reversed())
+        prefix_mods.extend(spack.schema.environment.parse(env_vars_yaml).reversed())
 
     if view:
         try:

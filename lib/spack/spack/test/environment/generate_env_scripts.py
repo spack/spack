@@ -283,12 +283,7 @@ def test_custom_env_vars_in_activation_script(
     "shell", (["bat", "pwsh"] if sys.platform == "win32" else ["sh", "csh", "fish"])
 )
 def test_moved_env_uses_correct_path(
-    shell,
-    install_mockery,
-    mock_fetch,
-    mock_archive,
-    mock_packages,
-    mutable_mock_env_path,
+    shell, install_mockery, mock_fetch, mock_archive, mock_packages, mutable_mock_env_path
 ):
     """Test that when an environment is moved and then activated, the environment commands
     use the new moved path, not the original

@@ -389,7 +389,7 @@ def env_activate(args):
         env_cmds += f"{despacktivate_cmds}\n"
 
         if not prefix_cmds and current_view:
-            prefix_cmds, _ = env_script.get_deactivate_commands(
+            prefix_cmds, _ = env_script.get_activate_commands(
                 active_env, view=current_view, shell=args.shell, use_cache=True
             )
 
@@ -451,8 +451,8 @@ def env_activate(args):
     ).strip("\n")
     env_cmds += f"{despacktivate_cmds}\n"
 
-    if not prefix_env_cmds and active_env.user_specs:
-        prefix_env_cmds, _ = env_script.get_activate_commands(
+    if not prefix_env_cmds:
+        prefix_env_cmds = env_script.get_activate_prefix_commands(
             active_env, view=view, shell=args.shell, use_cache=True
         )
 
@@ -540,13 +540,15 @@ def env_deactivate(args):
         current_env, shell=args.shell, script_type="deactivate", view=view
     )
 
-    env_cmds = env_script.source_env_script(env_deactivate_script_path, args.shell)
+    env_cmds = ""
     prefix_env_cmds = ""
+
     try:
         # Will only write the deactivation script if it doesn't exist
         env_script.write_env_deactivate_script(current_env, view)
+
+        env_cmds = env_script.source_env_script(env_deactivate_script_path, args.shell)
     except Exception as e:
-        # If script generation fails, fall back to generating commands directly.
         tty.debug(f"Could not write deactivation scripts, using fallback: {e}")
         prefix_env_cmds, env_cmds = env_script.get_deactivate_commands(
             current_env, view=view, shell=args.shell, use_cache=True
@@ -559,8 +561,8 @@ def env_deactivate(args):
     ).strip("\n")
     env_cmds += f"{despacktivate_cmds}\n"
 
-    if not prefix_env_cmds and view:
-        prefix_env_cmds, _ = env_script.get_deactivate_commands(
+    if not prefix_env_cmds:
+        prefix_env_cmds = env_script.get_deactivate_prefix_commands(
             current_env, view=view, shell=args.shell, use_cache=True
         )
 
