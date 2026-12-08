@@ -287,9 +287,7 @@ class TestExtractPatch:
     # TODO: question: what if we set `-A=.next` (or any `-A`)? should
     # this fail? that would be awkward because generally a user would
     # be ok with overwriting.
-    def test_git_based_same_commit(
-        self, tmp_path, mutable_mock_repo, git_repo_with_versions
-    ):
+    def test_git_based_same_commit(self, tmp_path, mutable_mock_repo, git_repo_with_versions):
         """Test extract-patch with a git-based package at same commit
         (i.e. the user did not check out a different commit, they just
         started editing the one that was checked out for the version)."""
@@ -531,7 +529,7 @@ class TestExtractPatch:
             patch_line = f'\n    patch("{existing_patch_name}", when="@1.1")\n'
             # Find the install method and insert before it
             updated_content = original_content.replace(
-                "    def install(", f'{patch_line}\n    def install('
+                "    def install(", f"{patch_line}\n    def install("
             )
             package_py.write_text(updated_content)
 
@@ -557,7 +555,7 @@ class TestExtractPatch:
                     # Make a modification to the source
                     modified_src = pathlib.Path(dev_path) / "main.c"
                     modified_src.write_text(
-                        '#include <stdio.h>\n'
+                        "#include <stdio.h>\n"
                         'int main() { printf("overwrite test!\\n"); return 0; }\n'
                     )
 
@@ -708,8 +706,7 @@ class TestExtractPatch:
                     # We're on v1.1 commit, make uncommitted changes
                     modified_src = pathlib.Path(dev_path) / "main.c"
                     modified_src.write_text(
-                        "#include <stdio.h>\n"
-                        'int main() { printf("test\\n"); return 0; }\n'
+                        '#include <stdio.h>\nint main() { printf("test\\n"); return 0; }\n'
                     )
 
                     # Use -A=.next --force on existing commit, should error
@@ -727,6 +724,7 @@ class TestExtractPatch:
 
         # Create a package with CalVer versions
         import datetime
+
         today = datetime.date.today()
         calver_str = f"{today.year}.{today.month:02d}.{today.day:02d}"
 
@@ -760,8 +758,7 @@ class TestExtractPatch:
                     # Move to a new commit
                     src_file = pathlib.Path(dev_path) / "main.c"
                     src_file.write_text(
-                        "#include <stdio.h>\n"
-                        'int main() { printf("calver test\\n"); return 0; }\n'
+                        '#include <stdio.h>\nint main() { printf("calver test\\n"); return 0; }\n'
                     )
                     subprocess.run(
                         ["git", "add", "."], cwd=dev_path, check=True, capture_output=True
@@ -789,8 +786,9 @@ class TestExtractPatch:
                     updated_package_py = package_py.read_text()
                     # Should have YYYY.MM.DD format
                     import re
+
                     # Look for a version that looks like YYYY.MM.DD
-                    assert re.search(r'202\d\.\d{2}\.\d{2}', updated_package_py)
+                    assert re.search(r"202\d\.\d{2}\.\d{2}", updated_package_py)
 
     def test_extract_patch_removes_patch_on_empty_diff(
         self, tmp_path, mutable_mock_repo, git_repo_with_versions
@@ -816,7 +814,7 @@ class TestExtractPatch:
             patch_line = f'\n    patch("{existing_patch_name}", when="@1.1")\n'
             # Find the install method and insert before it
             updated_content = original_content.replace(
-                "    def install(", f'{patch_line}\n    def install('
+                "    def install(", f"{patch_line}\n    def install("
             )
             package_py.write_text(updated_content)
 
@@ -848,9 +846,7 @@ class TestExtractPatch:
                     )
 
                     # Verify patch file was deleted
-                    assert not existing_patch_path.exists(), (
-                        "Patch file should have been deleted"
-                    )
+                    assert not existing_patch_path.exists(), "Patch file should have been deleted"
 
     def test_extract_patch_warns_on_wrong_commit(
         self, tmp_path, mutable_mock_repo, git_repo_with_versions
@@ -888,8 +884,7 @@ class TestExtractPatch:
                     # Move to a NEW commit (not in package.py)
                     src_file = pathlib.Path(dev_path) / "main.c"
                     src_file.write_text(
-                        "#include <stdio.h>\n"
-                        'int main() { printf("moved commit\\n"); return 0; }\n'
+                        '#include <stdio.h>\nint main() { printf("moved commit\\n"); return 0; }\n'
                     )
                     subprocess.run(
                         ["git", "add", "."], cwd=dev_path, check=True, capture_output=True
@@ -957,8 +952,7 @@ class TestExtractPatch:
                     # Move to a new commit
                     src_file = pathlib.Path(dev_path) / "main.c"
                     src_file.write_text(
-                        "#include <stdio.h>\n"
-                        'int main() { printf("new version\\n"); return 0; }\n'
+                        '#include <stdio.h>\nint main() { printf("new version\\n"); return 0; }\n'
                     )
                     subprocess.run(
                         ["git", "add", "."], cwd=dev_path, check=True, capture_output=True
@@ -990,9 +984,7 @@ class TestExtractPatch:
                         "package.py should have patch for @2.0.0"
                     )
 
-    def test_extract_patch_explicit_new_version_non_git(
-        self, tmp_path, mutable_mock_repo
-    ):
+    def test_extract_patch_explicit_new_version_non_git(self, tmp_path, mutable_mock_repo):
         """Test -A with non-existent version on non-git package errors"""
         # URL-based package (None for git_url)
         commits = {"1.0": None, "1.1": None}
@@ -1024,10 +1016,7 @@ class TestExtractPatch:
             src_file.write_text("// version 1.0\n")
             subprocess.run(["git", "add", "."], cwd=src_path, check=True, capture_output=True)
             subprocess.run(
-                ["git", "commit", "-m", "initial"],
-                cwd=src_path,
-                check=True,
-                capture_output=True,
+                ["git", "commit", "-m", "initial"], cwd=src_path, check=True, capture_output=True
             )
 
             # Make a change

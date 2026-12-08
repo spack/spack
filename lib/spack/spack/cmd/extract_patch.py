@@ -437,9 +437,7 @@ def _generate_next_version(
         return _generate_next_semantic_version(pkg_cls, concretized_spec)
 
 
-def _generate_next_semantic_version(
-    pkg_cls, concretized_spec: Optional[spack.spec.Spec]
-) -> str:
+def _generate_next_semantic_version(pkg_cls, concretized_spec: Optional[spack.spec.Spec]) -> str:
     """
     Generate the next semantic version using x.y.z.t logic.
 
@@ -532,12 +530,12 @@ def _add_git_attribute(pkg_cls, git_url: str) -> None:
         content = f.read()
 
     # Check if git attribute already exists
-    if re.search(r'^\s*git\s*=', content, re.MULTILINE):
+    if re.search(r"^\s*git\s*=", content, re.MULTILINE):
         return
 
     # Find the homepage line and insert after it
     # Pattern: find "homepage = ..." and insert git= after it
-    pattern = r'(^\s*homepage\s*=\s*[^\n]+\n)'
+    pattern = r"(^\s*homepage\s*=\s*[^\n]+\n)"
     replacement = r'\1    git = "' + git_url + '"\n'
 
     new_content = re.sub(pattern, replacement, content, flags=re.MULTILINE, count=1)
@@ -568,7 +566,7 @@ def _find_existing_patch_for_version(pkg_cls, version: str) -> Optional[str]:
 
     # Find all patch directives with this when clause
     # Match: patch("filename", when="@version") or patch('filename', when='@version')
-    patch_pattern = r'patch\(["\']([^"\']+\.patch)["\'][^)]*' + when_pattern + r'[^)]*\)'
+    patch_pattern = r'patch\(["\']([^"\']+\.patch)["\'][^)]*' + when_pattern + r"[^)]*\)"
 
     matches = re.findall(patch_pattern, content)
 
@@ -663,11 +661,7 @@ def extract_patch(parser, args):
 
     # Get current commit (full)
     result = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=src_path,
-        capture_output=True,
-        text=True,
-        check=True,
+        ["git", "rev-parse", "HEAD"], cwd=src_path, capture_output=True, text=True, check=True
     )
     current_commit = result.stdout.strip()
 
@@ -730,7 +724,7 @@ def extract_patch(parser, args):
                     else:
                         tty.msg(
                             f"Version @{version} does not exist in package.py. "
-                            f"Will add: version(\"{version}\", commit=\"{current_commit}\")"
+                            f'Will add: version("{version}", commit="{current_commit}")'
                         )
 
                     new_commit = current_commit
@@ -778,11 +772,7 @@ def extract_patch(parser, args):
     if has_uncommitted:
         tty.msg("Generating patch from uncommitted changes")
         patch_content = subprocess.run(
-            ["git", "diff", "HEAD"],
-            cwd=src_path,
-            capture_output=True,
-            text=True,
-            check=True,
+            ["git", "diff", "HEAD"], cwd=src_path, capture_output=True, text=True, check=True
         ).stdout
     else:
         patch_content = ""
