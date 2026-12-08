@@ -104,7 +104,7 @@ def _ensure_destination_setup(destination: str, overwrite: bool):
 
 
 def setup_parser(subparser: ArgumentParser):
-    isolate_group = subparser.add_mutually_exclusive_group()
+    isolate_group = subparser.add_mutually_exclusive_group(required=True)
     isolate_group.add_argument(
         "--path", dest="path", type=str, help="path to data isolation directory"
     )
@@ -117,12 +117,13 @@ def setup_parser(subparser: ArgumentParser):
     isolate_group.add_argument(
         "--undo", action="store_true", help="undo the result of calling isolate"
     )
-    subparser.add_argument(
+    existing_group = subparser.add_mutually_exclusive_group()
+    existing_group.add_argument(
         "--overwrite",
         action="store_true",
         help="overwrite (delete and replace) existing isolation",
     )
-    subparser.add_argument(
+    existing_group.add_argument(
         "--reuse-old",
         action="store_true",
         help=(
@@ -134,9 +135,6 @@ def setup_parser(subparser: ArgumentParser):
 
 
 def _do_isolate(args):
-    if args.overwrite and args.reuse_old:
-        tty.die("Cannot combine --overwrite and --reuse-old")
-
     # Validate that path is (or can be) a directory
     if os.path.exists(args.path) and not os.path.isdir(args.path):
         tty.die(f"Isolation path {args.path} exists but is not a directory")
@@ -229,10 +227,5 @@ def isolate(parser, args):
         _undo_isolate()
         sys.exit(0)
     elif args.use_self:
-        if args.path is not None:
-            tty.die("Cannot provide both --self and --path")
-        else:
-            args.path = spack.paths.isolate_scope_path
-    elif args.path is None:
-        tty.die("Must provide one of --path, --self, or --undo")
+        args.path = spack.paths.isolate_scope_path
     _do_isolate(args)
