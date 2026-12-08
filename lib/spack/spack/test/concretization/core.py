@@ -6131,7 +6131,15 @@ def test_reused_spec_keeps_provider_with_another_provider_as_root(
 
 
 @pytest.mark.parametrize(
-    "request_str", ["%gcc cflags=-O3", "%gcc languages:=c", "%[deptypes=link] gcc"]
+    "request_str",
+    [
+        "%gcc cflags=-O3",
+        "%gcc languages:=c",
+        "%[deptypes=link] gcc",
+        "%c=gcc cflags=-O3",
+        "%c=gcc languages:=c",
+        "%[deptypes=link] c",
+    ],
 )
 def test_no_reuse_when_input_constrains_build_dep_beyond_installed(
     request_str, install_mockery, mutable_config: Configuration
@@ -6147,7 +6155,12 @@ def test_no_reuse_when_input_constrains_build_dep_beyond_installed(
         with pytest.raises(spack.solver.asp.UnsatisfiableSpecError):
             spack.concretize.concretize_one(f"pkg-b {request_str}")
 
-        for satisfied_request in ("%gcc languages:=c,c++", "%[deptypes=build] gcc"):
+        for satisfied_request in (
+            "%gcc languages:=c,c++",
+            "%[deptypes=build] gcc",
+            "%c=gcc languages:=c,c++",
+            "%[deptypes=build] c",
+        ):
             result = spack.concretize.concretize_one(f"pkg-b {satisfied_request}")
             assert pkgb_old.dag_hash() == result.dag_hash()
 
@@ -6217,3 +6230,36 @@ def test_reuse_with_build_type_on_link_dependency(install_mockery, mutable_confi
 
         with pytest.raises(spack.solver.asp.UnsatisfiableSpecError):
             spack.concretize.concretize_one("mpileaks %[deptypes=run] callpath")
+
+
+@pytest.mark.regression("53290")
+@pytest.mark.parametrize("request_str", ["%c=gcc", "%c=gcc@9", "%c"])
+def test_reuse_when_input_specifies_virtual_on_build_dep(
+    request_str, install_mockery, mutable_config: Configuration
+):
+    """Tests that a spec can be reused when the input requests its compiler through the virtual
+    it provides, e.g. %c=gcc, even though build dependencies of reused specs are trimmed.
+    """
+    pkgb_old = spack.concretize.concretize_one(spack.spec.Spec("pkg-b@0.9 %gcc@9"))
+    PackageInstaller([pkgb_old.package], fake=True, explicit=True).install()
+    mutable_config.set("packages:pkg-b:buildable", False)
+
+    with mutable_config.override("concretizer:reuse", True):
+        result = spack.concretize.concretize_one(f"pkg-b {request_str}")
+        assert pkgb_old.dag_hash() == result.dag_hash()
+
+
+@pytest.mark.regression("53290")
+def test_no_reuse_when_input_specifies_virtual_not_on_build_dep(
+    install_mockery, mutable_config: Configuration
+):
+    """Tests that a reused spec is rejected when the input requests a virtual that its recipe
+    can depend on, but that the installed spec does not depend on.
+    """
+    installed = spack.concretize.concretize_one("mpileaks~fortran")
+    PackageInstaller([installed.package], fake=True, explicit=True).install()
+    mutable_config.set("packages:mpileaks:buildable", False)
+
+    with mutable_config.override("concretizer:reuse", True):
+        with pytest.raises(spack.solver.asp.UnsatisfiableSpecError):
+            spack.concretize.concretize_one("mpileaks %fortran")
