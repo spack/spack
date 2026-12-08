@@ -2129,7 +2129,11 @@ def force_old_layout(to_move, print_message=True):
 
 
 def legacy_locations(old_resources: Dict[str, bool]) -> List[Tuple[str, str]]:
-    """Get ``(name, path)`` for each resource in ``old_resources``, in its pre-1.3 location."""
+    """Get ``(name, path)`` for each resource in ``old_resources``, in its pre-1.3 location.
+
+    Empty directories are left out: ``gpg_keys`` covers two directories, and one of them may
+    be empty or missing.
+    """
     locations = {
         "installs": [("installs", os.path.join(spack.paths.opt_path, "spack"))],
         "environments": [("environments", spack.paths.old_envs_path)],
@@ -2139,7 +2143,13 @@ def legacy_locations(old_resources: Dict[str, bool]) -> List[Tuple[str, str]]:
             ("GPG keys", spack.paths.old_gpg_keys_path),
         ],
     }
-    return [row for key, rows in locations.items() if old_resources.get(key) for row in rows]
+    return [
+        row
+        for key, rows in locations.items()
+        if old_resources.get(key)
+        for row in rows
+        if _is_nonempty_directory(row[1])
+    ]
 
 
 def copy_locations(old_resources: Dict[str, bool]) -> List[Tuple[str, str, str]]:
@@ -2163,8 +2173,9 @@ def copy_locations(old_resources: Dict[str, bool]) -> List[Tuple[str, str, str]]
 
 
 def copy_rows(rows: List[Tuple[str, str, str]]) -> List[Tuple[str, str, str, str]]:
-    """Turn ``(name, old, new)`` rows into ``(name, old, "->", new)`` table rows."""
-    return [(name, old, "->", new) for name, old, new in rows]
+    """Turn ``(name, old, new)`` rows into ``(name, old, "->", new)`` table rows, leaving out
+    empty directories like ``legacy_locations()`` does."""
+    return [(name, old, "->", new) for name, old, new in rows if _is_nonempty_directory(old)]
 
 
 #: Set while ``perform_migration`` runs, so the first step that changes anything says so

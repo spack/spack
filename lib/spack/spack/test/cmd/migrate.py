@@ -433,6 +433,28 @@ def test_migration_summary_names_sources_and_destinations(mock_spack_instance, c
     assert "could not be copied" not in err
 
 
+def test_migration_locations_skip_empty_directories(mock_spack_instance):
+    """An empty GPG keys directory isn't listed next to a keyring that has data."""
+    old_gpg = Path(spack.paths.old_gpg_path)
+    old_gpg.mkdir(parents=True)
+    (old_gpg / "pubring.kbx").write_text("keyring", encoding="utf-8")
+    Path(spack.paths.old_gpg_keys_path).mkdir(parents=True)
+
+    resources = spack.migrate.detect_old_resources()
+    assert [row[0] for row in spack.migrate.legacy_locations(resources)] == ["GPG keyring"]
+    copy_rows = spack.migrate.copy_rows(spack.migrate.copy_locations(resources))
+    assert [row[0] for row in copy_rows] == ["GPG keyring"]
+
+
+def test_migrate_says_when_there_is_nothing_to_list(mock_spack_instance):
+    """With only installs in the prefix, `undo` and `use-new-layout --dry-run` say there's
+    nothing to do instead of printing an empty list."""
+    (Path(spack.paths.opt_path) / "spack" / "pkg").mkdir(parents=True)
+    assert "nothing to copy" in sp_migrate("use-new-layout", "--dry-run")
+    assert "nothing to point back at" in sp_migrate("undo", "--dry-run")
+    assert "Nothing to point back at" in sp_migrate("undo")
+
+
 def test_migration_says_it_is_starting_once(mock_spack_instance, monkeypatch, capsys):
     """Make sure the first command to migrate says so before its summaries, and that commands
     with nothing to migrate don't."""
