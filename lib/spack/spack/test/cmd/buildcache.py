@@ -206,6 +206,69 @@ def test_buildcache_autopush(tmp_path: pathlib.Path, install_mockery, mock_fetch
     assert (mirror_autopush_dir / specs_dirs / manifest_file).exists()
 
 
+@pytest.fixture(
+    params=[
+        # A regular file where the mirror directory should be makes the upload fail
+        ("not_a_dir", [], spack.binary_distribution.PushToBuildCacheError),
+        # An unset access token variable makes resolving the credentials fail
+        (
+            "mirror",
+            ["--s3-access-token-variable", "SPACK_TEST_UNSET_TOKEN"],
+            spack.error.MirrorError,
+        ),
+    ],
+    ids=["upload", "credentials"],
+)
+def failing_autopush_mirror(request, tmp_path: pathlib.Path, monkeypatch, install_mockery):
+    """Add an autopush mirror that fails to push, and return the expected push error"""
+    mirror_name, extra_args, push_error = request.param
+    (tmp_path / "not_a_dir").write_text("not a directory")
+    monkeypatch.delenv("SPACK_TEST_UNSET_TOKEN", raising=False)
+    mirror(
+        "add",
+        "--autopush",
+        "--unsigned",
+        *extra_args,
+        "mirror-autopush",
+        (tmp_path / mirror_name).as_uri(),
+    )
+    return push_error
+
+
+@pytest.mark.disable_clean_stage_check
+def test_buildcache_autopush_failure_is_fatal(
+    failing_autopush_mirror, install_mockery, mock_fetch, installer_variant
+):
+    """Test that autopush failures fail the install with autopush:fail_on_error:true"""
+    push_error = failing_autopush_mirror
+    spack.config.CONFIG.set(
+        "mirrors:mirror-autopush:autopush", {"enable": True, "fail_on_error": True}
+    )
+    s = spack.concretize.concretize_one("trivial-install-test-package")
+
+    # The old installer propagates the push error, the new one reports a failed build
+    with pytest.raises((push_error, spack.error.InstallError)):
+        install("--fake", "trivial-install-test-package")
+    assert f"{push_error.__name__}: " in install.output
+    assert not s.installed
+
+
+@pytest.mark.disable_clean_stage_check
+def test_buildcache_autopush_failure_is_not_fatal(
+    failing_autopush_mirror, install_mockery, mock_fetch, installer_variant
+):
+    """Test that autopush failures only warn with autopush:fail_on_error:false"""
+    spack.config.CONFIG.set(
+        "mirrors:mirror-autopush:autopush", {"enable": True, "fail_on_error": False}
+    )
+    s = spack.concretize.concretize_one("trivial-install-test-package")
+
+    # The new installer only shows build output on stdout with --verbose
+    out = install("--verbose", "--fake", "trivial-install-test-package")
+    assert s.installed
+    assert "Failed to push to build cache 'mirror-autopush'" in out
+
+
 def test_buildcache_sync(
     mutable_mock_env_path,
     install_mockery,
@@ -917,6 +980,100 @@ def test_buildcache_prune_orphaned_manifest(tmp_path, mutable_database, mock_gnu
     assert "Found 1 manifest(s) that are missing blobs" in output
 
     cache_entry.destroy()
+
+
+def test_buildcache_prune_unreadable_manifest_aborts(tmp_path, mutable_database, mock_gnupghome):
+    """If a manifest cannot be read, orphan pruning must not delete the blobs it references."""
+    mirror_url = f"file://{tmp_path}"
+    mirror("add", "--unsigned", "my-mirror", str(tmp_path))
+    spec = mutable_database.query_local("libelf", installed=True)[0]
+    buildcache("push", "--update-index", "my-mirror", f"/{spec.dag_hash()}")
+
+    cache_entry = URLBuildcacheEntry(mirror_url=mirror_url, spec=spec, allow_unsigned=True)
+    blob_urls = [
+        URLBuildcacheEntry.get_blob_url(mirror_url=mirror_url, record=blob)
+        for blob in cache_entry.read_manifest().data
+    ]
+    cache_entry.destroy()
+
+    # Truncate the spec manifest in the mirror. It is still listed, but reading it fails,
+    # so the prune cannot tell which blobs it references.
+    manifest_url = URLBuildcacheEntry.get_manifest_url(spec, mirror_url=mirror_url)
+    pathlib.Path(url_util.local_file_path(manifest_url)).write_text("", encoding="utf-8")
+
+    with pytest.raises(spack.buildcache_prune.BuildcachePruningException) as error:
+        buildcache("prune", "my-mirror")
+
+    assert manifest_url.split("/")[-1] in str(error.value)
+    assert all(web_util.url_exists(blob_url) for blob_url in blob_urls)
+
+
+@pytest.mark.skipif(getuid() == 0, reason="user is root")
+def test_buildcache_prune_unreadable_manifest_reports_cause(
+    tmp_path, mutable_database, mock_gnupghome
+):
+    """The abort error shows why the manifest could not be read."""
+    mirror_url = f"file://{tmp_path}"
+    mirror("add", "--unsigned", "my-mirror", str(tmp_path))
+    spec = mutable_database.query_local("libelf", installed=True)[0]
+    buildcache("push", "--update-index", "my-mirror", f"/{spec.dag_hash()}")
+
+    manifest_path = pathlib.Path(
+        url_util.local_file_path(URLBuildcacheEntry.get_manifest_url(spec, mirror_url=mirror_url))
+    )
+    manifest_path.chmod(0)
+    try:
+        with pytest.raises(spack.buildcache_prune.BuildcachePruningException) as error:
+            buildcache("prune", "my-mirror", "--dry-run")
+    finally:
+        manifest_path.chmod(0o644)
+
+    assert "SpackWebError:" in str(error.value)
+    assert "Permission denied" in str(error.value)
+
+
+def test_buildcache_prune_no_blobs_listed_aborts(tmp_path, mutable_database, mock_gnupghome):
+    """If no blobs are listed, orphan pruning must not delete every manifest."""
+    mirror_url = f"file://{tmp_path}"
+    mirror("add", "--unsigned", "my-mirror", str(tmp_path))
+    spec = mutable_database.query_local("libelf", installed=True)[0]
+    buildcache("push", "--update-index", "my-mirror", f"/{spec.dag_hash()}")
+
+    shutil.rmtree(tmp_path / spack.binary_distribution.buildcache_relative_blobs_path())
+
+    with pytest.raises(spack.buildcache_prune.BuildcachePruningException, match="No blobs"):
+        buildcache("prune", "my-mirror")
+
+    assert web_util.url_exists(URLBuildcacheEntry.get_manifest_url(spec, mirror_url=mirror_url))
+
+
+def test_buildcache_prune_skips_manifest_deleted_after_listing(
+    tmp_path, mutable_database, mock_gnupghome
+):
+    """A manifest deleted after it was listed is skipped, and its blobs are pruned as orphans."""
+    mirror_url = f"file://{tmp_path}"
+    mirror("add", "--unsigned", "my-mirror", str(tmp_path))
+    spec = mutable_database.query_local("libelf", installed=True)[0]
+    buildcache("push", "--update-index", "my-mirror", f"/{spec.dag_hash()}")
+
+    cache_entry = URLBuildcacheEntry(mirror_url=mirror_url, spec=spec, allow_unsigned=True)
+    blob_urls = [
+        URLBuildcacheEntry.get_blob_url(mirror_url=mirror_url, record=blob)
+        for blob in cache_entry.read_manifest().data
+    ]
+    cache_entry.destroy()
+
+    test_mirror = spack.mirrors.mirror.Mirror.from_local_path(str(tmp_path))
+    manifests, read_fn, blobs = spack.buildcache_prune._fetch_manifests(test_mirror)
+
+    # Delete the spec manifest after it was listed
+    web_util.remove_url(URLBuildcacheEntry.get_manifest_url(spec, mirror_url=mirror_url))
+
+    spack.buildcache_prune.prune_orphan(
+        test_mirror, manifests, read_fn, blobs, pruning_started_at=float("inf"), dry_run=False
+    )
+
+    assert not any(web_util.url_exists(blob_url) for blob_url in blob_urls)
 
 
 @pytest.mark.parametrize("dry_run", [False, True])

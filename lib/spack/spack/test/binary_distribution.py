@@ -15,7 +15,7 @@ import urllib.request
 import urllib.response
 import warnings
 from datetime import datetime
-from pathlib import Path, PurePath
+from pathlib import Path
 from typing import Any, Callable, Dict, NamedTuple, Optional
 
 import pytest
@@ -222,6 +222,33 @@ def test_built_spec_cache(install_mockery, tmp_path: pathlib.Path):
         results = spack.binary_distribution.get_mirrors_for_spec(s)
         assert len(results) == 1
         assert results[0].url == url_util.path_to_file_url(str(tmp_path))
+
+
+@pytest.mark.parametrize(
+    "mirror_flags,found", [(["--unsigned"], True), ([], False)], ids=["unsigned", "signed"]
+)
+def test_direct_fetch_unsigned_spec(mirror_flags, found, install_mockery, tmp_path):
+    """Without an index, an unsigned binary is found only on a mirror configured as unsigned."""
+    install_cmd("--fake", "--no-cache", "corge")
+    buildcache_cmd("push", "--unsigned", str(tmp_path), "corge")
+    mirror_cmd("add", "--type", "binary", *mirror_flags, "test-mirror", str(tmp_path))
+
+    spec = spack.concretize.concretize_one("corge")
+    results = spack.binary_distribution.get_mirrors_for_spec(spec, index_only=False)
+    expected = [url_util.path_to_file_url(str(tmp_path))] if found else []
+    assert [r.url for r in results] == expected
+
+
+def test_direct_fetch_signed_spec(mock_gnupghome, install_mockery, tmp_path):
+    """Without an index, a binary signed with a trusted key is found on a signed mirror."""
+    spack.util.gpg.create(name="test-key", email="fake@test.key", expires="0", comment=None)
+    install_cmd("--fake", "--no-cache", "corge")
+    buildcache_cmd("push", "--signed", str(tmp_path), "corge")
+    mirror_cmd("add", "--type", "binary", "--signed", "test-mirror", str(tmp_path))
+
+    spec = spack.concretize.concretize_one("corge")
+    results = spack.binary_distribution.get_mirrors_for_spec(spec, index_only=False)
+    assert [r.url for r in results] == [url_util.path_to_file_url(str(tmp_path))]
 
 
 @pytest.mark.usefixtures("config")
@@ -1112,26 +1139,13 @@ def test_tarball_common_prefix(dummy_prefix, tmp_path: pathlib.Path):
     # When creating a tarball, Python (and tar) use relative paths,
     # Absolute paths become relative to `/`, so drop the leading `/`.
     assert os.path.isabs(dummy_prefix)
-    expected_prefix = PurePath(dummy_prefix).as_posix().lstrip("/")
 
     with working_dir(str(tmp_path)):
         # Create a tarball (using absolute path for prefix dir)
         with tarfile.open("example.tar", mode="w") as tar:
             tar.add(name=dummy_prefix)
 
-        # Open, verify common prefix, and extract it.
-        with tarfile.open("example.tar", mode="r") as tar:
-            common_prefix = spack.binary_distribution._ensure_common_prefix(tar)
-            assert common_prefix == expected_prefix
-
-            # For consistent behavior across all supported Python versions
-            tar.extraction_filter = lambda member, path: member
-
-            # Extract into prefix2
-            tar.extractall(
-                path="prefix2",
-                members=spack.binary_distribution._tar_strip_component(tar, common_prefix),
-            )
+        spack.binary_distribution.extract_buildcache_tarball("example.tar", "prefix2")
 
         # Verify files are all there at the correct level.
         assert set(os.listdir("prefix2")) == {"bin", "share", ".spack"}
@@ -1150,6 +1164,9 @@ def test_tarball_common_prefix(dummy_prefix, tmp_path: pathlib.Path):
             dummy_prefix, "bin", "app"
         )
 
+        assert os.stat(os.path.join("prefix2", "bin", "app")).st_mtime == 0
+        assert os.stat(os.path.join("prefix2", "share", "file")).st_mtime == 0
+
 
 def test_tarfile_missing_binary_distribution_file(tmp_path: pathlib.Path):
     """A tarfile that does not contain a .spack/binary_distribution file cannot be
@@ -1162,7 +1179,7 @@ def test_tarfile_missing_binary_distribution_file(tmp_path: pathlib.Path):
             tar.addfile(tarinfo)
 
         with pytest.raises(ValueError, match="missing binary_distribution file"):
-            spack.binary_distribution._ensure_common_prefix(tarfile.open("empty.tar", mode="r"))
+            spack.binary_distribution.extract_buildcache_tarball("empty.tar", "prefix")
 
 
 def test_tarfile_without_common_directory_prefix_fails(tmp_path: pathlib.Path):
@@ -1176,8 +1193,8 @@ def test_tarfile_without_common_directory_prefix_fails(tmp_path: pathlib.Path):
                 fileobj=io.BytesIO(b"hello"),
             )
 
-        with pytest.raises(ValueError, match="Tarball does not contain a common prefix"):
-            spack.binary_distribution._ensure_common_prefix(tarfile.open("empty.tar", mode="r"))
+        with pytest.raises(ValueError, match="no member named .spack"):
+            spack.binary_distribution.extract_buildcache_tarball("empty.tar", "prefix")
 
 
 def test_tarfile_with_files_outside_common_prefix(tmp_path: pathlib.Path, dummy_prefix):
@@ -1185,12 +1202,11 @@ def test_tarfile_with_files_outside_common_prefix(tmp_path: pathlib.Path, dummy_
     with working_dir(str(tmp_path)):
         with tarfile.open("broken.tar", mode="w") as tar:
             tar.add(name=dummy_prefix)
-            tar.addfile(tarfile.TarInfo(name="/etc/config_file"), fileobj=io.BytesIO(b"hello"))
+            tar.addfile(tarfile.TarInfo(name="etc/config_file"), fileobj=io.BytesIO(b"hello"))
 
-        with pytest.raises(
-            ValueError, match="Tarball contains file /etc/config_file outside of prefix"
-        ):
-            spack.binary_distribution._ensure_common_prefix(tarfile.open("broken.tar", mode="r"))
+        with pytest.raises(ValueError, match="outside of"):
+            spack.binary_distribution.extract_buildcache_tarball("broken.tar", "dest")
+        assert os.listdir("dest") == []
 
 
 def test_tarfile_of_spec_prefix(tmp_path: pathlib.Path):

@@ -52,7 +52,6 @@ BINARY_METADATA = {
 
 CLINGO_JSON = "$spack/share/spack/bootstrap/github-actions-v2/clingo.json"
 GNUPG_JSON = "$spack/share/spack/bootstrap/github-actions-v2/gnupg.json"
-PATCHELF_JSON = "$spack/share/spack/bootstrap/github-actions-v2/patchelf.json"
 
 # Metadata for a generated source mirror
 SOURCE_METADATA = {
@@ -447,7 +446,6 @@ def _mirror(args):
         abs_directory, rel_directory = write_metadata(subdir="binaries", metadata=BINARY_METADATA)
         shutil.copy(spack.config.canonicalize_path(CLINGO_JSON), abs_directory)
         shutil.copy(spack.config.canonicalize_path(GNUPG_JSON), abs_directory)
-        shutil.copy(spack.config.canonicalize_path(PATCHELF_JSON), abs_directory)
         instructions += cmd.format("local-binaries", rel_directory)
     print(instructions)
 
