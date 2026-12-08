@@ -59,13 +59,23 @@ def _get_git_info(src_path: str) -> Tuple[Optional[str], Optional[str], bool]:
     try:
         # Get current commit SHA
         result = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=src_path, capture_output=True, text=True, check=True
+            ["git", "rev-parse", "HEAD"],
+            cwd=src_path,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            universal_newlines=True,
+            check=True,
         )
         current_sha = result.stdout.strip()[:8]  # Short SHA
 
         # Check if there are uncommitted changes
         result = subprocess.run(
-            ["git", "diff", "HEAD"], cwd=src_path, capture_output=True, text=True, check=True
+            ["git", "diff", "HEAD"],
+            cwd=src_path,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            universal_newlines=True,
+            check=True,
         )
         has_uncommitted = bool(result.stdout.strip())
 
@@ -98,7 +108,12 @@ def _generate_patch(src_path: str, output_path: str) -> bool:
     try:
         # Get the git diff
         result = subprocess.run(
-            ["git", "diff", "HEAD"], cwd=src_path, capture_output=True, text=True, check=True
+            ["git", "diff", "HEAD"],
+            cwd=src_path,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            universal_newlines=True,
+            check=True,
         )
 
         diff_content = result.stdout
@@ -146,7 +161,12 @@ def _infer_version_for_patch(
     try:
         # Get current commit
         result = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=src_path, capture_output=True, text=True, check=True
+            ["git", "rev-parse", "HEAD"],
+            cwd=src_path,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            universal_newlines=True,
+            check=True,
         )
         current_commit = result.stdout.strip()
 
@@ -185,8 +205,9 @@ def _infer_version_for_patch(
                 result = subprocess.run(
                     ["git", "rev-parse", expected_tag],
                     cwd=src_path,
-                    capture_output=True,
-                    text=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    universal_newlines=True,
                     check=True,
                 )
                 tag_commit = result.stdout.strip()
@@ -374,8 +395,9 @@ def _generate_calver(src_path: str, pkg_cls, current_commit: str) -> str:
         result = subprocess.run(
             ["git", "log", "-1", "--format=%ci"],
             cwd=src_path,
-            capture_output=True,
-            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            universal_newlines=True,
             check=True,
         )
         commit_date_str = result.stdout.strip()
@@ -490,8 +512,9 @@ def _get_git_remote_url(src_path: str) -> Optional[str]:
         result = subprocess.run(
             ["git", "remote", "get-url", "origin"],
             cwd=src_path,
-            capture_output=True,
-            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            universal_newlines=True,
             check=True,
         )
         return result.stdout.strip()
@@ -679,7 +702,12 @@ def extract_patch(parser, args):
 
     # Get current commit (full)
     result = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=src_path, capture_output=True, text=True, check=True
+        ["git", "rev-parse", "HEAD"],
+        cwd=src_path,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        universal_newlines=True,
+        check=True,
     )
     current_commit = result.stdout.strip()
 
@@ -790,7 +818,12 @@ def extract_patch(parser, args):
     if has_uncommitted:
         tty.msg("Generating patch from uncommitted changes")
         patch_content = subprocess.run(
-            ["git", "diff", "HEAD"], cwd=src_path, capture_output=True, text=True, check=True
+            ["git", "diff", "HEAD"],
+            cwd=src_path,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            universal_newlines=True,
+            check=True,
         ).stdout
     else:
         patch_content = ""

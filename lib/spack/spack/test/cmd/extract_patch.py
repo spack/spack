@@ -43,18 +43,26 @@ def git_repo_with_versions(tmp_path):
     git_repo_path = tmp_path / "upstream-git-repo"
     git_repo_path.mkdir()
 
-    subprocess.run(["git", "init"], cwd=git_repo_path, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "init"],
+        cwd=git_repo_path,
+        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
     subprocess.run(
         ["git", "config", "user.email", "test@test.com"],
         cwd=git_repo_path,
         check=True,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
     )
     subprocess.run(
         ["git", "config", "user.name", "Test User"],
         cwd=git_repo_path,
         check=True,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
     )
 
     commits = {}
@@ -62,27 +70,69 @@ def git_repo_with_versions(tmp_path):
     # Create v1.0
     src_file = git_repo_path / "main.c"
     src_file.write_text('#include <stdio.h>\nint main() { printf("version 1.0\\n"); return 0; }\n')
-    subprocess.run(["git", "add", "."], cwd=git_repo_path, check=True, capture_output=True)
     subprocess.run(
-        ["git", "commit", "-m", "v1.0"], cwd=git_repo_path, check=True, capture_output=True
+        ["git", "add", "."],
+        cwd=git_repo_path,
+        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    subprocess.run(
+        ["git", "commit", "-m", "v1.0"],
+        cwd=git_repo_path,
+        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
     )
     result = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=git_repo_path, check=True, capture_output=True, text=True
+        ["git", "rev-parse", "HEAD"],
+        cwd=git_repo_path,
+        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        universal_newlines=True,
     )
     commits["1.0"] = result.stdout.strip()
-    subprocess.run(["git", "tag", "v1.0"], cwd=git_repo_path, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "tag", "v1.0"],
+        cwd=git_repo_path,
+        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
 
     # Create v1.1
     src_file.write_text('#include <stdio.h>\nint main() { printf("version 1.1\\n"); return 0; }\n')
-    subprocess.run(["git", "add", "."], cwd=git_repo_path, check=True, capture_output=True)
     subprocess.run(
-        ["git", "commit", "-m", "v1.1"], cwd=git_repo_path, check=True, capture_output=True
+        ["git", "add", "."],
+        cwd=git_repo_path,
+        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    subprocess.run(
+        ["git", "commit", "-m", "v1.1"],
+        cwd=git_repo_path,
+        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
     )
     result = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=git_repo_path, check=True, capture_output=True, text=True
+        ["git", "rev-parse", "HEAD"],
+        cwd=git_repo_path,
+        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        universal_newlines=True,
     )
     commits["1.1"] = result.stdout.strip()
-    subprocess.run(["git", "tag", "v1.1"], cwd=git_repo_path, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "tag", "v1.1"],
+        cwd=git_repo_path,
+        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
 
     return {"path": git_repo_path, "commits": commits, "tags": ["v1.0", "v1.1"]}
 
@@ -356,21 +406,24 @@ class TestExtractPatch:
                     subprocess.run(
                         ["git", "clone", git_url, str(fresh_checkout)],
                         check=True,
-                        capture_output=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
                     )
                     subprocess.run(
                         ["git", "checkout", commits["1.1"]],
                         cwd=fresh_checkout,
                         check=True,
-                        capture_output=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
                     )
 
                     # Apply the patch
                     result = subprocess.run(
                         ["patch", "-p1", "-i", str(patch_file)],
                         cwd=fresh_checkout,
-                        capture_output=True,
-                        text=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        universal_newlines=True,
                     )
 
                     assert result.returncode == 0, f"Patch failed to apply: {result.stderr}"
@@ -422,13 +475,18 @@ class TestExtractPatch:
                         'int main() { printf("version 1.1 PLUS FIX\\n"); return 0; }\n'
                     )
                     subprocess.run(
-                        ["git", "add", "."], cwd=dev_path, check=True, capture_output=True
+                        ["git", "add", "."],
+                        cwd=dev_path,
+                        check=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
                     )
                     subprocess.run(
                         ["git", "commit", "-m", "fix after v1.1"],
                         cwd=dev_path,
                         check=True,
-                        capture_output=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
                     )
 
                     # Now make an uncommitted change for the patch
@@ -761,13 +819,18 @@ class TestExtractPatch:
                         '#include <stdio.h>\nint main() { printf("calver test\\n"); return 0; }\n'
                     )
                     subprocess.run(
-                        ["git", "add", "."], cwd=dev_path, check=True, capture_output=True
+                        ["git", "add", "."],
+                        cwd=dev_path,
+                        check=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
                     )
                     subprocess.run(
                         ["git", "commit", "-m", "new commit"],
                         cwd=dev_path,
                         check=True,
-                        capture_output=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
                     )
 
                     # Make uncommitted changes
@@ -887,13 +950,18 @@ class TestExtractPatch:
                         '#include <stdio.h>\nint main() { printf("moved commit\\n"); return 0; }\n'
                     )
                     subprocess.run(
-                        ["git", "add", "."], cwd=dev_path, check=True, capture_output=True
+                        ["git", "add", "."],
+                        cwd=dev_path,
+                        check=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
                     )
                     subprocess.run(
                         ["git", "commit", "-m", "move to new commit"],
                         cwd=dev_path,
                         check=True,
-                        capture_output=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
                     )
 
                     # Make uncommitted changes
@@ -955,13 +1023,18 @@ class TestExtractPatch:
                         '#include <stdio.h>\nint main() { printf("new version\\n"); return 0; }\n'
                     )
                     subprocess.run(
-                        ["git", "add", "."], cwd=dev_path, check=True, capture_output=True
+                        ["git", "add", "."],
+                        cwd=dev_path,
+                        check=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
                     )
                     subprocess.run(
                         ["git", "commit", "-m", "new commit"],
                         cwd=dev_path,
                         check=True,
-                        capture_output=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
                     )
 
                     # Make uncommitted changes
@@ -998,25 +1071,43 @@ class TestExtractPatch:
             src_path = tmp_path / "setup" / "urlpkg2-dev"
             src_path.mkdir()
 
-            subprocess.run(["git", "init"], cwd=src_path, check=True, capture_output=True)
+            subprocess.run(
+                ["git", "init"],
+                cwd=src_path,
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
             subprocess.run(
                 ["git", "config", "user.email", "test@test.com"],
                 cwd=src_path,
                 check=True,
-                capture_output=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
             )
             subprocess.run(
                 ["git", "config", "user.name", "Test User"],
                 cwd=src_path,
                 check=True,
-                capture_output=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
             )
 
             src_file = src_path / "code.c"
             src_file.write_text("// version 1.0\n")
-            subprocess.run(["git", "add", "."], cwd=src_path, check=True, capture_output=True)
             subprocess.run(
-                ["git", "commit", "-m", "initial"], cwd=src_path, check=True, capture_output=True
+                ["git", "add", "."],
+                cwd=src_path,
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            subprocess.run(
+                ["git", "commit", "-m", "initial"],
+                cwd=src_path,
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
             )
 
             # Make a change
