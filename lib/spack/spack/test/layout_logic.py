@@ -1396,13 +1396,16 @@ def test_remigration_summary_excludes_envs_with_differing_manifests(
 
     monkeypatch.setattr(spack.config, "CONFIG", spack.config.create())
     spack.migrate.migrate_spack_prefix(spack.migrate.detect_old_resources())
-    assert "Migrated: environments." in capsys.readouterr().err
+    new_envs = os.path.join(spack.migrate.migration_data_home(), "environments")
+    err = capsys.readouterr().err
+    assert f"environments  {old_envs}  ->  {new_envs}" in err
+    assert "Kept the earlier copies" not in err
 
     (old_envs / "foo" / "spack.yaml").write_text("spack:\n  specs: [zlib@2]\n", encoding="utf-8")
     spack.migrate.migrate_spack_prefix(spack.migrate.detect_old_resources())
 
     err = capsys.readouterr().err
-    assert "Migrated: environments (except foo: previously migrated, manifests differ" in err
+    assert "Kept the earlier copies of environments foo, which differ" in err
 
 
 @pytest.mark.parametrize(

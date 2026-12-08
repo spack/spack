@@ -9,9 +9,10 @@ import os
 import re
 import shutil
 import sys
+import textwrap
 import time
 from enum import Enum
-from typing import Any, Callable, Container, Dict, List, Optional, Tuple, Union
+from typing import IO, Any, Callable, Container, Dict, List, Optional, Sequence, Tuple, Union
 
 import spack.config
 import spack.error
@@ -21,6 +22,7 @@ import spack.util.hash
 import spack.util.lock
 import spack.util.spack_yaml as syaml
 from spack.util import filesystem, lang, tty
+from spack.util.tty.colify import colify_table
 
 
 class DestinationCheck(Enum):
@@ -794,6 +796,7 @@ def _migrate_symlinked_root(
                 f"Cannot migrate {description}: {new_path} exists and is not a link to {target}"
             )
             return DestinationCheck.FAIL
+    _announce_migration()
     try:
         filesystem.mkdirp(os.path.dirname(new_path))
         os.symlink(target, new_path, target_is_directory=True)
@@ -916,6 +919,7 @@ def migrate_with_staging(
             _remove_tree(staging_path, "stale staging directory")
 
         # Callback creates staging directory and populates it
+        _announce_migration()
         tty.debug(f"Migrating {description} from {old_path} to {new_path}")
         try:
             prepare_staging_callback(old_path, staging_path, new_path)
@@ -1846,16 +1850,23 @@ def migrate_home() -> Dict[str, bool]:
     package_repos_migrated = _migrate_package_repositories()
 
     # Print message only if something was actually migrated
-    if user_config_migrated or package_repos_migrated:
-        parts = ["Spack migrated home directory resources:"]
-        if user_config_migrated:
-            parts.append(f"  - Migrated user config from ~/.spack to {migration_config_home()}.")
-        if package_repos_migrated:
-            parts.append(
-                "  - Migrated package repositories from ~/.spack to the shared data location."
+    rows = []
+    if user_config_migrated:
+        rows.append(("user config", os.path.expanduser("~/.spack"), migration_config_home()))
+    if package_repos_migrated:
+        rows.append(
+            (
+                "package repositories",
+                spack.paths.old_package_repos_path,
+                os.path.join(migration_data_home(), "package_repos"),
             )
-        parts.append("  - ~/.spack was retained because older Spack instances may still use it.")
-        sys.stderr.write("\n".join(parts) + "\n")
+        )
+    if rows:
+        report(
+            "Copied Spack configuration from the home directory to its new location",
+            "~/.spack was left in place for older Spack versions that still use it",
+            rows=copy_rows(rows),
+        )
 
     return {"user_config": user_config_migrated, "package_repos": package_repos_migrated}
 
@@ -1923,25 +1934,7 @@ def _prompt_for_prefix_migration(old_resources: Dict[str, bool], timeout: float 
     """
     if spack.util.environment.env_flag("SPACK_AUTOMIGRATE_YES"):
         return True
-    data_home = migration_data_home()
-    resources = []
-    if old_resources["gpg_keys"] and not os.getenv("SPACK_GNUPGHOME"):
-        resources.append(
-            (
-                "GPG data",
-                f"{spack.paths.old_gpg_path} and {spack.paths.old_gpg_keys_path}",
-                f"{data_home}/gpg and {data_home}/gpg-keys",
-            )
-        )
-    if old_resources["licenses"]:
-        resources.append(
-            ("licenses", spack.paths.old_licenses_path, os.path.join(data_home, "licenses"))
-        )
-    if old_resources["environments"]:
-        resources.append(
-            ("environments", spack.paths.old_envs_path, os.path.join(data_home, "environments"))
-        )
-
+    resources = copy_locations(old_resources)
     if not resources:
         return False
 
@@ -1956,16 +1949,16 @@ def _prompt_for_prefix_migration(old_resources: Dict[str, bool], timeout: float 
 
 
 def _ask_on_terminal(terminal, resources, timeout: float) -> bool:
-    tty.info(
+    report(
         "Spack found resources in its legacy internal layout.",
-        "Spack can copy the following resources to the new user data location",
-        "(based on XDG_DATA_HOME/SPACK_DATA_HOME environment variables):",
-        *[f"{name}: {old} -> {new}" for name, old, new in resources],
+        "Spack can copy these resources to the new user data location (based on"
+        " XDG_DATA_HOME/SPACK_DATA_HOME environment variables).",
         "If (y)es: Spack attempts to copy local resources into the new default location;"
         " the old resources are not deleted and this can be undone later with"
         " `spack migrate undo`",
         "If (n)o (the default): configuration is updated to prefer the old locations over"
         " the new defaults; nothing inside the Spack prefix is copied into $HOME.",
+        rows=copy_rows(resources),
         stream=terminal,
     )
 
@@ -2014,7 +2007,8 @@ def migrate_spack_prefix(old_resources):
     """
     tty.debug("Spack prefix migration called")
 
-    migrated_resources: List[str] = []
+    migrated_resources: List[str] = []  # keys of old_resources that were copied
+    differing: List[str] = []
 
     # Compute data_home using XDG fallback chain (without config, since CONFIG doesn't exist yet)
     data_home = migration_data_home()
@@ -2029,7 +2023,7 @@ def migrate_spack_prefix(old_resources):
 
         if not gnupghome:
             if _migrate_gpg(old_gpg_home, target_gpg_home, old_gpg_keys, target_gpg_keys):
-                migrated_resources.append("GPG data")
+                migrated_resources.append("gpg_keys")
                 del old_resources["gpg_keys"]
 
     # 2. Handle licenses
@@ -2047,14 +2041,7 @@ def migrate_spack_prefix(old_resources):
         target_envs = os.path.join(data_home, "environments")
         envs_ok, differing = _migrate_environments(old_envs, target_envs)
         if envs_ok:
-            if differing:
-                names = ", ".join(differing)
-                migrated_resources.append(
-                    f"environments (except {names}: previously migrated, manifests differ;"
-                    " see warning above)"
-                )
-            else:
-                migrated_resources.append("environments")
+            migrated_resources.append("environments")
             tty.debug(f"Copied environments from {old_envs} to {target_envs}")
             del old_resources["environments"]
 
@@ -2063,7 +2050,7 @@ def migrate_spack_prefix(old_resources):
     # retain them simply by never deleting that entry
 
     # Write layout scope for resources that didn't migrate
-    retained_resources = _force_old_layout(old_resources)
+    _force_old_layout(old_resources)
 
     # Write migration completion marker as the last step
     # This allows other processes to detect that migration finished
@@ -2072,58 +2059,47 @@ def migrate_spack_prefix(old_resources):
         f.write("Migration completed\n")
     tty.debug(f"Wrote migration completion marker: {marker_path}")
 
-    # Print migration summary
-    parts = []
-    if migrated_resources:
-        parts.append("Spack migrated old resources.")
-        parts.append("  - Migrated: " + ", ".join(migrated_resources) + ".")
-        if "environments" in migrated_resources:
-            parts.extend(
-                [
-                    "  - Environment views were not copied. Activate each environment and run "
-                    "`spack env view regenerate` to recreate them.",
-                    "  - If you have an environment activated by a prior command (not this one) "
-                    "you will need to deactivate and then reactivate it.",
-                ]
+    copied_rows = copy_locations({key: True for key in migrated_resources})
+    if copied_rows:
+        notes = []
+        if differing:
+            notes.append(
+                f"Kept the earlier copies of environments {', '.join(differing)}, which differ"
+                " from the originals (see the warning above)"
             )
-    else:
-        parts.append("No Spack-internal resources were migrated")
-
-    if retained_resources:
-        parts.append(
-            "Spack was unable to migrate the following resource(s). If retaining them in the old "
-            "locations is not acceptable, migrate them manually."
+        if "environments" in migrated_resources:
+            notes.append(
+                "Environment views were not copied: run `spack env view regenerate` in each"
+                " environment, and reactivate any that were already active"
+            )
+        notes.append("Run `spack migrate undo` to go back to the old locations")
+        report(
+            "Copied resources from the Spack prefix to their new locations",
+            *notes,
+            rows=copy_rows(copied_rows),
         )
-        parts.append(
-            "Run `spack -d migrate use-new-layout` to see details on why they were retained."
+
+    if any(old_resources.values()):
+        notes = []
+        if copy_locations(old_resources):
+            notes.append(
+                "Some resources could not be copied: run `spack -d migrate use-new-layout`"
+                " for details"
+            )
+        report(
+            "Kept resources in place in the Spack prefix",
+            *notes,
+            rows=legacy_locations(old_resources),
         )
-        parts.append("  - Retained: " + ", ".join(retained_resources) + ".")
-
-    if migrated_resources:
-        parts.extend(["", "To undo this migration, run `spack migrate undo`."])
-    sys.stderr.write("\n".join(parts) + "\n")
 
 
-def _force_old_layout(to_move) -> List[str]:
+def _force_old_layout(to_move) -> None:
     config_path = os.path.join(spack.paths.layout_scope_path, "config.yaml")
 
     config_changes: Dict[str, Dict[str, Any]] = {"config": {}}
-    retained_resources: List[str] = []
 
     # populates config_changes with any changes from to_move
     generate_old_layout_config(to_move, config_changes)
-
-    if to_move.get("installs"):
-        retained_resources.append("existing installs")
-
-    if to_move.get("gpg_keys"):
-        retained_resources.append(f"GPG data ({spack.paths.old_gpg_path})")
-
-    if to_move.get("licenses"):
-        retained_resources.append(f"licenses ({spack.paths.old_licenses_path})")
-
-    if to_move.get("environments"):
-        retained_resources.append(f"environments ({spack.paths.old_envs_path})")
 
     # Write config scope files to the layout scope only if we have config changes
     if config_changes["config"]:
@@ -2134,11 +2110,9 @@ def _force_old_layout(to_move) -> List[str]:
 
     tty.debug(f"Created layout scope pointing to old locations {spack.paths.layout_scope_path}")
 
-    return retained_resources
-
 
 def force_old_layout(to_move, print_message=True):
-    retained_resources = _force_old_layout(to_move)
+    _force_old_layout(to_move)
 
     marker_path = migration_done_marker_path()
     with open(marker_path, "w", encoding="utf-8") as f:
@@ -2148,11 +2122,108 @@ def force_old_layout(to_move, print_message=True):
     if not print_message:
         return
 
-    parts = ["No Spack-internal resources were migrated"]
-    if retained_resources:
-        parts.append("  - Retained: " + ", ".join(retained_resources) + ".")
-    parts.append("Run `spack migrate use-new-layout` to migrate if desired later.")
-    sys.stderr.write("\n".join(parts) + "\n")
+    notes = []
+    if copy_locations(to_move):
+        notes.append(f"Run `spack migrate use-new-layout` to copy them to {migration_data_home()}")
+    report("Kept resources in place in the Spack prefix", *notes, rows=legacy_locations(to_move))
+
+
+def legacy_locations(old_resources: Dict[str, bool]) -> List[Tuple[str, str]]:
+    """Get ``(name, path)`` for each resource in ``old_resources``, in its pre-1.3 location.
+
+    Empty directories are left out: ``gpg_keys`` covers two directories, and one of them may
+    be empty or missing.
+    """
+    locations = {
+        "installs": [("installs", os.path.join(spack.paths.opt_path, "spack"))],
+        "environments": [("environments", spack.paths.old_envs_path)],
+        "licenses": [("licenses", spack.paths.old_licenses_path)],
+        "gpg_keys": [
+            ("GPG keyring", spack.paths.old_gpg_path),
+            ("GPG keys", spack.paths.old_gpg_keys_path),
+        ],
+    }
+    return [
+        row
+        for key, rows in locations.items()
+        if old_resources.get(key)
+        for row in rows
+        if _is_nonempty_directory(row[1])
+    ]
+
+
+def copy_locations(old_resources: Dict[str, bool]) -> List[Tuple[str, str, str]]:
+    """Get ``(name, old path, new path)`` for each resource in ``old_resources`` we'll copy."""
+    data_home = migration_data_home()
+    rows = []
+    if old_resources.get("environments"):
+        rows.append(
+            ("environments", spack.paths.old_envs_path, os.path.join(data_home, "environments"))
+        )
+    if old_resources.get("licenses"):
+        rows.append(
+            ("licenses", spack.paths.old_licenses_path, os.path.join(data_home, "licenses"))
+        )
+    if old_resources.get("gpg_keys") and not os.getenv("SPACK_GNUPGHOME"):
+        rows.append(("GPG keyring", spack.paths.old_gpg_path, os.path.join(data_home, "gpg")))
+        rows.append(
+            ("GPG keys", spack.paths.old_gpg_keys_path, os.path.join(data_home, "gpg-keys"))
+        )
+    return rows
+
+
+def copy_rows(rows: List[Tuple[str, str, str]]) -> List[Tuple[str, str, str, str]]:
+    """Turn ``(name, old, new)`` rows into ``(name, old, "->", new)`` table rows, leaving out
+    empty directories like ``legacy_locations()`` does."""
+    return [(name, old, "->", new) for name, old, new in rows if _is_nonempty_directory(old)]
+
+
+#: Set while ``perform_migration`` runs, so the first step that changes anything says so
+_announce_pending = False
+
+
+def _announce_migration() -> None:
+    """Say that Spack is migrating, once, if ``perform_migration`` is running."""
+    global _announce_pending
+    if _announce_pending:
+        _announce_pending = False
+        report(
+            "Spack 1.3 moves config and data out of ~/.spack and the Spack prefix",
+            "Migrating your instance now",
+        )
+
+
+def report(
+    message: str, *notes: str, rows: Sequence[Sequence[str]] = (), stream: Optional[IO] = None
+) -> None:
+    """Print ``message`` with ``rows`` as a table under it, then ``notes`` wrapped to the
+    terminal (or 75 columns if there isn't one).
+
+    Migration runs before every command, and the shell evals or captures stdout for some of
+    them (e.g., ``spack env activate --sh``), so by default this prints to stderr.
+    """
+    stream = stream or sys.stderr
+    tty.info(message, stream=stream)
+    if rows:
+        colify_table([list(row) for row in rows], output=stream, indent=2)
+
+    try:
+        columns = os.get_terminal_size(stream.fileno()).columns
+    except (AttributeError, ValueError, OSError):
+        columns = 0
+    # a terminal with no size (e.g., in some containers and CI runners) reports 0 columns
+    columns = columns or shutil.get_terminal_size(fallback=(75, 24)).columns
+    for note in notes:
+        for line in textwrap.wrap(
+            note,
+            width=max(columns, 24),
+            initial_indent="  ",
+            subsequent_indent="    ",
+            break_long_words=False,
+            break_on_hyphens=False,
+        ):
+            stream.write(line + "\n")
+    stream.flush()
 
 
 def generate_old_layout_config(old_resources, scope_config):
@@ -2179,6 +2250,16 @@ def generate_old_layout_config(old_resources, scope_config):
 
 
 def perform_migration():
+    """Run ``_perform_migration``, saying that Spack is migrating before it changes anything."""
+    global _announce_pending
+    _announce_pending = True
+    try:
+        return _perform_migration()
+    finally:
+        _announce_pending = False
+
+
+def _perform_migration():
     """Check for migration and prompt if needed.
 
     This runs before the CONFIG singleton is created, so migration functions
@@ -2214,6 +2295,8 @@ def perform_migration():
             # If it was migrated while we were waiting on the lock, return
             if migration_done():
                 return config_migrated
+
+            _announce_migration()
 
             # Waiting for user input inside the lock prevents other
             # instances from progressing, but prevents a scenario where

@@ -297,9 +297,16 @@ def _use_new_layout(args):
         return
 
     if args.dry_run:
-        if os.path.exists(layout_scope_path) or os.path.exists(marker_path):
-            tty.msg(f"Would remove layout scope: {layout_scope_path}")
-        tty.msg("Would trigger migration to new XDG layout")
+        notes = []
+        if os.path.exists(layout_scope_path):
+            notes.append(f"The layout scope {layout_scope_path} would be removed")
+        rows = spack.migrate.copy_rows(spack.migrate.copy_locations(old_resources))
+        heading = (
+            "Dry run: would copy these resources to their new locations"
+            if rows
+            else "Dry run: nothing to copy (installs stay in the Spack prefix)"
+        )
+        spack.migrate.report(heading, *notes, rows=rows, stream=sys.stdout)
         return
 
     # Hold the migration lock across removing the decision and making the new one, so that
@@ -312,9 +319,8 @@ def _use_new_layout(args):
                 " Re-run if still desired"
             )
         if os.path.exists(layout_scope_path):
-            tty.msg(f"Removing layout scope: {layout_scope_path}")
             shutil.rmtree(layout_scope_path)
-            tty.msg("  Layout scope removed")
+            tty.debug(f"Removed layout scope {layout_scope_path}")
         if os.path.exists(marker_path):
             os.remove(marker_path)
 
@@ -332,17 +338,19 @@ def _undo(args):
             "been migrated."
         )
 
+    # don't mention installs; we never migrate them
+    locations = [
+        row for row in spack.migrate.legacy_locations(old_resources) if row[0] != "installs"
+    ]
     if args.dry_run:
-        tty.msg("Would perform the following operations:")
-        if old_resources.get("licenses"):
-            tty.msg(f"  - Point license_dir back to {spack.paths.old_licenses_path}")
-        if old_resources.get("environments"):
-            tty.msg(f"  - Point environments_root back to {spack.paths.old_envs_path}")
-        if old_resources.get("gpg_keys"):
-            tty.msg(f"  - Point gpg_path back to {spack.paths.old_gpg_path}")
-            tty.msg(f"  - Point gpg_keys_path back to {spack.paths.old_gpg_keys_path}")
-        # Installs are never migrated, so don't need to mention that
-        tty.msg("  - Update layout scope to use old locations")
+        if locations:
+            spack.migrate.report(
+                "Dry run: would point Spack back at these resources in the Spack prefix",
+                rows=locations,
+                stream=sys.stdout,
+            )
+        else:
+            tty.msg("Dry run: nothing to point back at (installs stay in the Spack prefix)")
         return
 
     with spack.migrate.migration_lock():
@@ -352,16 +360,17 @@ def _undo(args):
                 " Re-run if still desired"
             )
 
-        tty.msg("Undoing migration...")
         spack.migrate.force_old_layout(old_resources, print_message=False)
 
-    tty.msg("  Updated layout scope to point to old locations")
-
-    tty.msg("\nUndo complete!")
-    tty.msg(
-        "\nNOTE: Old resources remain at their original locations. New locations may be\n"
-        "left in place for other Spack instances to use, or manually removed if desired."
-    )
+    if locations:
+        spack.migrate.report(
+            "Pointed Spack back at these resources in the Spack prefix",
+            "Copies in the new locations were left in place for other Spack instances to use",
+            rows=locations,
+            stream=sys.stdout,
+        )
+    else:
+        tty.msg("Nothing to point back at (installs stay in the Spack prefix)")
 
 
 def migrate(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:

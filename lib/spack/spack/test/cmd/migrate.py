@@ -1,7 +1,9 @@
 # Copyright Spack Project Developers. See COPYRIGHT file for details.
 #
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
+import io
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +13,7 @@ import pytest
 import spack.config
 import spack.main
 import spack.migrate
+import spack.paths
 import spack.util.tty
 from spack.util.filesystem import getuid
 
@@ -404,3 +407,91 @@ def test_migrate_can_alternate_between_old_and_new_layout(mock_spack_instance, m
     assert "$data_home" in license_dir or str(new_data / "licenses") in license_dir
     assert "$data_home" in envs_root or str(new_data / "environments") in envs_root
     assert "$data_home" in gpg_path or str(new_data / "gpg") in gpg_path
+
+
+def test_migration_summary_names_sources_and_destinations(mock_spack_instance, capsys):
+    """Make sure the summary shows old and new paths for copied resources, and paths for
+    resources left in the prefix."""
+    old_licenses = Path(spack.paths.old_licenses_path)
+    old_licenses.mkdir(parents=True)
+    (old_licenses / "license.dat").write_text("license", encoding="utf-8")
+    old_installs = Path(spack.paths.opt_path) / "spack"
+    (old_installs / "pkg").mkdir(parents=True)
+
+    spack.migrate.force_old_layout(spack.migrate.detect_old_resources())
+    err = capsys.readouterr().err
+    assert "Kept resources in place in the Spack prefix" in err
+    assert f"installs  {old_installs}" in err
+    assert f"licenses  {old_licenses}" in err
+    assert "spack migrate use-new-layout" in err
+
+    spack.migrate.migrate_spack_prefix(spack.migrate.detect_old_resources())
+    new_licenses = os.path.join(spack.migrate.migration_data_home(), "licenses")
+    err = capsys.readouterr().err
+    assert f"licenses  {old_licenses}  ->  {new_licenses}" in err
+    assert f"installs  {old_installs}" in err
+    assert "could not be copied" not in err
+
+
+def test_migration_locations_skip_empty_directories(mock_spack_instance):
+    """An empty GPG keys directory isn't listed next to a keyring that has data."""
+    old_gpg = Path(spack.paths.old_gpg_path)
+    old_gpg.mkdir(parents=True)
+    (old_gpg / "pubring.kbx").write_text("keyring", encoding="utf-8")
+    Path(spack.paths.old_gpg_keys_path).mkdir(parents=True)
+
+    resources = spack.migrate.detect_old_resources()
+    assert [row[0] for row in spack.migrate.legacy_locations(resources)] == ["GPG keyring"]
+    copy_rows = spack.migrate.copy_rows(spack.migrate.copy_locations(resources))
+    assert [row[0] for row in copy_rows] == ["GPG keyring"]
+
+
+def test_migrate_says_when_there_is_nothing_to_list(mock_spack_instance):
+    """With only installs in the prefix, `undo` and `use-new-layout --dry-run` say there's
+    nothing to do instead of printing an empty list."""
+    (Path(spack.paths.opt_path) / "spack" / "pkg").mkdir(parents=True)
+    assert "nothing to copy" in sp_migrate("use-new-layout", "--dry-run")
+    assert "nothing to point back at" in sp_migrate("undo", "--dry-run")
+    assert "Nothing to point back at" in sp_migrate("undo")
+
+
+def test_migration_says_it_is_starting_once(mock_spack_instance, monkeypatch, capsys):
+    """Make sure the first command to migrate says so before its summaries, and that commands
+    with nothing to migrate don't."""
+    starting = "Spack 1.3 moves config and data"
+    spack.migrate.perform_migration()
+    assert starting not in capsys.readouterr().err
+
+    home_dir, _ = mock_spack_instance
+    old_config = Path(home_dir) / ".spack"
+    old_config.mkdir()
+    (old_config / "config.yaml").write_text("config:\n  build_jobs: 3\n", encoding="utf-8")
+    old_licenses = Path(spack.paths.old_licenses_path)
+    old_licenses.mkdir(parents=True)
+    (old_licenses / "license.dat").write_text("license", encoding="utf-8")
+    monkeypatch.setattr(spack.migrate, "_prompt_for_prefix_migration", lambda *a, **kw: False)
+
+    spack.migrate.perform_migration()
+    err = capsys.readouterr().err
+    assert err.count(starting) == 1
+    assert err.index(starting) < err.index("Copied Spack configuration")
+    assert "Kept resources in place in the Spack prefix" in err
+
+    spack.migrate.perform_migration()
+    assert starting not in capsys.readouterr().err
+
+
+def test_report_lines_up_rows_and_wraps_notes(monkeypatch):
+    """Rows line up in columns, and notes wrap to the terminal without breaking paths."""
+    path = "/a/very/long/path/that/does/not/fit/on/one/line/at/all"
+    rows = [("licenses", "/old/licenses", "->", path), ("GPG keyring", "/gpg", "->", "/new")]
+    monkeypatch.setattr(
+        shutil, "get_terminal_size", lambda fallback=None: os.terminal_size((40, 24))
+    )
+
+    out = io.StringIO()
+    spack.migrate.report("Heading", f"Run this to copy them to {path}", rows=rows, stream=out)
+    lines = out.getvalue().splitlines()[1:]
+    assert lines[0].index("->") == lines[1].index("->")
+    assert f"    {path}" in lines
+    assert all(len(line) <= 40 for line in lines if path not in line)

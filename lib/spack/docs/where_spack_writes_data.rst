@@ -52,7 +52,7 @@ The original resources are still available because migration leaves them in plac
 
 The check runs at the start of every Spack command except ``spack isolate``, and it is skipped for ``spack --help`` and ``spack --version``.
 It looks at the directories, not at the configuration: an instance has legacy resources if ``$spack/opt/spack`` holds installed packages, or ``$spack/var/spack/environments``, ``$spack/etc/spack/licenses``, ``$spack/opt/spack/gpg`` or ``$spack/var/spack/gpg`` is not empty.
-Installed packages are never copied, so an instance whose only legacy resource is its install tree is not asked anything: its first command records the decision, prints ``Retained: existing installs``, and keeps ``config:install_tree:root`` at ``$spack/opt/spack`` through the layout scope described below.
+Installed packages are never copied, so an instance whose only legacy resource is its install tree is not asked anything: its first command records the decision, prints the install tree under "Kept resources in place in the Spack prefix", and keeps ``config:install_tree:root`` at ``$spack/opt/spack`` through the layout scope described below.
 That scope has the lowest precedence after the defaults, so an ``install_tree`` (or any other location) set explicitly in user, site or system configuration overrides the layout scope.
 Migration runs before configuration is loaded, so the copies go to the fixed default locations (``~/.local/share/spack``, or ``SPACK_DATA_HOME``/``XDG_DATA_HOME`` if set), regardless of ``config:locations`` or any resource-specific setting.
 
