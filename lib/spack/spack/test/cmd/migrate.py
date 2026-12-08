@@ -475,7 +475,9 @@ def test_migrate_use_new_layout_moves_an_emptied_install_tree(mock_spack_instanc
     (old_installs / "bin" / "sbang").write_text("#!/bin/sh\n", encoding="utf-8")
 
     monkeypatch.setattr(spack.config, "CONFIG", spack.config.create())
-    assert spack.config.CONFIG.get("config:install_tree:root") == "$spack/opt/spack"
+    assert spack.config.CONFIG.get("config:install_tree:root") == os.path.join(
+        "$spack", "opt", "spack"
+    )
 
     out = sp_migrate("use-new-layout", "--dry-run")
     assert "would be removed" in out
@@ -485,7 +487,9 @@ def test_migrate_use_new_layout_moves_an_emptied_install_tree(mock_spack_instanc
     assert not os.path.exists(spack.paths.layout_scope_path)
     assert spack.migrate.migration_done()
     monkeypatch.setattr(spack.config, "CONFIG", spack.config.create())
-    assert spack.config.CONFIG.get("config:install_tree:root") == "$data_home/installs"
+    assert spack.config.CONFIG.get("config:install_tree:root") == os.path.join(
+        "$data_home", "installs"
+    )
 
     # with no old resources and no layout scope, there is nothing left to do
     assert "nothing to migrate" in sp_migrate("use-new-layout")
