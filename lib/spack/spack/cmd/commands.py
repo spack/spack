@@ -643,7 +643,10 @@ class FishCompletionWriter(ArgparseWriter):
             if option.nargs != 0:
                 prefix = f"{prefix} -r"
 
-            if dest is not None:
+            if "--scope" in option.flags:
+                # Scope names depend on the Spack instance, so look them up when completing
+                commands.append(f"{prefix} -f -a '(__fish_spack_scopes)'")
+            elif dest is not None:
                 # If there are choices, we provide a completion for all possible values.
                 commands.append(f"{prefix} -f -a {shlex.quote(' '.join(dest))}")
             else:
