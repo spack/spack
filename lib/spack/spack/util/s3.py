@@ -266,7 +266,7 @@ def _iter_s3_prefix(s3, url, relative: bool = False, num_entries: int = 1024):
             key = item["Key"]
 
         if key is not None:
-            yield key
+            yield key, item
 
 
 @s3_command("fetch")
@@ -280,9 +280,24 @@ def list_objects(s3, url: urllib.parse.ParseResult, recursive: bool = False):
         List of keys under the bucket/prefix.
     """
     if recursive:
-        return list(_iter_s3_prefix(s3, url, relative=True))
+        return [key for key, _ in _iter_s3_prefix(s3, url, relative=True)]
 
-    return list({key.split("/", 1)[0] for key in _iter_s3_prefix(s3, url, relative=True)})
+    return list({key.split("/", 1)[0] for key, _ in _iter_s3_prefix(s3, url, relative=True)})
+
+
+@s3_command("fetch")
+def list_objects_mtimes(s3, url: urllib.parse.ParseResult) -> Dict[str, float]:
+    """Recursively list keys under a url with their modification times.
+
+    Args:
+        url: S3 URL (ie. s3://bucket/some/prefix/)
+    Returns:
+        Dictionary from keys relative to the prefix to modification times.
+    """
+    return {
+        key: item["LastModified"].timestamp()
+        for key, item in _iter_s3_prefix(s3, url, relative=True)
+    }
 
 
 def _debug_print_delete_results(result):
@@ -305,7 +320,7 @@ def delete_objects(s3, url: urllib.parse.ParseResult, recursive: bool = False):
     # Because list_objects_v2 can only return up to 1000 items
     # at a time, we have to paginate to make sure we get it all
     delete_request: Dict[str, List[Dict[str, str]]] = {"Objects": []}
-    for key in _iter_s3_prefix(s3, url, relative=False):
+    for key, _ in _iter_s3_prefix(s3, url, relative=False):
         delete_request["Objects"].append({"Key": key})
 
         # Make sure we do not try to hit S3 with a list of more
