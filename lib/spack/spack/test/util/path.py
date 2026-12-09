@@ -176,3 +176,17 @@ def test_path_debug_padded_filter(debug, monkeypatch):
     monkeypatch.setattr(tty, "_debug", debug)
     with spack.config.CONFIG.override("config:install_tree", {"padded_length": 128}):
         assert expected == sup.debug_padded_filter(string)
+
+
+@pytest.mark.parametrize(
+    "path,expected",
+    [
+        ("/opt/spack", "$spack"),
+        ("/opt/spack/etc/spack", os.path.join("$spack", "etc", "spack")),
+        ("/opt/spack-other", "/opt/spack-other"),
+        ("/home/user", "/home/user"),
+    ],
+)
+@pytest.mark.not_on_windows("Uses POSIX paths")
+def test_replace_prefix(path, expected):
+    assert sup.replace_prefix(path, "/opt/spack", "$spack") == expected

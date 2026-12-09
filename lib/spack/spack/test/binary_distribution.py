@@ -1164,6 +1164,9 @@ def test_tarball_common_prefix(dummy_prefix, tmp_path: pathlib.Path):
             dummy_prefix, "bin", "app"
         )
 
+        assert os.stat(os.path.join("prefix2", "bin", "app")).st_mtime == 0
+        assert os.stat(os.path.join("prefix2", "share", "file")).st_mtime == 0
+
 
 def test_tarfile_missing_binary_distribution_file(tmp_path: pathlib.Path):
     """A tarfile that does not contain a .spack/binary_distribution file cannot be

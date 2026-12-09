@@ -317,7 +317,7 @@ def display_env(env, args, decorator, results, status_fn=None):
             )
             print()
 
-    if env.included_concrete_env_root_dirs:
+    if env.included_envs.root_dirs:
         tty.msg("Included specs")
 
         # Root specs cannot be displayed with prefixes, since those are not
@@ -328,7 +328,7 @@ def display_env(env, args, decorator, results, status_fn=None):
         # Roots are displayed with variants, etc. so that we can see
         # specifically what the user asked for.
         cmd.display_specs(
-            env.included_user_specs,
+            env.included_envs.user_specs(),
             root_args,
             decorator=lambda s, f: color.colorize("@*{%s}" % f),
             namespace=True,

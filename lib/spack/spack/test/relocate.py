@@ -13,6 +13,7 @@ import spack.platforms
 import spack.relocate
 import spack.util.executable
 from spack import relocate_text
+from spack.util import elf
 
 pytestmark = pytest.mark.not_on_windows("Tests fail on Windows")
 
@@ -26,9 +27,7 @@ def skip_unless_linux(f):
 
 def rpaths_for(new_binary):
     """Return the RPATHs or RUNPATHs of a binary."""
-    patchelf = spack.util.executable.which("patchelf", required=True)
-    output = patchelf("--print-rpath", str(new_binary), output=str)
-    return output.strip()
+    return ":".join(elf.get_rpaths(str(new_binary)) or [])
 
 
 def text_in_bin(text, binary):
@@ -119,7 +118,7 @@ def copy_binary(prefix_like):
     return _copy_somewhere
 
 
-@pytest.mark.requires_executables("patchelf", "gcc")
+@pytest.mark.requires_executables("gcc")
 @skip_unless_linux
 def test_relocate_text_bin(binary_with_rpaths, prefix_like):
     prefix = "/usr/" + prefix_like
@@ -136,7 +135,7 @@ def test_relocate_text_bin(binary_with_rpaths, prefix_like):
     assert "%s/lib:%s/lib64" % (new_prefix, new_prefix) in rpaths_for(executable)
 
 
-@pytest.mark.requires_executables("patchelf", "gcc")
+@pytest.mark.requires_executables("gcc")
 @skip_unless_linux
 def test_relocate_elf_binaries_absolute_paths(binary_with_rpaths, copy_binary, prefix_tmpdir):
     # Create an executable, set some RPATHs, copy it to another location
@@ -153,7 +152,24 @@ def test_relocate_elf_binaries_absolute_paths(binary_with_rpaths, copy_binary, p
     assert "/foo/lib:/usr/lib64" in rpaths_for(new_binary)
 
 
-@pytest.mark.requires_executables("patchelf", "gcc")
+@pytest.mark.requires_executables("gcc")
+@skip_unless_linux
+def test_relocate_elf_binaries_raise_if_new_prefix_is_longer(
+    binary_with_rpaths, copy_binary, prefix_tmpdir
+):
+    lib_dir = prefix_tmpdir / "lib"
+    lib_dir.mkdir()
+    orig_binary = binary_with_rpaths(rpaths=[str(lib_dir)])
+    new_binary = copy_binary(orig_binary)
+    longer_prefix = str(orig_binary.parent) + "/much/longer"
+
+    with pytest.raises(relocate_text.CannotGrowString):
+        spack.relocate.relocate_elf_binaries(
+            binaries=[str(new_binary)], prefix_to_prefix={str(orig_binary.parent): longer_prefix}
+        )
+
+
+@pytest.mark.requires_executables("gcc")
 @skip_unless_linux
 def test_relocate_text_bin_with_message(binary_with_rpaths, copy_binary, prefix_tmpdir):
     lib_dir = prefix_tmpdir / "lib"
