@@ -6263,3 +6263,40 @@ def test_no_reuse_when_input_specifies_virtual_not_on_build_dep(
     with mutable_config.override("concretizer:reuse", True):
         with pytest.raises(spack.solver.asp.UnsatisfiableSpecError):
             spack.concretize.concretize_one("mpileaks %fortran")
+
+
+def test_exact_multivalued_variant_on_direct_dependency_from_two_sources(
+    mock_packages, mutable_config
+):
+    """Tests that := on the same direct dependency, requested by the input and by a requirement,
+    or by two requirements, is checked for each request instead of on the union of the values.
+    """
+    mutable_config.set(
+        "packages:singlevalue-variant-dependent", {"require": "%multivalue-variant libs:=static"}
+    )
+    with pytest.raises(spack.solver.asp.UnsatisfiableSpecError):
+        spack.concretize.concretize_one(
+            "singlevalue-variant-dependent %multivalue-variant libs:=shared"
+        )
+
+    mutable_config.set(
+        "packages:singlevalue-variant-dependent",
+        {"require": ["%multivalue-variant libs:=static", "%multivalue-variant libs:=shared"]},
+    )
+    with pytest.raises(spack.solver.asp.UnsatisfiableSpecError):
+        spack.concretize.concretize_one("singlevalue-variant-dependent")
+
+
+def test_exact_multivalued_variant_on_reused_build_dependency_from_two_sources(
+    install_mockery, mutable_config: Configuration
+):
+    """Tests that := on a trimmed build dependency of a reused spec, requested by the input and by
+    a requirement, is checked for each request instead of on the union of the values.
+    """
+    pkgb_old = spack.concretize.concretize_one(spack.spec.Spec("pkg-b@0.9 %gcc@9"))
+    PackageInstaller([pkgb_old.package], fake=True, explicit=True).install()
+    mutable_config.set("packages:pkg-b", {"buildable": False, "require": "%gcc languages:=c"})
+
+    with mutable_config.override("concretizer:reuse", True):
+        with pytest.raises(spack.solver.asp.UnsatisfiableSpecError):
+            spack.concretize.concretize_one("pkg-b %gcc languages:=c,c++")

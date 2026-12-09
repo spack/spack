@@ -846,17 +846,17 @@ error(100, "Cannot satisfy the request on {0} to have {1}={2}", BuildDependency,
    not hash_attr(BuildDependencyHash, "variant_value", BuildDependency, Variant, Value).
 
 error(100, "Cannot satisfy the request on {0} to have {1}:={2}", BuildDependency, Variant, Value)
-:- attr("direct_dependency", ParentNode, node_requirement("concrete_variant_set", BuildDependency, Variant, Value)),
+:- concrete_variant_on_direct_dependency(ParentNode, BuildDependency, Variant, Value, _),
    concrete_build_requirement(ParentNode, BuildDependency),
    attr("concrete_build_dependency", ParentNode, BuildDependency, BuildDependencyHash),
    not hash_attr(BuildDependencyHash, "variant_value", BuildDependency, Variant, Value).
 
 error(100, "The variant {1} in package {0} specified as := has the extra value {2}", BuildDependency, Variant, Value)
-:- attr("direct_dependency", ParentNode, node_requirement("concrete_variant_set", BuildDependency, Variant, _)),
+:- concrete_variant_on_direct_dependency(ParentNode, BuildDependency, Variant, _, ID),
    concrete_build_requirement(ParentNode, BuildDependency),
    attr("concrete_build_dependency", ParentNode, BuildDependency, BuildDependencyHash),
    hash_attr(BuildDependencyHash, "variant_value", BuildDependency, Variant, Value),
-   not attr("direct_dependency", ParentNode, node_requirement("concrete_variant_set", BuildDependency, Variant, Value)).
+   not concrete_variant_on_direct_dependency(ParentNode, BuildDependency, Variant, Value, ID).
 
 error(100, "Cannot satisfy the request on {0} to have {1}={2}", BuildDependency, FlagType, Flag)
 :- attr("direct_dependency", ParentNode, node_requirement("node_flag_set", BuildDependency, node_flag(FlagType, Flag, _, _))),

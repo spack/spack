@@ -59,10 +59,17 @@ attr(AttributeName, node(X, ChildPackage), A1, A2)
      AttributeName != "concrete_variant_set",
      AttributeName != "virtual_on_edge".
 
-% The origin of := is the parent, so that requests from different parents are checked separately
-attr("concrete_variant_set", node(X, ChildPackage), Variant, Value, ParentNode)
+% := on a direct dependency, with the ID of the condition that imposes it
+concrete_variant_on_direct_dependency(node(X, Parent), ChildPackage, Variant, Value, ID)
+  :- imposed_constraint(ID, "direct_dependency", Parent, node_requirement("concrete_variant_set", ChildPackage, Variant, Value)),
+     impose(ID, PackageNode),
+     imposed_nodes(PackageNode, node(X, Parent)).
+
+% The origin of := is the condition and the parent, so that requests from different sources,
+% or on different parents, are checked separately
+attr("concrete_variant_set", node(X, ChildPackage), Variant, Value, direct_dependency(ID, ParentNode))
   :- direct_dependency(ParentNode, node(X, ChildPackage)),
-     attr("direct_dependency", ParentNode, node_requirement("concrete_variant_set", ChildPackage, Variant, Value)).
+     concrete_variant_on_direct_dependency(ParentNode, ChildPackage, Variant, Value, ID).
 
 attr(AttributeName, node(X, ChildPackage), A1, A2, A3)
   :- direct_dependency(ParentNode, node(X, ChildPackage)),
