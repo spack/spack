@@ -249,15 +249,16 @@ def write_env_deactivate_script(env, view: Optional[str] = None):
         env: the environment the deactivation script is written for
         view: the name of the environment's view
     """
-    path_to_sh_activate_script = path_to_env_script(env, "sh", "activate", view)
-    path_to_bat_activate_script = path_to_env_script(env, "bat", "activate", view)
-    path_to_pwsh_activate_script = path_to_env_script(env, "pwsh", "activate", view)
+    shells = ["bat", "pwsh"] if sys.platform == "win32" else ["sh"]
 
-    if (
-        not os.path.exists(path_to_sh_activate_script)
-        or not os.path.exists(path_to_bat_activate_script)
-        or not os.path.exists(path_to_pwsh_activate_script)
-    ):
+    missing_activate_script = False
+    for shell in shells:
+        activate_script_path = path_to_env_script(env, shell, "activate", view)
+        if not os.path.exists(activate_script_path):
+            missing_activate_script = True
+            break
+
+    if missing_activate_script:
         write_env_activate_script(env, view)
 
     _write_env_script(env, view, activate=False)
@@ -297,7 +298,9 @@ def source_env_script(env_script_path, shell: str) -> str:
         script_path: Path to the shell script.
         shell: The shell that the user is running
     """
-    if shell in ("csh", "fish"):
+    if shell == "csh":
+        return f'source "{env_script_path}";\n'
+    elif shell == "fish":
         return f'source "{env_script_path}"\n'
     elif shell == "bat":
         return f'call "{env_script_path}"\n'

@@ -159,7 +159,9 @@ def source_script(script_path: str, shell: str) -> str:
         script_path: Path to the shell script.
         shell: The shell that the user is running
     """
-    if shell in ("csh", "fish"):
+    if shell == "csh":
+        return f'source "{script_path}";\n'
+    elif shell == "fish":
         return f'source "{script_path}"\n'
     elif shell == "bat":
         return f'call "{script_path}"\n'

@@ -143,7 +143,8 @@ class ShellCmdString:
         sep = self.shell_quote(self.separator, self.shell)
         name = self.shell_quote(name)
 
-        return f"{cmd} {name} {value} {sep}\n"
+        terminator = ";\n" if self.shell == "csh" else "\n"
+        return f"{cmd} {name} {value} {sep}{terminator}"
 
     def spack_prepend(self, name: str, value: str) -> str:
         """Returns the command to prepend a value to an environment variable."""
@@ -152,7 +153,8 @@ class ShellCmdString:
         sep = self.shell_quote(self.separator, self.shell)
         name = self.shell_quote(name)
 
-        return f"{cmd} {name} {value} {sep}\n"
+        terminator = ";\n" if self.shell == "csh" else "\n"
+        return f"{cmd} {name} {value} {sep}{terminator}"
 
     def spack_prune_duplicates(self, name: str) -> str:
         """Returns the command to prune duplicate values from an environment variable."""
@@ -160,7 +162,8 @@ class ShellCmdString:
         sep = self.shell_quote(self.separator, self.shell)
         name = self.shell_quote(name)
 
-        return f"{cmd} {name} {sep}\n"
+        terminator = ";\n" if self.shell == "csh" else "\n"
+        return f"{cmd} {name} {sep}{terminator}"
 
     def spack_remove_first(self, name: str, value: str) -> str:
         """Returns the command to remove the first occurrence of a value
@@ -170,7 +173,8 @@ class ShellCmdString:
         sep = self.shell_quote(self.separator, self.shell)
         name = self.shell_quote(name)
 
-        return f"{cmd} {name} {value} {sep}\n"
+        terminator = ";\n" if self.shell == "csh" else "\n"
+        return f"{cmd} {name} {value} {sep}{terminator}"
 
     def spack_remove_last(self, name: str, value: str) -> str:
         """Returns the command to remove the last occurrence of a value
@@ -180,7 +184,8 @@ class ShellCmdString:
         sep = self.shell_quote(self.separator, self.shell)
         name = self.shell_quote(name)
 
-        return f"{cmd} {name} {value} {sep}\n"
+        terminator = ";\n" if self.shell == "csh" else "\n"
+        return f"{cmd} {name} {value} {sep}{terminator}"
 
     def spack_remove_value(self, name: str, value: str) -> str:
         """Returns the command to remove a value from an environment variable."""
@@ -189,7 +194,8 @@ class ShellCmdString:
         sep = self.shell_quote(self.separator, self.shell)
         name = self.shell_quote(name)
 
-        return f"{cmd} {name} {value} {sep}\n"
+        terminator = ";\n" if self.shell == "csh" else "\n"
+        return f"{cmd} {name} {value} {sep}{terminator}"
 
     def spack_set(self, name: str, value: str) -> str:
         """Returns the command to set an environment variable"""
@@ -197,14 +203,16 @@ class ShellCmdString:
         value = self.shell_quote(value, self.shell)
         name = self.shell_quote(name)
 
-        return f"{cmd} {name} {value}\n"
+        terminator = ";\n" if self.shell == "csh" else "\n"
+        return f"{cmd} {name} {value}{terminator}"
 
     def spack_unset(self, name: str) -> str:
         """Returns the command to unset an environment variable using _spack_env_unset function."""
         cmd = self.shell_fn("_spack_env_unset", self.shell)
         name = self.shell_quote(name)
 
-        return f"{cmd} {name}\n"
+        terminator = ";\n" if self.shell == "csh" else "\n"
+        return f"{cmd} {name}{terminator}"
 
     def set(self, name: str, value: str) -> str:
         """Returns the command to set an environment variable to a value using
