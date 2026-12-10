@@ -201,7 +201,7 @@ def test_shell_modifications_are_properly_escaped(shell):
     "shell, append_expected",
     [
         ("sh", "_spack_env_append FOO path/to/bar :\n"),
-        ("csh", "_spack_env_append FOO path/to/bar :\n"),
+        ("csh", "_spack_env_append FOO path/to/bar :;\n"),
         ("fish", "_spack_env_append FOO path/to/bar :\n"),
         ("pwsh", "_spack_env_append FOO path/to/bar ';'\n"),
         ("bat", '%_spack_env_append% "FOO" "path/to/bar" ";"\n'),
@@ -216,7 +216,7 @@ def test_append_shell_cmd_string(shell, append_expected):
     "shell, prepend_expected",
     [
         ("sh", "_spack_env_prepend FOO path/to/bar :\n"),
-        ("csh", "_spack_env_prepend FOO path/to/bar :\n"),
+        ("csh", "_spack_env_prepend FOO path/to/bar :;\n"),
         ("fish", "_spack_env_prepend FOO path/to/bar :\n"),
         ("pwsh", "_spack_env_prepend FOO path/to/bar ';'\n"),
         ("bat", '%_spack_env_prepend% "FOO" "path/to/bar" ";"\n'),
@@ -231,7 +231,7 @@ def test_prepend_shell_cmd_string(shell, prepend_expected):
     "shell, prune_dups_expected",
     [
         ("sh", "_spack_env_prune_duplicates FOO :\n"),
-        ("csh", "_spack_env_prune_duplicates FOO :\n"),
+        ("csh", "_spack_env_prune_duplicates FOO :;\n"),
         ("fish", "_spack_env_prune_duplicates FOO :\n"),
         ("pwsh", "_spack_env_prune_duplicates FOO ';'\n"),
         ("bat", '%_spack_env_prune_duplicates% "FOO" ";"\n'),
@@ -246,7 +246,7 @@ def test_prune_dups_shell_cmd_string(shell, prune_dups_expected):
     "shell, remove_expected",
     [
         ("sh", "_spack_env_remove_first FOO path/to/bar :\n"),
-        ("csh", "_spack_env_remove_first FOO path/to/bar :\n"),
+        ("csh", "_spack_env_remove_first FOO path/to/bar :;\n"),
         ("fish", "_spack_env_remove_first FOO path/to/bar :\n"),
         ("pwsh", "_spack_env_remove_first FOO path/to/bar ';'\n"),
         ("bat", '%_spack_env_remove_first% "FOO" "path/to/bar" ";"\n'),
@@ -261,7 +261,7 @@ def test_remove_first_shell_cmd_string(shell, remove_expected):
     "shell, remove_expected",
     [
         ("sh", "_spack_env_remove_last FOO path/to/bar :\n"),
-        ("csh", "_spack_env_remove_last FOO path/to/bar :\n"),
+        ("csh", "_spack_env_remove_last FOO path/to/bar :;\n"),
         ("fish", "_spack_env_remove_last FOO path/to/bar :\n"),
         ("pwsh", "_spack_env_remove_last FOO path/to/bar ';'\n"),
         ("bat", '%_spack_env_remove_last% "FOO" "path/to/bar" ";"\n'),
@@ -276,7 +276,7 @@ def test_remove_last_shell_cmd_string(shell, remove_expected):
     "shell, remove_expected",
     [
         ("sh", "_spack_env_remove_value FOO path/to/bar :\n"),
-        ("csh", "_spack_env_remove_value FOO path/to/bar :\n"),
+        ("csh", "_spack_env_remove_value FOO path/to/bar :;\n"),
         ("fish", "_spack_env_remove_value FOO path/to/bar :\n"),
         ("pwsh", "_spack_env_remove_value FOO path/to/bar ';'\n"),
         ("bat", '%_spack_env_remove_value% "FOO" "path/to/bar" ";"\n'),
@@ -321,7 +321,7 @@ def test_unset_shell_cmd_string(shell, unset_expected):
     "shell, set_expected",
     [
         ("sh", "_spack_env_set FOO path/to/bar\n"),
-        ("csh", "_spack_env_set FOO path/to/bar\n"),
+        ("csh", "_spack_env_set FOO path/to/bar;\n"),
         ("fish", "_spack_env_set FOO path/to/bar\n"),
         ("pwsh", "_spack_env_set FOO path/to/bar\n"),
         ("bat", '%_spack_env_set% "FOO" "path/to/bar"\n'),
@@ -336,7 +336,7 @@ def test_spack_set_shell_cmd_string(shell, set_expected):
     "shell, unset_expected",
     [
         ("sh", "_spack_env_unset FOO\n"),
-        ("csh", "_spack_env_unset FOO\n"),
+        ("csh", "_spack_env_unset FOO;\n"),
         ("fish", "_spack_env_unset FOO\n"),
         ("pwsh", "_spack_env_unset FOO\n"),
         ("bat", '%_spack_env_unset% "FOO"\n'),
@@ -370,8 +370,8 @@ def test_alias_shell_cmd_string(shell, alias):
         ),
         (
             "csh",
-            "_spack_env_append FOO 'path/with/$dollarsign' :\n",
-            "_spack_env_append FOO 'path/with/ space' :\n",
+            "_spack_env_append FOO 'path/with/$dollarsign' :;\n",
+            "_spack_env_append FOO 'path/with/ space' :;\n",
         ),
         (
             "fish",
