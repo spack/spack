@@ -481,6 +481,9 @@ class BaseConfiguration:
         self._core_compilers: Optional[List[spack.spec.Spec]] = None
         if self.hierarchical:
             candidates = collections.defaultdict(list)
+            # Note: do not use COMPILER_WRAPPER_LANGUAGES here: module hierarchies
+            # are typically organized based on traditional languages vs. what
+            # spack cares about as a language
             language_virtuals = ("c", "cxx", "fortran")
 
             for node in spec.traverse(deptype=("link", "run")):
