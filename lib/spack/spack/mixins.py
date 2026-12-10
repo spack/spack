@@ -7,6 +7,7 @@
 import os
 from typing import Optional
 
+import spack.languages
 import spack.phase_callbacks
 import spack.util.filesystem
 
@@ -61,15 +62,14 @@ def filter_compiler_wrappers(
         x = spack.util.filesystem.FileFilter(*abs_files)
 
         compiler_vars = []
-        if "c" in pkg.spec:
-            compiler_vars.append(("CC", pkg.spec["c"].package.cc))
-
-        if "cxx" in pkg.spec:
-            compiler_vars.append(("CXX", pkg.spec["cxx"].package.cxx))
-
-        if "fortran" in pkg.spec:
-            compiler_vars.append(("FC", pkg.spec["fortran"].package.fortran))
-            compiler_vars.append(("F77", pkg.spec["fortran"].package.fortran))
+        for env_var, wrapper_attrs in spack.languages.wrapper_vars.items():
+            if wrapper_attrs.lang in pkg.spec:
+                compiler_vars.append(
+                    (
+                        env_var,
+                        getattr(pkg.spec[wrapper_attrs.lang].package, wrapper_attrs.compiler_attr),
+                    )
+                )
 
         # Some paths to the compiler wrappers might be substrings of the others.
         # For example:
@@ -101,7 +101,7 @@ def filter_compiler_wrappers(
             )
 
         # Remove this linking flag if present (it turns RPATH into RUNPATH)
-        for compiler_lang in ("c", "cxx", "fortran"):
+        for compiler_lang in spack.languages.COMPILER_WRAPPER_LANGUAGES:
             if compiler_lang not in pkg.spec:
                 continue
             compiler_pkg = pkg.spec[compiler_lang].package
