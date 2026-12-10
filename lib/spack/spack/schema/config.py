@@ -45,8 +45,7 @@ properties: Dict[str, Any] = {
                             },
                             "bind": {
                                 "type": "boolean",
-                                "description": "Embed absolute paths of dependent libraries "
-                                "directly in ELF binaries (experimental)",
+                                "description": "Deprecated, has no effect",
                             },
                             "missing_library_policy": {
                                 "enum": ["error", "warn", "ignore"],
@@ -54,6 +53,14 @@ properties: Dict[str, Any] = {
                                 "installation",
                             },
                         },
+                        "deprecatedProperties": [
+                            {
+                                "names": ["bind"],
+                                "message": "config:shared_linking:bind is deprecated in Spack "
+                                "v1.3 and has no effect",
+                                "error": False,
+                            }
+                        ],
                     },
                 ],
             },
@@ -74,6 +81,39 @@ properties: Dict[str, Any] = {
                     },
                     **spack.schema.projections.ref_properties,
                 },
+            },
+            "locations": {
+                "type": "object",
+                "description": "Roots for Spack's user-level data. Used by "
+                "$data_home/$state_home/$cache_home substitutions. Each is a list of "
+                "candidates; the first whose variables all resolve is used "
+                "(see etc/spack/defaults/base/config.yaml).",
+                "properties": {
+                    "data": {
+                        "oneOf": [
+                            {"type": "string"},
+                            {"type": "array", "items": {"type": "string"}},
+                        ]
+                    },
+                    "cache": {
+                        "oneOf": [
+                            {"type": "string"},
+                            {"type": "array", "items": {"type": "string"}},
+                        ]
+                    },
+                    "state": {
+                        "oneOf": [
+                            {"type": "string"},
+                            {"type": "array", "items": {"type": "string"}},
+                        ]
+                    },
+                },
+                "additionalProperties": False,
+            },
+            "gpg_path": {"type": "string", "description": "Directory holding Spack's gpg keyring"},
+            "gpg_keys_path": {
+                "type": "string",
+                "description": "Directory of pre-imported public keys",
             },
             "install_hash_length": {
                 "type": "integer",
@@ -289,6 +329,6 @@ def update(data: dict) -> bool:
     if isinstance(shared_linking, str):
         # deprecated short-form shared_linking: rpath/runpath
         # add value as `type` in updated shared_linking
-        data["shared_linking"] = {"type": shared_linking, "bind": False}
+        data["shared_linking"] = {"type": shared_linking}
         changed = True
     return changed

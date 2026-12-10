@@ -92,6 +92,13 @@
             "flags": "-march={name} -mtune=generic"
           }
         ],
+        "llvm-amdgpu": [
+          {
+            "versions": ":",
+            "name": "x86-64",
+            "flags": "-march={name} -mtune=generic"
+          }
+        ],
         "intel": [
           {
             "versions": ":",
@@ -160,6 +167,13 @@
         "aocc": [
           {
             "versions": "2.2:",
+            "name": "x86-64-v2",
+            "flags": "-march={name} -mtune=generic"
+          }
+        ],
+        "llvm-amdgpu": [
+          {
+            "versions": "4.1:",
             "name": "x86-64-v2",
             "flags": "-march={name} -mtune=generic"
           }
@@ -241,6 +255,13 @@
         "aocc": [
           {
             "versions": "2.2:",
+            "name": "x86-64-v3",
+            "flags": "-march={name} -mtune=generic"
+          }
+        ],
+        "llvm-amdgpu": [
+          {
+            "versions": "4.1:",
             "name": "x86-64-v3",
             "flags": "-march={name} -mtune=generic"
           }
@@ -344,6 +365,13 @@
             "flags": "-march={name} -mtune=generic"
           }
         ],
+        "llvm-amdgpu": [
+          {
+            "versions": "4.1:",
+            "name": "x86-64-v4",
+            "flags": "-march={name} -mtune=generic"
+          }
+        ],
         "apple-clang": [
           {
             "versions": "8.0:",
@@ -405,6 +433,12 @@
             "flags": "-march={name} -mtune={name}"
           }
         ],
+        "llvm-amdgpu": [
+          {
+            "versions": "5.7:",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
         "aocc": [
           {
             "versions": "2.2:",
@@ -459,6 +493,12 @@
         "clang": [
           {
             "versions": "3.9:",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
+        "llvm-amdgpu": [
+          {
+            "versions": "5.7:",
             "flags": "-march={name} -mtune={name}"
           }
         ],
@@ -530,6 +570,12 @@
             "flags": "-march={name} -mtune={name}"
           }
         ],
+        "llvm-amdgpu": [
+          {
+            "versions": "5.7:",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
         "aocc": [
           {
             "versions": "2.2:",
@@ -594,6 +640,12 @@
         "clang": [
           {
             "versions": "3.9:",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
+        "llvm-amdgpu": [
+          {
+            "versions": "5.7:",
             "flags": "-march={name} -mtune={name}"
           }
         ],
@@ -667,6 +719,12 @@
         "clang": [
           {
             "versions": "3.9:",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
+        "llvm-amdgpu": [
+          {
+            "versions": "5.7:",
             "flags": "-march={name} -mtune={name}"
           }
         ],
@@ -749,6 +807,12 @@
         "clang": [
           {
             "versions": "3.9:",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
+        "llvm-amdgpu": [
+          {
+            "versions": "5.7:",
             "flags": "-march={name} -mtune={name}"
           }
         ],
@@ -842,6 +906,12 @@
             "flags": "-march={name} -mtune={name}"
           }
         ],
+        "llvm-amdgpu": [
+          {
+            "versions": "5.7:",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
         "aocc": [
           {
             "versions": "2.2:",
@@ -928,6 +998,12 @@
             "flags": "-march={name} -mtune={name}"
           }
         ],
+        "llvm-amdgpu": [
+          {
+            "versions": "5.7:",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
         "aocc": [
           {
             "versions": "2.2:",
@@ -1010,6 +1086,12 @@
         "clang": [
           {
             "versions": "3.9:",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
+        "llvm-amdgpu": [
+          {
+            "versions": "5.7:",
             "flags": "-march={name} -mtune={name}"
           }
         ],
@@ -1102,6 +1184,13 @@
             "flags": "-march={name} -mtune={name}"
           }
         ],
+        "llvm-amdgpu": [
+          {
+            "versions": "5.7:",
+            "name": "knl",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
         "aocc": [
           {
             "versions": "2.2:",
@@ -1189,6 +1278,13 @@
         "clang": [
           {
             "versions": "3.9:",
+            "name": "skylake-avx512",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
+        "llvm-amdgpu": [
+          {
+            "versions": "5.7:",
             "name": "skylake-avx512",
             "flags": "-march={name} -mtune={name}"
           }
@@ -1291,6 +1387,12 @@
             "flags": "-march={name} -mtune={name}"
           }
         ],
+        "llvm-amdgpu": [
+          {
+            "versions": "5.7:",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
         "aocc": [
           {
             "versions": "2.2:",
@@ -1380,6 +1482,12 @@
         "clang": [
           {
             "versions": "8.0:",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
+        "llvm-amdgpu": [
+          {
+            "versions": "5.7:",
             "flags": "-march={name} -mtune={name}"
           }
         ],
@@ -1490,6 +1598,13 @@
           },
           {
             "versions": "6.0:6.9",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
+        "llvm-amdgpu": [
+          {
+            "versions": "5.7:",
+            "name": "icelake-client",
             "flags": "-march={name} -mtune={name}"
           }
         ],
@@ -1614,6 +1729,12 @@
             "flags": "-march={name} -mtune={name}"
           }
         ],
+        "llvm-amdgpu": [
+          {
+            "versions": "5.7:",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
         "intel": [
           {
             "versions": "2021.2:",
@@ -1690,6 +1811,12 @@
             "versions": "12.0:",
             "flags": "-march={name} -mtune={name}"
           }
+        ],
+        "llvm-amdgpu": [
+          {
+            "versions": "5.7:",
+            "flags": "-march={name} -mtune={name}"
+          }
         ]
       }
     },
@@ -1751,6 +1878,12 @@
         "clang": [
           {
             "versions": "18.0:",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
+        "llvm-amdgpu": [
+          {
+            "versions": "6.2:",
             "flags": "-march={name} -mtune={name}"
           }
         ]
@@ -1822,6 +1955,13 @@
             "name": "arrowlake-s",
             "flags": "-march={name} -mtune={name}"
           }
+        ],
+        "llvm-amdgpu": [
+          {
+            "versions": "6.2:",
+            "name": "arrowlake-s",
+            "flags": "-march={name} -mtune={name}"
+          }
         ]
       }
     },
@@ -1851,6 +1991,13 @@
         "clang": [
           {
             "versions": "3.9:",
+            "name": "amdfam10",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
+        "llvm-amdgpu": [
+          {
+            "versions": "5.7:",
             "name": "amdfam10",
             "flags": "-march={name} -mtune={name}"
           }
@@ -1922,6 +2069,13 @@
         "clang": [
           {
             "versions": "3.9:",
+            "name": "bdver1",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
+        "llvm-amdgpu": [
+          {
+            "versions": "5.7:",
             "name": "bdver1",
             "flags": "-march={name} -mtune={name}"
           }
@@ -2006,6 +2160,13 @@
             "flags": "-march={name} -mtune={name}"
           }
         ],
+        "llvm-amdgpu": [
+          {
+            "versions": "5.7:",
+            "name": "bdver2",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
         "aocc": [
           {
             "versions": "2.2:",
@@ -2083,6 +2244,13 @@
         "clang": [
           {
             "versions": "3.9:",
+            "name": "bdver3",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
+        "llvm-amdgpu": [
+          {
+            "versions": "5.7:",
             "name": "bdver3",
             "flags": "-march={name} -mtune={name}"
           }
@@ -2169,6 +2337,13 @@
         "clang": [
           {
             "versions": "3.9:",
+            "name": "bdver4",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
+        "llvm-amdgpu": [
+          {
+            "versions": "5.7:",
             "name": "bdver4",
             "flags": "-march={name} -mtune={name}"
           }
@@ -2270,6 +2445,13 @@
             "flags": "-march={name} -mtune={name}"
           }
         ],
+        "llvm-amdgpu": [
+          {
+            "versions": ":",
+            "name": "znver1",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
         "intel": [
           {
             "versions": "16.0:",
@@ -2355,6 +2537,13 @@
         "aocc": [
           {
             "versions": "2.2:",
+            "name": "znver2",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
+        "llvm-amdgpu": [
+          {
+            "versions": ":",
             "name": "znver2",
             "flags": "-march={name} -mtune={name}"
           }
@@ -2447,6 +2636,13 @@
         "aocc": [
           {
             "versions": "3.0:",
+            "name": "znver3",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
+        "llvm-amdgpu": [
+          {
+            "versions": "4.1:",
             "name": "znver3",
             "flags": "-march={name} -mtune={name}"
           }
@@ -2574,6 +2770,13 @@
             "flags": "-march={name} -mtune={name}"
           }
         ],
+        "llvm-amdgpu": [
+          {
+            "versions": "6.2:",
+            "name": "znver4",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
         "nvhpc": [
           {
             "versions": "21.11:23.8",
@@ -2666,6 +2869,13 @@
             "name": "znver5",
             "flags": "-march={name} -mtune={name}"
           }
+        ],
+        "llvm-amdgpu": [
+          {
+            "versions": "7.2:",
+            "name": "znver5",
+            "flags": "-march={name} -mtune={name}"
+          }
         ]
       }
     },
@@ -2745,6 +2955,13 @@
         "clang": [
           {
             "versions": "23.1:",
+            "name": "znver6",
+            "flags": "-march={name} -mtune={name}"
+          }
+        ],
+        "llvm-amdgpu": [
+          {
+            "versions": "10.1:",
             "name": "znver6",
             "flags": "-march={name} -mtune={name}"
           }
@@ -4068,10 +4285,93 @@
       },
       "cpupart": "0xac4"
     },
-    "neoverse_v3ae": {
+    "neoverse_v3": {
       "from": [
         "neoverse_v2",
+        "neoverse_n2",
         "armv9.2a"
+      ],
+      "vendor": "ARM",
+      "features": [
+        "aes",
+        "afp",
+        "asimd",
+        "asimddp",
+        "asimdfhm",
+        "asimdhp",
+        "asimdrdm",
+        "atomics",
+        "bf16",
+        "bti",
+        "cpuid",
+        "crc32",
+        "dcpodp",
+        "dcpop",
+        "dgh",
+        "dit",
+        "ecv",
+        "evtstrm",
+        "fcma",
+        "flagm",
+        "flagm2",
+        "fp",
+        "fphp",
+        "frint",
+        "i8mm",
+        "ilrcpc",
+        "jscvt",
+        "lrcpc",
+        "paca",
+        "pacg",
+        "pmull",
+        "sb",
+        "sha1",
+        "sha2",
+        "sha3",
+        "sha512",
+        "sve",
+        "sve2",
+        "sveaes",
+        "svebf16",
+        "svebitperm",
+        "svei8mm",
+        "svepmull",
+        "svesha3",
+        "uscat",
+        "wfxt"
+      ],
+      "compilers": {
+        "gcc": [
+          {
+            "versions": "14.3:",
+            "flags": "-mcpu=neoverse-v3"
+          }
+        ],
+        "clang": [
+          {
+            "versions": "19.0:",
+            "flags": "-mcpu=neoverse-v3"
+          }
+        ],
+        "arm": [
+          {
+            "versions": "24.10:",
+            "flags": "-mcpu=neoverse-v3"
+          }
+        ],
+        "nvhpc": [
+          {
+            "versions": "26.9:",
+            "name": "neoverse-v3",
+            "flags": "-tp {name}"
+          }
+        ]
+      },
+      "cpupart": "0xd84"
+    },
+    "neoverse_v3ae": {
+      "from": [
+        "neoverse_v3"
       ],
       "vendor": "ARM",
       "features": [
@@ -4128,7 +4428,7 @@
       "compilers": {
         "gcc": [
           {
-            "versions": "15.0:",
+            "versions": "14.3:",
             "flags": "-mcpu=neoverse-v3ae"
           }
         ],
@@ -4136,6 +4436,19 @@
           {
             "versions": "19.0:",
             "flags": "-mcpu=neoverse-v3ae"
+          }
+        ],
+        "arm": [
+          {
+            "versions": "24.10:",
+            "flags": "-mcpu=neoverse-v3ae"
+          }
+        ],
+        "nvhpc": [
+          {
+            "versions": "26.5:",
+            "name": "neoverse-v3ae",
+            "flags": "-tp {name}"
           }
         ]
       },
@@ -4291,7 +4604,7 @@
         ],
         "clang": [
           {
-            "versions": "9.0:12.0",
+            "versions": "9.0:12.99",
             "flags": "-march=armv8.4-a"
           },
           {
@@ -4369,11 +4682,11 @@
         ],
         "clang": [
           {
-            "versions": "9.0:12.0",
+            "versions": "9.0:12.99",
             "flags": "-march=armv8.5-a"
           },
           {
-            "versions": "13.0:",
+            "versions": "13.0:15.99",
             "flags": "-mcpu=apple-m1"
           },
           {
@@ -4387,7 +4700,7 @@
             "flags": "-march=armv8.5-a"
           },
           {
-            "versions": "13.0:14.0.2",
+            "versions": "13.0:14.0.1",
             "flags": "-mcpu=apple-m1"
           },
           {
@@ -4455,11 +4768,11 @@
         ],
         "clang": [
           {
-            "versions": "9.0:12.0",
+            "versions": "9.0:12.99",
             "flags": "-march=armv8.5-a"
           },
           {
-            "versions": "13.0:",
+            "versions": "13.0:15.99",
             "flags": "-mcpu=apple-m1"
           },
           {
@@ -4473,11 +4786,11 @@
             "flags": "-march=armv8.5-a"
           },
           {
-            "versions": "13.0:14.0.2",
+            "versions": "13.0:14.0.1",
             "flags": "-mcpu=apple-m1"
           },
           {
-            "versions": "14.0.2:15",
+            "versions": "14.0.2:15.99",
             "flags": "-mcpu=apple-m2"
           },
           {
@@ -4538,20 +4851,20 @@
         "gcc": [
           {
             "versions": "14.1:",
-            "flags": "-march=armv9.2-a+sme2 -fno-tree-vectorize -fno-tree-slp-vectorize -mtune=generic"
+            "flags": "-march=armv9.2-a+nosve -mtune=generic"
           }
         ],
         "clang": [
           {
-            "versions": "9.0:12.0",
+            "versions": "9.0:12.99",
             "flags": "-march=armv8.5-a"
           },
           {
-            "versions": "13.0:",
+            "versions": "13.0:15.99",
             "flags": "-mcpu=apple-m1"
           },
           {
-            "versions": "16.0:18",
+            "versions": "16.0:18.99",
             "flags": "-mcpu=apple-m3"
           },
           {
@@ -4565,20 +4878,131 @@
             "flags": "-march=armv8.5-a"
           },
           {
-            "versions": "13.0:14.0.2",
+            "versions": "13.0:14.0.1",
             "flags": "-mcpu=apple-m1"
           },
           {
-            "versions": "14.0.2:15",
+            "versions": "14.0.2:15.99",
             "flags": "-mcpu=apple-m2"
           },
           {
-            "versions": "16:",
+            "versions": "16:16.99",
             "flags": "-mcpu=apple-m3"
           },
           {
             "versions": "17:",
             "flags": "-mcpu=apple-m4"
+          }
+        ]
+      },
+      "cpupart": "Unknown"
+    },
+    "m5": {
+      "from": [
+        "m4",
+        "armv8.6a"
+      ],
+      "vendor": "Apple",
+      "features": [
+        "fp",
+        "asimd",
+        "evtstrm",
+        "aes",
+        "pmull",
+        "sha1",
+        "sha2",
+        "crc32",
+        "atomics",
+        "fphp",
+        "asimdhp",
+        "cpuid",
+        "asimdrdm",
+        "jscvt",
+        "fcma",
+        "lrcpc",
+        "dcpop",
+        "sha3",
+        "asimddp",
+        "sha512",
+        "asimdfhm",
+        "dit",
+        "uscat",
+        "ilrcpc",
+        "flagm",
+        "ssbs",
+        "sb",
+        "paca",
+        "pacg",
+        "dcpodp",
+        "flagm2",
+        "frint",
+        "ecv",
+        "bf16",
+        "i8mm",
+        "bti",
+        "sme",
+        "sme2",
+        "mte",
+        "cssc",
+        "hbc",
+        "sme2p1",
+        "smeb16b16",
+        "smef16f16",
+        "sveb16b16"
+      ],
+      "compilers": {
+        "gcc": [
+          {
+            "versions": "14.1:",
+            "flags": "-march=armv9.2-a+nosve -mtune=generic"
+          }
+        ],
+        "clang": [
+          {
+            "versions": "9.0:12.99",
+            "flags": "-march=armv8.5-a"
+          },
+          {
+            "versions": "13.0:15.99",
+            "flags": "-mcpu=apple-m1"
+          },
+          {
+            "versions": "16.0:18.99",
+            "flags": "-mcpu=apple-m3"
+          },
+          {
+            "versions": "19:21.99",
+            "flags": "-mcpu=apple-m4"
+          },
+          {
+            "versions": "22:",
+            "flags": "-mcpu=apple-m5"
+          }
+        ],
+        "apple-clang": [
+          {
+            "versions": "11.0:12.5",
+            "flags": "-march=armv8.5-a"
+          },
+          {
+            "versions": "13.0:14.0.1",
+            "flags": "-mcpu=apple-m1"
+          },
+          {
+            "versions": "14.0.2:15.99",
+            "flags": "-mcpu=apple-m2"
+          },
+          {
+            "versions": "16:16.99",
+            "flags": "-mcpu=apple-m3"
+          },
+          {
+            "versions": "17:20.99",
+            "flags": "-mcpu=apple-m4"
+          },
+          {
+            "versions": "21:",
+            "flags": "-mcpu=apple-m5"
           }
         ]
       },

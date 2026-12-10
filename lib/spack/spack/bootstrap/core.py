@@ -17,7 +17,7 @@ because of the following reasons:
    have binaries readily available, but is also not compatible with the working of environments
    (they don't have fallback procedures).
 3. Among the binaries we have clingo, so we can't concretize that with clingo :-)
-4. clingo, GnuPG and patchelf binaries need to be verified by sha256 sum (all the other binaries
+4. clingo and GnuPG binaries need to be verified by sha256 sum (all the other binaries
    we might add on top of that in principle can be verified with GPG signatures).
 """
 
@@ -45,7 +45,6 @@ import spack.util.executable
 import spack.util.gpg
 import spack.util.spack_yaml
 import spack.util.url
-import spack.version
 from spack.util import tty
 from spack.util.lang import GroupedExceptionHandler
 
@@ -507,49 +506,6 @@ def ensure_gpg_in_path_or_raise() -> spack.util.executable.Executable:
     )
 
 
-def patchelf_root_spec() -> str:
-    """Return the root spec used to bootstrap patchelf"""
-    # 0.13.1 is the last version not to require C++17.
-    return _root_spec("patchelf@0.13.1:")
-
-
-def verify_patchelf(patchelf: "spack.util.executable.Executable") -> bool:
-    """Older patchelf versions can produce broken binaries, so we
-    verify the version here.
-
-    Arguments:
-
-        patchelf: patchelf executable
-    """
-    out = patchelf("--version", output=str, error=os.devnull, fail_on_error=False).strip()
-    if patchelf.returncode != 0:
-        return False
-    parts = out.split(" ")
-    if len(parts) < 2:
-        return False
-    try:
-        version = spack.version.Version(parts[1])
-    except ValueError:
-        return False
-    return version >= spack.version.Version("0.13.1")
-
-
-def ensure_patchelf_in_path_or_raise() -> spack.util.executable.Executable:
-    """Ensure patchelf is in the PATH or raise."""
-    # If the latest patchelf cannot be provided, e.g. because the compiler doesn't
-    # support C++17, retry with the newest version that does not require it.
-    try:
-        return ensure_executables_in_path_or_raise(
-            executables=["patchelf"], abstract_spec=patchelf_root_spec(), cmd_check=verify_patchelf
-        )
-    except RuntimeError:
-        return ensure_executables_in_path_or_raise(
-            executables=["patchelf"],
-            abstract_spec=_root_spec("patchelf@0.13.1:0.13"),
-            cmd_check=verify_patchelf,
-        )
-
-
 def ensure_winsdk_external_or_raise() -> None:
     """Ensure the Windows SDK + WGL are available on system
     If both of these package are found, the Spack user or bootstrap
@@ -588,15 +544,13 @@ def ensure_winsdk_external_or_raise() -> None:
 
 def ensure_core_dependencies() -> None:
     """Ensure the presence of all the core dependencies."""
-    if sys.platform.lower() == "linux":
-        ensure_patchelf_in_path_or_raise()
     ensure_gpg_in_path_or_raise()
     ensure_clingo_importable_or_raise()
 
 
 def all_core_root_specs() -> List[str]:
     """Return a list of all the core root specs that may be used to bootstrap Spack"""
-    return [clingo_root_spec(), gnupg_root_spec(), patchelf_root_spec()]
+    return [clingo_root_spec(), gnupg_root_spec()]
 
 
 def bootstrapping_sources(scope: Optional[str] = None):

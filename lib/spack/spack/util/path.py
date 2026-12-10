@@ -30,6 +30,19 @@ class Path:
     platform_path: int = windows if sys.platform == "win32" else unix
 
 
+def replace_prefix(path: str, prefix: str, variable: str) -> str:
+    """Replace ``prefix`` at the start of ``path`` with ``variable`` (e.g., ``$spack``).
+
+    Returns the absolute ``path`` as-is if it isn't ``prefix`` or inside it.
+    """
+    path = os.path.abspath(path)
+    if path == prefix:
+        return variable
+    if path.startswith(prefix + os.sep):
+        return os.path.join(variable, os.path.relpath(path, prefix))
+    return path
+
+
 def format_os_path(path: str, mode: int = Path.unix) -> str:
     """Formats the input path to use consistent, platform specific separators.
 

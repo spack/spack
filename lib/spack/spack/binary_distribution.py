@@ -13,7 +13,6 @@ import io
 import itertools
 import json
 import os
-import pathlib
 import re
 import shutil
 import sys
@@ -26,7 +25,6 @@ import urllib.parse
 import urllib.request
 import warnings
 from collections import defaultdict
-from contextlib import closing
 from typing import (
     IO,
     Any,
@@ -39,6 +37,7 @@ from typing import (
     Mapping,
     NamedTuple,
     Optional,
+    Sequence,
     Set,
     Tuple,
     Union,
@@ -114,6 +113,7 @@ from .url_buildcache import (
     get_valid_spec_file,
     validate_checksum,
 )
+from .vendor import untar
 from .vendor.jsonschema.exceptions import ValidationError
 from .vendor.typing_extensions import TypedDict
 
@@ -1218,8 +1218,17 @@ class Uploader:
     ) -> Tuple[List[spack.spec.Spec], List[Tuple[spack.spec.Spec, BaseException]]]:
         raise NotImplementedError
 
-    def tag(self, tag: str, roots: List[spack.spec.Spec]):
-        """Make a list of selected specs together available under the given tag"""
+    def tag(
+        self,
+        tag: str,
+        roots: List[spack.spec.Spec],
+        *,
+        env_view_root: Optional[str] = None,
+        env_modifications: Optional[spack.util.environment.EnvironmentModifications] = None,
+    ):
+        """Make a list of selected specs together available under the given tag. If
+        ``env_view_root`` is given, the environment view at that path is added as a layer on top,
+        and ``env_modifications`` are used for the image's environment variables."""
         pass
 
 
@@ -1256,7 +1265,14 @@ class OCIUploader(Uploader):
 
         return skipped, upload_errors
 
-    def tag(self, tag: str, roots: List[spack.spec.Spec]):
+    def tag(
+        self,
+        tag: str,
+        roots: List[spack.spec.Spec],
+        *,
+        env_view_root: Optional[str] = None,
+        env_modifications: Optional[spack.util.environment.EnvironmentModifications] = None,
+    ):
         tagged_image = self.target_image.with_tag(tag)
 
         # _push_oci may not populate self._base_images if binaries were already in the registry
@@ -1267,8 +1283,23 @@ class OCIUploader(Uploader):
                 spec=spec,
                 base_image_cache=self._base_images,
             )
+
+        extra_layers = (
+            [_oci_push_env_view_blob(tagged_image, env_view_root, self.tmpdir)]
+            if env_view_root
+            else []
+        )
+
         _oci_put_manifest(
-            self._base_images, self._checksums, tagged_image, self.tmpdir, None, None, *roots
+            self._base_images,
+            self._checksums,
+            tagged_image,
+            self.tmpdir,
+            None,
+            None,
+            *roots,
+            extra_layers=extra_layers,
+            env_modifications=env_modifications,
         )
 
         tty.info(f"Tagged {tagged_image}")
@@ -1501,6 +1532,28 @@ def _oci_push_pkg_blob(
     return blob, elapsed
 
 
+def _oci_push_env_view_blob(
+    image_ref: ImageReference, view_root: str, tmpdir: str
+) -> spack.oci.oci.Blob:
+    """Push an environment view as a layer to the registry and return the blob info. The view
+    ends up in the image at the same path as on the host, like the packages it links to."""
+    filename = os.path.join(tmpdir, "env-view.tar.gz")
+
+    with spack.util.archive.gzip_compressed_tarfile(filename) as (tar, gz_checksum, tar_checksum):
+        spack.util.archive.reproducible_tarfile_from_prefix(
+            tar, view_root, include_parent_directories=True
+        )
+
+    blob = spack.oci.oci.Blob(
+        Digest.from_sha256(gz_checksum.hexdigest()),
+        Digest.from_sha256(tar_checksum.hexdigest()),
+        os.path.getsize(filename),
+    )
+    upload_blob_with_retry(image_ref, file=filename, digest=blob.compressed_digest)
+    os.unlink(filename)
+    return blob
+
+
 def _oci_retrieve_env_dict_from_config(config: dict) -> dict:
     """Retrieve the environment variables from the image config file.
     Sets a default value for PATH if it is not present.
@@ -1534,7 +1587,13 @@ def _oci_put_manifest(
     extra_config: Optional[dict],
     annotations: Optional[dict],
     *specs: spack.spec.Spec,
+    extra_layers: Sequence[spack.oci.oci.Blob] = (),
+    env_modifications: Optional[spack.util.environment.EnvironmentModifications] = None,
 ):
+    """Upload the config and manifest of an image that consists of the base image, a layer for
+    each of the specs and their runtime dependencies, and ``extra_layers`` on top. The image's
+    environment variables are set from ``env_modifications`` if given, and otherwise from the
+    run environment of the specs."""
     architecture = _oci_archspec_to_gooarch(specs[0])
 
     expected_blobs: List[spack.spec.Spec] = [
@@ -1556,18 +1615,20 @@ def _oci_put_manifest(
         base_manifest_mediaType == "application/vnd.docker.distribution.manifest.v2+json"
     )
 
-    spack.user_environment.environment_modifications_for_specs(*specs).apply_modifications(env)
+    if env_modifications is None:
+        env_modifications = spack.user_environment.environment_modifications_for_specs(*specs)
+    env_modifications.apply_modifications(env)
 
     # Create an oci.image.config file
     config = copy.deepcopy(base_config)
 
+    # If a layer for a dependency has gone missing (due to removed manifest in the registry, a
+    # failed push, or a local forced uninstall), we cannot create a runnable container image.
+    blobs = [checksums[s.dag_hash()] for s in expected_blobs if s.dag_hash() in checksums]
+    blobs.extend(extra_layers)
+
     # Add the diff ids of the blobs
-    for s in expected_blobs:
-        # If a layer for a dependency has gone missing (due to removed manifest in the registry, a
-        # failed push, or a local forced uninstall), we cannot create a runnable container image.
-        checksum = checksums.get(s.dag_hash())
-        if checksum:
-            config["rootfs"]["diff_ids"].append(str(checksum.uncompressed_digest))
+    config["rootfs"]["diff_ids"].extend(str(blob.uncompressed_digest) for blob in blobs)
 
     # Set the environment variables
     config["config"]["Env"] = [f"{k}={v}" for k, v in env.items()]
@@ -1591,6 +1652,12 @@ def _oci_put_manifest(
     # Upload the config file
     upload_blob_with_retry(image_ref, file=config_file, digest=config_file_checksum)
 
+    layer_media_type = (
+        "application/vnd.docker.image.rootfs.diff.tar.gzip"
+        if use_docker_format
+        else "application/vnd.oci.image.layer.v1.tar+gzip"
+    )
+
     manifest = {
         "mediaType": base_manifest_mediaType,
         "schemaVersion": 2,
@@ -1603,16 +1670,11 @@ def _oci_put_manifest(
             *(layer for layer in base_manifest["layers"]),
             *(
                 {
-                    "mediaType": (
-                        "application/vnd.docker.image.rootfs.diff.tar.gzip"
-                        if use_docker_format
-                        else "application/vnd.oci.image.layer.v1.tar+gzip"
-                    ),
-                    "digest": str(checksums[s.dag_hash()].compressed_digest),
-                    "size": checksums[s.dag_hash()].size,
+                    "mediaType": layer_media_type,
+                    "digest": str(blob.compressed_digest),
+                    "size": blob.size,
                 }
-                for s in expected_blobs
-                if s.dag_hash() in checksums
+                for blob in blobs
             ),
         ],
     }
@@ -2300,38 +2362,13 @@ def relocate_package(spec: spack.spec.Spec) -> None:
             os.unlink(install_manifest)
 
 
-def _tar_strip_component(tar: tarfile.TarFile, prefix: str):
-    """Yield all members of tarfile that start with given prefix, and strip that prefix (including
-    symlinks)"""
-    # Including trailing /, otherwise we end up with absolute paths.
-    regex = re.compile(re.escape(prefix) + "/*")
-
-    # Only yield members in the package prefix.
-    # Note: when a tarfile is created, relative in-prefix symlinks are
-    # expanded to matching member names of tarfile entries. So, we have
-    # to ensure that those are updated too.
-    # Absolute symlinks are copied verbatim -- relocation should take care of
-    # them.
-    for m in tar.getmembers():
-        result = regex.match(m.name)
-        if not result:
-            continue
-        m.name = m.name[result.end() :]
-        if m.linkname:
-            result = regex.match(m.linkname)
-            if result:
-                m.linkname = m.linkname[result.end() :]
-        yield m
-
-
 def extract_buildcache_tarball(tarfile_path: str, destination: str) -> None:
-    with closing(tarfile.open(tarfile_path, "r")) as tar:
-        # For consistent behavior across all supported Python versions
-        tar.extraction_filter = lambda member, path: member
-        # Remove common prefix from tarball entries and directly extract them to the install dir.
-        tar.extractall(
-            path=destination, members=_tar_strip_component(tar, prefix=_ensure_common_prefix(tar))
-        )
+    """Extract the package prefix in a build cache tarball into destination. The prefix is the
+    parent of the shallowest .spack dir, since tarballs contain the full prefix at build time."""
+    # keep mtime=0 as build cache tarballs are created; untar does not parse tar member mtimes
+    untar.extract(tarfile_path, destination, root_marker=".spack", mtime=0)
+    if not os.path.isfile(buildinfo_file_name(destination)):
+        raise ValueError("Tarball is not a Spack package, missing binary_distribution file")
 
 
 def extract_tarball(spec, tarball_stage: spack.stage.Stage, force=False, timer=timer.NULL_TIMER):
@@ -2372,50 +2409,6 @@ def extract_tarball(spec, tarball_stage: spack.stage.Stage, force=False, timer=t
         tarball_stage.destroy()
 
     timer.stop("relocate")
-
-
-def _ensure_common_prefix(tar: tarfile.TarFile) -> str:
-    # Find the lowest `binary_distribution` file (hard-coded forward slash is on purpose).
-    binary_distribution = min(
-        (
-            e.name
-            for e in tar.getmembers()
-            if e.isfile() and e.name.endswith(".spack/binary_distribution")
-        ),
-        key=len,
-        default=None,
-    )
-
-    if binary_distribution is None:
-        raise ValueError("Tarball is not a Spack package, missing binary_distribution file")
-
-    pkg_path = pathlib.PurePosixPath(binary_distribution).parent.parent
-
-    # Even the most ancient Spack version has required to list the dir of the package itself, so
-    # guard against broken tarballs where `path.parent.parent` is empty.
-    if pkg_path == pathlib.PurePosixPath():
-        raise ValueError("Invalid tarball, missing package prefix dir")
-
-    pkg_prefix = str(pkg_path)
-
-    # Ensure all tar entries are in the pkg_prefix dir, and if they're not, they should be parent
-    # dirs of it.
-    has_prefix = False
-    for member in tar.getmembers():
-        stripped = member.name.rstrip("/")
-        if not (
-            stripped.startswith(pkg_prefix) or member.isdir() and pkg_prefix.startswith(stripped)
-        ):
-            raise ValueError(f"Tarball contains file {stripped} outside of prefix {pkg_prefix}")
-        if member.isdir() and stripped == pkg_prefix:
-            has_prefix = True
-
-    # This is technically not required, but let's be defensive about the existence of the package
-    # prefix dir.
-    if not has_prefix:
-        raise ValueError(f"Tarball does not contain a common prefix {pkg_prefix}")
-
-    return pkg_prefix
 
 
 def install_root_node(
@@ -2484,7 +2477,7 @@ def try_direct_fetch(spec: spack.spec.Spec) -> List[MirrorMetadata]:
         for layout_version in mirror.supported_layout_versions:
             # layout_version could eventually come from the mirror config
             cache_class = get_url_buildcache_class(layout_version=layout_version)
-            cache_entry = cache_class(mirror.fetch_url, spec)
+            cache_entry = cache_class(mirror.fetch_url, spec, allow_unsigned=not mirror.signed)
 
             try:
                 spec_dict = cache_entry.fetch_metadata()

@@ -33,7 +33,7 @@ from spack.cmd.ci import FAILED_CREATE_BUILDCACHE_CODE
 from spack.error import SpackError
 from spack.schema.database_index import schema as db_idx_schema
 from spack.test.conftest import MockHTTPResponse, RepoBuilder
-from spack.util.filesystem import mkdirp, working_dir
+from spack.util.filesystem import working_dir
 
 config_cmd = spack.main.SpackCommand("config")
 ci_cmd = spack.main.SpackCommand("ci")
@@ -56,57 +56,6 @@ def ci_base_environment(working_env, tmp_path: pathlib.Path):
     os.environ["CI_PROJECT_DIR"] = str(tmp_path)
     os.environ["CI_PIPELINE_ID"] = "7192"
     os.environ["CI_JOB_NAME"] = "mock"
-
-
-@pytest.fixture(scope="function")
-def mock_git_repo(git, tmp_path: pathlib.Path):
-    """Create a mock git repo with two commits, the last one creating
-    a .gitlab-ci.yml"""
-
-    repo_path = str(tmp_path / "mockspackrepo")
-    mkdirp(repo_path)
-
-    with working_dir(repo_path):
-        git("init")
-
-        git("config", "--local", "user.email", "testing@spack.io")
-        git("config", "--local", "user.name", "Spack Testing")
-
-        # This path is used to satisfy git root detection and detection of environment changed
-        path_to_env = os.path.sep.join(("no", "such", "env", "path", "spack.yaml"))
-        os.makedirs(os.path.dirname(path_to_env))
-        with open(path_to_env, "w", encoding="utf-8") as f:
-            f.write(
-                """
-spack:
-    specs:
-    - a
-"""
-            )
-
-        git("add", path_to_env)
-
-        with open("README.md", "w", encoding="utf-8") as f:
-            f.write("# Introduction")
-
-        # initial commit with README
-        git("add", "README.md")
-        git("-c", "commit.gpgsign=false", "commit", "-m", "initial commit")
-
-        with open(".gitlab-ci.yml", "w", encoding="utf-8") as f:
-            f.write(
-                """
-testjob:
-    script:
-        - echo "success"
-            """
-            )
-
-        # second commit, adding a .gitlab-ci.yml
-        git("add", ".gitlab-ci.yml")
-        git("-c", "commit.gpgsign=false", "commit", "-m", "add a .gitlab-ci.yml")
-
-        yield repo_path
 
 
 @pytest.fixture()
@@ -424,6 +373,28 @@ spack:
     assert "dependency-install" in found
 
 
+def test_ci_generate_skips_install_false(ci_generate_test, tmp_path: pathlib.Path):
+    """Roots marked install: false get no build jobs"""
+    _, outputfile, _ = ci_generate_test(
+        f"""\
+spack:
+  specs:
+    - dependency-install
+    - spec: dependent-install
+      install: false
+  mirrors:
+    buildcache-destination: {tmp_path / "ci-mirror"}
+  ci:
+    pipeline-gen:
+    - build-job:
+        tags: [donotcare]
+"""
+    )
+    jobs = syaml.load(outputfile.read_text())
+    assert any("dependency-install" in job for job in jobs)
+    assert not any("dependent-install" in job for job in jobs)
+
+
 def test_ci_generate_for_pr_pipeline(ci_generate_test, tmp_path: pathlib.Path, monkeypatch):
     """Test generation of a PR pipeline with disabled rebuild-index"""
     monkeypatch.setenv("SPACK_PIPELINE_TYPE", "spack_pull_request")
@@ -694,6 +665,34 @@ def test_ci_rebuild_mock_failure_to_push(
         with pytest.raises(spack.main.SpackCommandError) as e:
             ci_cmd("rebuild")
         assert e.value.code == FAILED_CREATE_BUILDCACHE_CODE
+
+
+@pytest.mark.parametrize("push", [True, False])
+def test_ci_rebuild_push(
+    tmp_path: pathlib.Path,
+    working_env,
+    mutable_mock_env_path,
+    install_mockery,
+    mock_gnupghome,
+    mock_fetch,
+    mock_binary_index,
+    ci_base_environment,
+    monkeypatch,
+    push,
+):
+    pkg_name = "trivial-install-test-package"
+    rebuild_env = create_rebuild_env(tmp_path, pkg_name)
+
+    # install in-process; the subprocess `spack install` the job runs becomes a no-op
+    monkeypatch.setattr(spack.cmd.ci, "SPACK_COMMAND", "true")
+
+    with working_dir(rebuild_env.env_dir):
+        activate_rebuild_env(tmp_path, pkg_name, rebuild_env)
+        install_cmd("--no-add", f"/{rebuild_env.root_spec_dag_hash}")
+
+        ci_cmd("rebuild", "--push" if push else "--no-push")
+
+    assert rebuild_env.mirror_dir.exists() == push
 
 
 def test_ci_require_signing(
