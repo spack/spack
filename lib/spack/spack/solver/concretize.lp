@@ -56,7 +56,6 @@ has_provider_weight_config(Virtual, Provider) :- provider_weight_from_config(Vir
 virtual_has_incoming_edges(Virtual) :- attr("virtual_on_incoming_edges", _, Virtual).
 virtual_is_a_root(Virtual) :- attr("virtual_root", node(_, Virtual)).
 has_virtual_on_edge_to(ParentNode, ChildPkg, Virtual) :- attr("virtual_on_edge", ParentNode, node(_, ChildPkg), Virtual).
-pkg_has_virtual_on_any_edge(PackageNode, Virtual) :- attr("virtual_on_edge", PackageNode, _, Virtual).
 
 node_has_namespace(PackageNode) :- attr("namespace", PackageNode, _).
 node_has_namespace_set(PackageNode) :- attr("namespace_set", PackageNode, _).
@@ -804,7 +803,8 @@ imposed_constraint_depends_on_pkg(A1) :- imposed_constraint(_, "depends_on", A1,
 :- attr("direct_dependency", ParentNode, node_requirement("node", BuildDependency)),
    concrete_build_requirement(ParentNode, BuildDependency),
    concrete(ParentNode),
-   not has_concrete_build_dep(ParentNode, BuildDependency).
+   not has_concrete_build_dep(ParentNode, BuildDependency),
+   not unchecked_build_requirement(ParentNode, node_requirement("node", BuildDependency)).
 
 :- attr("direct_dependency", ParentNode, node_requirement("node_version_satisfies", BuildDependency, Constraint)),
    concrete_build_requirement(ParentNode, BuildDependency),
@@ -949,7 +949,8 @@ error(10, "{0} cannot have a dependency on {1}", Package, Virtual)
 % For a spec like `hdf5 %cxx` we need to ensure that the virtual is needed on a direct edge
 error(10, "{0} cannot have a dependency on {1}", Package, Virtual)
   :- attr("direct_dependency", node(ID, Package), node_requirement("virtual_node", Virtual)),
-     not pkg_has_virtual_on_any_edge(node(ID, Package), Virtual).
+     not attr("uses_virtual", node(ID, Package), Virtual),
+     not unchecked_build_requirement(node(ID, Package), node_requirement("virtual_node", Virtual)).
 
 % Reconstruct virtual dependencies for reused specs
 attr("virtual_on_edge", node(X, A1), node(Y, A2), Virtual)
@@ -1259,6 +1260,37 @@ provider_weight(node(ProviderID, Provider), node(VirtualID, Virtual), 100)
 %-----------------------------------------------------------------------------
 
 external(PackageNode) :- attr("external", PackageNode).
+
+% External compilers are usually detected without any information on how they were built,
+% so requirements on their build dependencies (e.g. requires("%c=gcc")) cannot be checked.
+% Do not enforce them, unless the external was configured with dependencies.
+external_has_dependencies(node(ID, Package)) :-
+  external(node(ID, Package)),
+  compiler_package(Package),
+  attr("concrete_build_dependency", node(ID, Package), _, _).
+
+external_has_dependencies(node(ID, Package)) :-
+  external(node(ID, Package)),
+  compiler_package(Package),
+  attr("depends_on", node(ID, Package), _, _).
+
+external_without_dependencies(node(ID, Package)) :-
+  external(node(ID, Package)),
+  compiler_package(Package),
+  not external_has_dependencies(node(ID, Package)).
+
+% Requests in input specs, like `llvm %gcc`, are always enforced
+build_requirement_from_literal(node(X, A1), Requirement) :-
+  solve_literal(TriggerID),
+  trigger_and_effect(_, TriggerID, EffectID),
+  impose(EffectID, PackageNode),
+  imposed_constraint(EffectID, "direct_dependency", A1, Requirement),
+  imposed_nodes(PackageNode, node(X, A1)).
+
+unchecked_build_requirement(PackageNode, Requirement) :-
+  external_without_dependencies(PackageNode),
+  attr("direct_dependency", PackageNode, Requirement),
+  not build_requirement_from_literal(PackageNode, Requirement).
 
 % if a package is not buildable, only concrete specs are allowed
 error(1000, "Cannot build {0}, since it is configured `buildable:false` and no externals satisfy the request", Package)

@@ -3854,6 +3854,96 @@ def test_reuse_when_requiring_build_dep(install_mockery, mutable_config: Configu
         assert pkgb_old.dag_hash() == result.dag_hash(), result.tree()
 
 
+@pytest.mark.regression("53290")
+@pytest.mark.parametrize("compiler_str", ["%c", "%c=gcc", "%c=gcc@9"])
+def test_reuse_when_requesting_compiler_via_virtual(
+    compiler_str, install_mockery, mutable_config: Configuration
+):
+    """Tests that a reused spec, which cannot be rebuilt, satisfies requests on its compiler
+    made through a language virtual, even though its build-only edges are trimmed.
+    """
+    installed = spack.concretize.concretize_one("pkg-b@0.9 %gcc@9")
+    PackageInstaller([installed.package], fake=True, explicit=True).install()
+    mutable_config.set("packages:pkg-b:buildable", False)
+
+    with mutable_config.override("concretizer:reuse", True):
+        result = spack.concretize.concretize_one(f"pkg-b {compiler_str}")
+    assert result.dag_hash() == installed.dag_hash()
+
+
+@pytest.mark.regression("53290")
+@pytest.mark.parametrize("compiler_str", ["%fortran", "%c=llvm", "%c=gcc@10"])
+def test_reuse_when_requesting_wrong_compiler_via_virtual(
+    compiler_str, install_mockery, mutable_config: Configuration
+):
+    """Tests that a reused spec, which cannot be rebuilt, still fails requests on its compiler
+    that it does not satisfy.
+    """
+    installed = spack.concretize.concretize_one("pkg-b@0.9 %gcc@9")
+    PackageInstaller([installed.package], fake=True, explicit=True).install()
+    mutable_config.set("packages:pkg-b:buildable", False)
+
+    with mutable_config.override("concretizer:reuse", True):
+        with pytest.raises(spack.error.SpackError):
+            spack.concretize.concretize_one(f"pkg-b {compiler_str}")
+
+
+@pytest.mark.parametrize("requirement", ["%c=gcc", "%gcc", "%c"])
+def test_external_compiler_with_requirement_on_its_compiler(
+    requirement, mutable_config: Configuration, mock_packages
+):
+    """Tests that an external compiler without dependencies is not rejected because of
+    requirements on its own compiler, since there is no information on how it was built.
+    """
+    mutable_config.set("packages:llvm:buildable", False)
+    mutable_config.set("packages:llvm:require", requirement)
+
+    s = spack.concretize.concretize_one("pkg-a %c=llvm")
+    assert s["llvm"].external
+
+
+def test_external_compiler_with_dependencies_is_checked_against_requirements(
+    mutable_config: Configuration, mock_packages
+):
+    """Tests that requirements on the compiler of an external compiler are enforced, if the
+    external was configured with its dependencies.
+    """
+    packages_yaml = syaml.load_config(
+        """
+packages:
+  llvm:
+    buildable: false
+    externals:
+    - spec: "llvm@18.1.8 +clang~flang %[deptypes=build virtuals=c] gcc@10.2.1"
+      prefix: /path/llvm-18
+      extra_attributes:
+        compilers:
+          c: /path/llvm-18/bin/clang
+          cxx: /path/llvm-18/bin/clang++
+"""
+    )
+    mutable_config.set("packages", packages_yaml["packages"])
+
+    mutable_config.set("packages:llvm:require", "%c=gcc@10")
+    s = spack.concretize.concretize_one("pkg-a %c=llvm@18")
+    assert s["llvm"].external and s["llvm"].satisfies("%c=gcc@10")
+
+    mutable_config.set("packages:llvm:require", "%c=gcc@9")
+    with pytest.raises(spack.error.SpackError):
+        spack.concretize.concretize_one("pkg-a %c=llvm@18")
+
+
+@pytest.mark.parametrize("spec_str", ["llvm %c=gcc", "llvm %gcc", "llvm %c"])
+def test_input_request_on_compiler_of_external_compiler(
+    spec_str, mutable_config: Configuration, mock_packages
+):
+    """Tests that a request in an input spec on the compiler of a compiler is not satisfied by
+    an external without dependencies.
+    """
+    s = spack.concretize.concretize_one(spec_str)
+    assert not s.external and s.satisfies("%c=gcc")
+
+
 @pytest.mark.regression("50167")
 def test_input_analysis_and_conditional_requirements(config, mock_packages):
     """Tests that input analysis doesn't account for conditional requirement
