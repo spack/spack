@@ -61,6 +61,8 @@ contains 'hdf5' _spack_completions spack -d install --jobs 8 ''
 contains 'hdf5' _spack_completions spack install -v ''
 
 title 'Testing alias handling'
+SPACK_ENVIRONMENTS='test-environment staging' contains 'test-environment' _spack_completions spacktivate te
+contains '--without-view' _spack_completions spacktivate --without-v
 contains 'concretize' _spack_completions spack c
 contains 'concretise' _spack_completions spack c
 contains 'concretize' _spack_completions spack conc
