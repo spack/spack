@@ -169,6 +169,21 @@ def test_env_untrack_valid(tmp_path: pathlib.Path):
         assert "test_untrack" not in out
 
 
+def test_env_untrack_env_inside_env_root(mutable_mock_env_path: pathlib.Path):
+    """Untracking a link to an environment inside the environment root keeps the target."""
+    target = mutable_mock_env_path / ".storage" / "target"
+    env("create", "-d", str(target))
+    env("track", "--name", "alias", str(target))
+
+    with ev.read("alias"):
+        assert ev.active("alias")
+
+    env("untrack", "--yes-to-all", "alias")
+
+    assert not os.path.lexists(mutable_mock_env_path / "alias")
+    assert (target / ev.manifest_name).is_file()
+
+
 def test_env_untrack_invalid_name():
     # test untracking an environment that doesn't exist
     env_name = "invalid_environment_untrack"
