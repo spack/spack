@@ -45,7 +45,7 @@ import spack.util.lang
 import spack.util.lock
 import spack.util.tty.colify
 from spack.util import tty
-from spack.util.tty import color
+from spack.util.tty import color, pager
 
 from .enums import ConfigScopePriority
 
@@ -313,6 +313,8 @@ class SpackArgumentParser(argparse.ArgumentParser):
               @c{spack help <command>}   help on a specific command
               @c{spack help --spec}      help on the package specification syntax
               @c{spack docs}             open https://spack.rtfd.io/ in a browser
+
+            Set SPACK_PAGER to a pager command (e.g., less -R) for long terminal output.
             """
         )
         formatter.add_text(color.colorize(help_section))
@@ -384,6 +386,12 @@ class SpackArgumentParser(argparse.ArgumentParser):
         else:
             # in subparsers, self.prog is, e.g., 'spack install'
             return super().format_help()
+
+    def print_help(self, file=None):
+        if file is None or file is sys.stdout:
+            pager.write_output(self.format_help())
+        else:
+            super().print_help(file)
 
     def _check_value(self, action, value):
         # converted value must be one of the choices (if specified)
@@ -1067,7 +1075,7 @@ def _main(argv=None):
     # -h and -H are special as they do not require a command, but
     # all the other options do nothing without a command.
     if args.help:
-        sys.stdout.write(parser.format_help(level=args.help))
+        pager.write_output(parser.format_help(level=args.help))
         return 0
 
     # At this point we've considered all the options to spack itself, so we
@@ -1152,7 +1160,39 @@ def finish_parse_and_run(parser, cmd_name, main_args, env_format_error):
         pdb.runctx("_invoke_command(command, parser, args, unknown)", globals(), locals())
         return 0
     else:
-        return _invoke_command(command, parser, args, unknown)
+        with pager.paged_output(_page_command_output(cmd_name, args)):
+            return _invoke_command(command, parser, args, unknown)
+
+
+def _page_command_output(cmd_name: str, args: argparse.Namespace) -> bool:
+    """Select human-readable reports for paging."""
+    if cmd_name == "list":
+        return args.format == "name_only" and not (args.count or args.update)
+    if cmd_name == "find":
+        return args.format is None and not args.json
+    if cmd_name == "spec":
+        return args.format is None
+    if cmd_name == "config":
+        return args.config_command in ("blame", "scopes") or (
+            args.config_command == "get" and not args.json
+        )
+    if cmd_name == "env":
+        return args.env_command in ("list", "ls", "status", "st")
+    if cmd_name == "repo":
+        return args.repo_command in ("list", "ls") and not (
+            args.json or args.names or args.namespaces
+        )
+    if cmd_name == "compiler":
+        return args.compiler_command in ("list", "ls", "info")
+    return cmd_name in {
+        "compilers",
+        "dependencies",
+        "dependents",
+        "extensions",
+        "info",
+        "providers",
+        "versions",
+    }
 
 
 def _exit_by_signal(signum: int) -> int:
