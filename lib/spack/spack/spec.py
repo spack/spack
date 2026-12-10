@@ -1751,7 +1751,7 @@ def _satisfying_edges(lhs_node: "Spec", rhs_edge: DependencySpec) -> Iterator[De
             lhs_node,
             compiler_spec,
             depflag=dt.BUILD,
-            virtuals=("c", "cxx", "fortran"),
+            virtuals=LEGACY_COMPILER_WRAPPER_LANGUAGES,
             direct=True,
         )
         if _satisfies_edge_attributes(compiler_edge, rhs_edge):
@@ -3217,13 +3217,15 @@ class Spec:
             if spec.name and not repo.is_virtual(spec.name):
                 repo.get_pkg_class(spec.fullname)
 
-            # FIXME: atm allow '%' on abstract specs only if they depend on C, C++, or Fortran
+            # FIXME: atm allow '%' on abstract specs only if they depend on a language
+            # FIXME: (e.g. c or c++)
             if spec.dependencies(deptype="build"):
                 pkg_cls = repo.get_pkg_class(spec.fullname)
                 pkg_dependencies = pkg_cls.dependency_names()
-                if not any(x in pkg_dependencies for x in ("c", "cxx", "fortran")):
+                if not any(x in pkg_dependencies for x in COMPILER_WRAPPER_LANGUAGES):
                     raise UnsupportedCompilerError(
-                        f"{spec.fullname} does not depend on 'c', 'cxx, or 'fortran'"
+                        f"{spec.fullname} does not depend on any of "
+                        f"{' '.join(COMPILER_WRAPPER_LANGUAGES)}"
                     )
 
             # Ensure correctness of variants (if the spec is not virtual)
