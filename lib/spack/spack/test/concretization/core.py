@@ -6128,3 +6128,175 @@ def test_reused_spec_keeps_provider_with_another_provider_as_root(
         [(Spec(spec_str), None), (Spec("zmpi"), None)]
     )
     assert mpileaks.satisfies(f"mpileaks/{installed.dag_hash()}")
+
+
+@pytest.mark.parametrize(
+    "request_str",
+    [
+        "%gcc cflags=-O3",
+        "%gcc languages:=c",
+        "%[deptypes=link] gcc",
+        "%c=gcc cflags=-O3",
+        "%c=gcc languages:=c",
+        "%[deptypes=link] c",
+    ],
+)
+def test_no_reuse_when_input_constrains_build_dep_beyond_installed(
+    request_str, install_mockery, mutable_config: Configuration
+):
+    """Tests that a constraint on a trimmed build dependency of a reused spec, which the
+    installed build dependency does not satisfy, gives an unsatisfiable spec error.
+    """
+    pkgb_old = spack.concretize.concretize_one(spack.spec.Spec("pkg-b@0.9 %gcc@9"))
+    PackageInstaller([pkgb_old.package], fake=True, explicit=True).install()
+    mutable_config.set("packages:pkg-b:buildable", False)
+
+    with mutable_config.override("concretizer:reuse", True):
+        with pytest.raises(spack.solver.asp.UnsatisfiableSpecError):
+            spack.concretize.concretize_one(f"pkg-b {request_str}")
+
+        for satisfied_request in (
+            "%gcc languages:=c,c++",
+            "%[deptypes=build] gcc",
+            "%c=gcc languages:=c,c++",
+            "%[deptypes=build] c",
+        ):
+            result = spack.concretize.concretize_one(f"pkg-b {satisfied_request}")
+            assert pkgb_old.dag_hash() == result.dag_hash()
+
+
+def test_exact_multivalued_variant_on_direct_dependency(mock_packages, config):
+    """Tests that := on a direct dependency sets exactly the requested values."""
+    s = spack.concretize.concretize_one(
+        "singlevalue-variant-dependent %multivalue-variant libs:=static"
+    )
+    assert s["multivalue-variant"].satisfies("libs:=static")
+
+    # Every gcc external in the mock configuration provides at least c and c++
+    with pytest.raises(spack.solver.asp.UnsatisfiableSpecError):
+        spack.concretize.concretize_one("pkg-b %c=gcc languages:=c")
+
+
+@pytest.mark.parametrize(
+    "spec_str",
+    [
+        "pkg-b %[deptypes=link] c",
+        "pkg-b %[deptypes=link] gcc",
+        "mpileaks %[deptypes=run] callpath",
+    ],
+)
+def test_deptypes_on_direct_dependency_not_in_recipe(spec_str, mock_packages, config):
+    """Tests that requesting a dependency type that the recipe does not give to the edge is an
+    unsatisfiable spec error.
+    """
+    with pytest.raises(spack.solver.asp.UnsatisfiableSpecError):
+        spack.concretize.concretize_one(spec_str)
+
+
+def test_requirement_with_deptypes_on_direct_dependency(mock_packages, mutable_config):
+    """Tests that dependency types in a requirement on a direct dependency are enforced, together
+    with the other constraints of the requirement.
+    """
+    mutable_config.set(
+        "packages:singlevalue-variant-dependent",
+        {"require": "%[deptypes=link] multivalue-variant+debug"},
+    )
+    s = spack.concretize.concretize_one("singlevalue-variant-dependent")
+    assert s.satisfies("%[deptypes=link] multivalue-variant+debug")
+
+    mutable_config.set(
+        "packages:singlevalue-variant-dependent",
+        {"require": "%[deptypes=run] multivalue-variant+debug"},
+    )
+    with pytest.raises(spack.solver.asp.UnsatisfiableSpecError):
+        spack.concretize.concretize_one("singlevalue-variant-dependent")
+
+    mutable_config.set("packages:pkg-b", {"require": "%[deptypes=link] c"})
+    with pytest.raises(spack.solver.asp.UnsatisfiableSpecError):
+        spack.concretize.concretize_one("pkg-b")
+
+
+def test_reuse_with_build_type_on_link_dependency(install_mockery, mutable_config):
+    """Tests that a request for the build type on an edge that is also a link edge is satisfied
+    by a reused spec, whose build edges are trimmed.
+    """
+    installed = spack.concretize.concretize_one("mpileaks")
+    PackageInstaller([installed.package], fake=True, explicit=True).install()
+    mutable_config.set("packages:mpileaks:buildable", False)
+
+    with mutable_config.override("concretizer:reuse", True):
+        result = spack.concretize.concretize_one("mpileaks %[deptypes=build,link] callpath")
+        assert result.dag_hash() == installed.dag_hash()
+
+        with pytest.raises(spack.solver.asp.UnsatisfiableSpecError):
+            spack.concretize.concretize_one("mpileaks %[deptypes=run] callpath")
+
+
+@pytest.mark.regression("53290")
+@pytest.mark.parametrize("request_str", ["%c=gcc", "%c=gcc@9", "%c"])
+def test_reuse_when_input_specifies_virtual_on_build_dep(
+    request_str, install_mockery, mutable_config: Configuration
+):
+    """Tests that a spec can be reused when the input requests its compiler through the virtual
+    it provides, e.g. %c=gcc, even though build dependencies of reused specs are trimmed.
+    """
+    pkgb_old = spack.concretize.concretize_one(spack.spec.Spec("pkg-b@0.9 %gcc@9"))
+    PackageInstaller([pkgb_old.package], fake=True, explicit=True).install()
+    mutable_config.set("packages:pkg-b:buildable", False)
+
+    with mutable_config.override("concretizer:reuse", True):
+        result = spack.concretize.concretize_one(f"pkg-b {request_str}")
+        assert pkgb_old.dag_hash() == result.dag_hash()
+
+
+@pytest.mark.regression("53290")
+def test_no_reuse_when_input_specifies_virtual_not_on_build_dep(
+    install_mockery, mutable_config: Configuration
+):
+    """Tests that a reused spec is rejected when the input requests a virtual that its recipe
+    can depend on, but that the installed spec does not depend on.
+    """
+    installed = spack.concretize.concretize_one("mpileaks~fortran")
+    PackageInstaller([installed.package], fake=True, explicit=True).install()
+    mutable_config.set("packages:mpileaks:buildable", False)
+
+    with mutable_config.override("concretizer:reuse", True):
+        with pytest.raises(spack.solver.asp.UnsatisfiableSpecError):
+            spack.concretize.concretize_one("mpileaks %fortran")
+
+
+def test_exact_multivalued_variant_on_direct_dependency_from_two_sources(
+    mock_packages, mutable_config
+):
+    """Tests that := on the same direct dependency, requested by the input and by a requirement,
+    or by two requirements, is checked for each request instead of on the union of the values.
+    """
+    mutable_config.set(
+        "packages:singlevalue-variant-dependent", {"require": "%multivalue-variant libs:=static"}
+    )
+    with pytest.raises(spack.solver.asp.UnsatisfiableSpecError):
+        spack.concretize.concretize_one(
+            "singlevalue-variant-dependent %multivalue-variant libs:=shared"
+        )
+
+    mutable_config.set(
+        "packages:singlevalue-variant-dependent",
+        {"require": ["%multivalue-variant libs:=static", "%multivalue-variant libs:=shared"]},
+    )
+    with pytest.raises(spack.solver.asp.UnsatisfiableSpecError):
+        spack.concretize.concretize_one("singlevalue-variant-dependent")
+
+
+def test_exact_multivalued_variant_on_reused_build_dependency_from_two_sources(
+    install_mockery, mutable_config: Configuration
+):
+    """Tests that := on a trimmed build dependency of a reused spec, requested by the input and by
+    a requirement, is checked for each request instead of on the union of the values.
+    """
+    pkgb_old = spack.concretize.concretize_one(spack.spec.Spec("pkg-b@0.9 %gcc@9"))
+    PackageInstaller([pkgb_old.package], fake=True, explicit=True).install()
+    mutable_config.set("packages:pkg-b", {"buildable": False, "require": "%gcc languages:=c"})
+
+    with mutable_config.override("concretizer:reuse", True):
+        with pytest.raises(spack.solver.asp.UnsatisfiableSpecError):
+            spack.concretize.concretize_one("pkg-b %gcc languages:=c,c++")
