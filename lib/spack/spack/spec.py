@@ -105,6 +105,7 @@ import spack.util.tty.color as clr
 import spack.variant as vt
 import spack.version
 import spack.version as vn
+from spack.languages import COMPILER_WRAPPER_LANGUAGES, LEGACY_COMPILER_WRAPPER_LANGUAGES
 from spack.util import lang, tty
 
 from .enums import PropagationPolicy
@@ -916,7 +917,7 @@ class DeprecatedCompilerSpec(lang.DeprecatedProperty):
             assert compiler is not None, "a compiler spec is expected"
             return CompilerSpec(compiler)
 
-        for language in ("c", "cxx", "fortran"):
+        for language in LEGACY_COMPILER_WRAPPER_LANGUAGES:
             deps = instance.dependencies(virtuals=language)
             if deps:
                 return CompilerSpec(deps[0])
@@ -4545,7 +4546,7 @@ class Spec:
         # TODO: get rid of the space here and make formatting smarter
         return " " + self._format_dependencies(
             "{name}{@version}",
-            include=lambda dep: any(lang in dep.virtuals for lang in ("c", "cxx", "fortran")),
+            include=lambda dep: any(lang in dep.virtuals for lang in COMPILER_WRAPPER_LANGUAGES),
             deptypes=False,
             _force_direct=True,
         )
