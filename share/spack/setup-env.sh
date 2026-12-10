@@ -334,6 +334,17 @@ eval "spack() {
 if [ "$_sp_shell" = bash ]; then
     export -f spack
     export -f _spack_shell_wrapper
+    # Export helper functions so they work in subshells (e.g., from scripts)
+    export -f _separator_exists
+    export -f _spack_env_varname_is_empty
+    export -f _spack_env_set
+    export -f _spack_env_unset
+    export -f _spack_env_append
+    export -f _spack_env_prepend
+    export -f _spack_env_remove_value
+    export -f _spack_env_remove_first
+    export -f _spack_env_remove_last
+    export -f _spack_env_prune_duplicates
 fi
 
 # Identify and lock the python interpreter
