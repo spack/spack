@@ -250,7 +250,7 @@ class ReusableSpecsSelector:
                 if source["type"] == "environment" and "path" in source:
                     env_dir = spack.environment.as_env_dir(source["path"])
                     active_env = active_environment()
-                    if not active_env or env_dir not in active_env.included_concrete_env_root_dirs:
+                    if not active_env or env_dir not in active_env.included_envs.root_dirs:
                         # If the environment is not included as a concrete environment, use the
                         # current specs from its lockfile.
                         self.reuse_sources.append(

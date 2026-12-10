@@ -357,7 +357,7 @@ For an alphabetic list of every documented keyword and environment variable, see
       See :doc:`signing`.
 
    bootstrap
-      The process by which Spack provisions its own runtime dependencies (``clingo``, ``gnupg``, patchelf) on a fresh system.
+      The process by which Spack provisions its own runtime dependencies (``clingo``, ``gnupg``) on a fresh system.
       See :doc:`bootstrapping`.
 
    stage
@@ -407,7 +407,7 @@ For an alphabetic list of every documented keyword and environment variable, see
    scope
    configuration scope
       A named layer of YAML configuration.
-      Examples are the ``defaults`` scope shipped with Spack, the ``site`` scope for a single Spack instance, and the ``user`` scope in ``~/.spack``; settings in higher-precedence scopes override lower ones, and command-line flags override them all.
+      Examples are the ``defaults`` scope shipped with Spack, the ``site`` scope for a single Spack instance, and the ``user`` scope in ``~/.config/spack``; settings in higher-precedence scopes override lower ones, and command-line flags override them all.
       ``spack config scopes`` lists the active scopes in precedence order.
       See :ref:`configuration-scopes`.
 
@@ -491,3 +491,8 @@ For an alphabetic list of every documented keyword and environment variable, see
       An opt-in Linux build isolation mode that confines a package's :term:`build phase` using Landlock, restricting filesystem and (optionally) network access.
       Configured under ``config:sandbox:`` with ``allow_read`` / ``allow_write`` paths and an ``allow_network`` toggle; intended for reproducibility and bug containment, not as a strict security boundary.
       See :doc:`installing`.
+
+   Package URL
+   PURL
+      A description of a package suitable for submission to a software vulnerability database.
+      It is stored alongside the :term:`SBOM` in a URI/URL format.

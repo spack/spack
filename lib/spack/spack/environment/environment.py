@@ -19,6 +19,7 @@ from typing import (
     Any,
     Callable,
     Dict,
+    FrozenSet,
     Iterable,
     List,
     Mapping,
@@ -39,7 +40,6 @@ import spack.error
 import spack.filesystem_view as fsv
 import spack.installer_dispatch
 import spack.package_base
-import spack.paths
 import spack.repo
 import spack.schema.env
 import spack.schema.spec_list
@@ -73,7 +73,7 @@ from spack.util.filesystem import copy_tree, islink, readlink
 from spack.util.lang import ensure_unwrapped, stable_partition
 from spack.util.link_tree import ConflictingSpecsError
 
-from .list import SpecList, SpecListParser
+from .list import SpecList, SpecListParser, spec_string
 
 SpecPair = Tuple[Spec, Spec]
 
@@ -88,9 +88,8 @@ spack_env_view_var = "SPACK_ENV_VIEW"
 #: Validation error for a currently activate environment that failed to parse
 _active_environment_error: Optional[spack.config.ConfigFormatError] = None
 
-#: default path where environments are stored in the spack tree
-default_env_path = os.path.join(spack.paths.var_path, "environments")
-
+#: default path where environments are stored (XDG-compliant location)
+default_env_path = f"$data_home{os.sep}environments"
 
 #: Name of the input yaml file for an environment
 manifest_name = "spack.yaml"
@@ -382,13 +381,18 @@ def create(
         include_concrete: concrete environment names/paths to be included
     """
     environment_dir = environment_dir_from_name(name, exists_ok=False)
-    return create_in_dir(
-        environment_dir,
-        init_file=init_file,
-        with_view=with_view,
-        keep_relative=keep_relative,
-        include_concrete=include_concrete,
-    )
+    env_root = env_root_path()
+    fs.mkdirp(env_root)
+    lock = lk.Lock(os.path.join(env_root, ".lock"), default_timeout=120)
+    with lk.WriteTransaction(lock):
+        env = create_in_dir(
+            environment_dir,
+            init_file=init_file,
+            with_view=with_view,
+            keep_relative=keep_relative,
+            include_concrete=include_concrete,
+        )
+    return env
 
 
 def create_in_dir(
@@ -969,10 +973,18 @@ class ViewDescriptor:
         return self._exclude_duplicate_runtimes(result)
 
     def regenerate(self, env: "Environment") -> None:
+        # Roots that are marked install: false, or depend on one, are not part of the view
+        installable = env.installable_roots()
         if self.groups is None:
-            concrete_roots = env.concrete_roots()
+            concrete_roots = installable
         else:
-            concrete_roots = [c for g in self.groups for _, c in env.concretized_specs_by(group=g)]
+            installable_hashes = {s.dag_hash() for s in installable}
+            concrete_roots = [
+                c
+                for g in self.groups
+                for _, c in env.concretized_specs_by(group=g)
+                if c.dag_hash() in installable_hashes
+            ]
 
         specs = self.specs_for_view(concrete_roots)
         content_hash = self.content_hash(specs)
@@ -1111,6 +1123,118 @@ class ConcretizedRootInfo:
         )
 
 
+class IncludedEnvironments:
+    """Concrete environments included by an environment, with their specs as stored in the
+    lockfile of the including environment.
+    """
+
+    def __init__(
+        self,
+        root_dirs: List[str],
+        data: Optional[Dict[str, Any]] = None,
+        roots: Optional[Dict[str, List[ConcretizedRootInfo]]] = None,
+        specs_by_hash: Optional[Dict[str, Spec]] = None,
+    ) -> None:
+        #: Root directories of the included environments, from the manifest
+        self.root_dirs = root_dirs
+        #: Lockfile data of the included environments, keyed by root directory, possibly nested
+        self.data = data or {}
+        #: Roots of each included environment, nested ones included, keyed by root directory
+        self.roots = roots or {}
+        #: Concrete roots of all the included environments, keyed by DAG hash
+        self.specs_by_hash = specs_by_hash or {}
+
+    def lockfile_data(self) -> Optional[Dict[str, Any]]:
+        """Data to be written in the lockfile, or None if no environment is included"""
+        return self.data if self.root_dirs else None
+
+    def user_specs(self) -> SpecList:
+        """Root user specs of the included environments, nested ones included"""
+        spec_list = SpecList()
+        if not self.root_dirs:
+            return spec_list
+
+        def add_root_specs(data):
+            for info in data.values():
+                for root in info["roots"]:
+                    spec_list.add(root["spec"])
+                add_root_specs(info.get(lockfile_include_key, {}))
+
+        add_root_specs(self.data)
+        return spec_list
+
+    def concretized_specs(
+        self, env_dir: str, seen: Optional[Set[Tuple[Spec, str]]] = None
+    ) -> Iterable[Tuple[Spec, Spec]]:
+        """Yields (user spec, concrete spec) pairs of an included environment, skipping and
+        updating the (user spec, hash) pairs in ``seen``.
+        """
+        seen = set() if seen is None else seen
+        for x in self.roots[env_dir]:
+            if (x.root, x.hash) in seen:
+                continue
+            seen.add((x.root, x.hash))
+            yield x.root, self.specs_by_hash[x.hash]
+
+
+def _install_false_dependencies(
+    specs: Sequence[Spec], marked: Iterable[str]
+) -> Dict[str, List[str]]:
+    """Names of the dependencies of each spec whose hash is a root marked ``install:false``,
+    keyed by the hash of the spec. Specs without any are left out.
+
+    All specs are covered by a single post-order walk, so nodes shared between them are visited
+    once rather than once per spec."""
+    marked = frozenset(marked)
+    #: dag hash -> names of the marked roots below that node (not including the node itself)
+    below: Dict[str, FrozenSet[str]] = {}
+    for node in traverse.traverse_nodes(specs, order="post", key=traverse.by_dag_hash):
+        names: Set[str] = set()
+        for dep in node.dependencies():
+            dep_hash = dep.dag_hash()
+            names.update(below[dep_hash])
+            if dep_hash in marked:
+                names.add(dep.name)
+        below[node.dag_hash()] = frozenset(names)
+    return {h: sorted(below[h]) for h in (s.dag_hash() for s in specs) if below[h]}
+
+
+class _MarkedRoot(NamedTuple):
+    spec: Spec
+    #: The entry marked ``install: false`` that made this root not installed.
+    marked: str
+
+
+def _marked_message(root: _MarkedRoot) -> str:
+    if root.marked.startswith(("^", "%")):
+        return (
+            f"not installing {root.spec.name}: it uses {root.marked} which is marked "
+            "install: false"
+        )
+    return f"not installing {root.spec.name}: it is marked install: false"
+
+
+def _blocked_message(spec: Spec, blockers: List[str]) -> str:
+    return (
+        f"not installing {spec.name}: it depends on {', '.join(blockers)}, "
+        "which is marked install: false"
+    )
+
+
+class _RootStatus(NamedTuple):
+    """Which roots of an environment are installed, given the roots marked ``install: false``"""
+
+    #: Marked roots that are not installed, by hash. A marked root is left out if an unmarked root
+    #: concretizes to the same spec, since that spec is installed through the unmarked root.
+    marked: Dict[str, _MarkedRoot]
+    #: Roots that are not marked
+    unmarked: List[Spec]
+    #: Unmarked roots that are installed
+    installable: List[Spec]
+    #: Unmarked roots that depend on a marked root, with the names of the marked roots
+    blocked: List[Tuple[Spec, List[str]]]
+
+
 class Environment:
     """A Spack environment, which bundles together configuration and a list of specs."""
 
@@ -1142,14 +1266,8 @@ class Environment:
         #: Repository for this environment (memoized)
         self._repo = None
 
-        #: Environment root dirs for concrete (lockfile) included environments
-        self.included_concrete_env_root_dirs: List[str] = []
-        #: First-level included concretized spec data from/to the lockfile.
-        self.included_concrete_spec_data: Dict[str, Dict[str, List[str]]] = {}
-        #: Roots from included environments from the last concretization, keyed by env path
-        self.included_concretized_roots: Dict[str, List[ConcretizedRootInfo]] = {}
-        #: Concretized specs by hash from the included environments
-        self.included_specs_by_hash: Dict[str, Dict[str, Spec]] = {}
+        #: Concrete (lockfile) environments included by this environment
+        self.included_envs = IncludedEnvironments([])
 
         #: Previously active environment
         self._previous_active = None
@@ -1226,6 +1344,8 @@ class Environment:
             if read_lock_version == 1:
                 tty.debug(f"Storing backup of {self.lock_path} at {self._lock_backup_v1_path}")
                 shutil.copy(self.lock_path, self._lock_backup_v1_path)
+        elif self.included_envs.root_dirs:
+            self.include_concrete_envs()
 
     def write_transaction(self):
         """Get a write lock context manager for use in a ``with`` block."""
@@ -1276,20 +1396,8 @@ class Environment:
         if self.views == dict():
             self.views[default_view_name] = ViewDescriptor(self.path, self.view_path_default)
 
-    def _load_concrete_include_data(self):
-        """Load concrete include specs data from included concrete directories."""
-        if self.included_concrete_env_root_dirs:
-            if os.path.exists(self.lock_path):
-                with open(self.lock_path, encoding="utf-8") as f:
-                    data = self._read_lockfile(f)
-
-                if lockfile_include_key in data:
-                    self.included_concrete_spec_data = data[lockfile_include_key]
-            else:
-                self.include_concrete_envs()
-
     def _process_included_lockfiles(self):
-        """Extract and load into memory included lock file data."""
+        """Resets the included environments to the root directories listed in the manifest"""
         includes = self.manifest[TOP_LEVEL_KEY].get(lockfile_include_key, [])
         if includes:
             tty.warn(
@@ -1300,13 +1408,10 @@ class Environment:
             )
             includes = [os.path.join(inc, lockfile_name) for inc in includes]
         includes += self.manifest[TOP_LEVEL_KEY].get(manifest_include_name, [])
-        if not includes:
-            return
 
         # Expand config and environment variables for concrete environments,
         # indicated by the inclusion of lock files.
-        self.included_concrete_env_root_dirs = []
-
+        root_dirs: List[str] = []
         for entry in includes:
             include = spack.config.included_path(entry)
             if isinstance(include, spack.config.GitIncludePaths):
@@ -1326,10 +1431,9 @@ class Environment:
                     continue
 
                 tty.debug(f"Adding {path} to the concrete environment root directories")
-                self.included_concrete_env_root_dirs.append(os.path.dirname(path))
+                root_dirs.append(os.path.dirname(path))
 
-        # Cache concrete environments for required lock files.
-        self._load_concrete_include_data()
+        self.included_envs = IncludedEnvironments(root_dirs)
 
     def _construct_state_from_manifest(self):
         """Set up user specs and views from the manifest file."""
@@ -1392,26 +1496,6 @@ class Environment:
             dev_specs[name] = local_entry
         return dev_specs
 
-    @property
-    def included_user_specs(self) -> SpecList:
-        """Included concrete user (or root) specs from last concretization."""
-        spec_list = SpecList()
-
-        if not self.included_concrete_env_root_dirs:
-            return spec_list
-
-        def add_root_specs(included_concrete_specs):
-            # add specs from the include *and* any nested includes it may have
-            for env, info in included_concrete_specs.items():
-                for root_list in info["roots"]:
-                    spec_list.add(root_list["spec"])
-
-                if lockfile_include_key in info:
-                    add_root_specs(info[lockfile_include_key])
-
-        add_root_specs(self.included_concrete_spec_data)
-        return spec_list
-
     def clear(self):
         """Clear the contents of the environment"""
         self.spec_lists = {}
@@ -1419,14 +1503,9 @@ class Environment:
         self.concretized_roots = []
         self.specs_by_hash = {}  # concretized specs by hash
         self._lockfile_fingerprint_on_disk = None
-
-        self.included_concrete_spec_data = {}  # concretized specs from lockfile of included envs
-        self.included_concretized_roots = {}  # root specs of the included envs, keyed by env path
-        self.included_specs_by_hash = {}  # concretized specs by hash from the included envs
-
+        self.included_envs = IncludedEnvironments([])
         self.invalidate_repository_cache()
         self._previous_active = None  # previously active environment
-
         self.manifest.clear()
 
     @property
@@ -1486,36 +1565,39 @@ class Environment:
 
         root_hash_seen = set()
         concrete_hash_seen = set()
-        self.included_concrete_spec_data = {}
+        data: Dict[str, Any] = {}
 
-        for env_path in self.included_concrete_env_root_dirs:
+        for env_path in self.included_envs.root_dirs:
             # Check that the environment (lockfile) exists
             if not is_env_dir(env_path):
                 raise SpackEnvironmentError(f"Unable to find env at {env_path}")
 
             env = Environment(env_path)
-            self.included_concrete_spec_data[env_path] = {"roots": [], "concrete_specs": {}}
+            data[env_path] = {"roots": [], "concrete_specs": {}}
 
             # Copy unique root specs from env
             for root_dict in env._concrete_roots_dict():
                 if root_dict["hash"] not in root_hash_seen:
-                    self.included_concrete_spec_data[env_path]["roots"].append(root_dict)
+                    data[env_path]["roots"].append(root_dict)
                     root_hash_seen.add(root_dict["hash"])
 
             # Copy unique concrete specs from env
             for dag_hash, spec_details in env._concrete_specs_dict().items():
                 if dag_hash not in concrete_hash_seen:
-                    self.included_concrete_spec_data[env_path]["concrete_specs"].update(
-                        {dag_hash: spec_details}
-                    )
+                    data[env_path]["concrete_specs"][dag_hash] = spec_details
                     concrete_hash_seen.add(dag_hash)
 
             # Copy transitive include data
-            transitive = env.included_concrete_spec_data
+            transitive = env.included_envs.data
             if transitive:
-                self.included_concrete_spec_data[env_path][lockfile_include_key] = transitive
+                data[env_path][lockfile_include_key] = transitive
 
-        self.unify_specs()
+        self.included_envs = self._read_included_envs(
+            self.included_envs.root_dirs,
+            data,
+            READER_CLS[CURRENT_LOCKFILE_VERSION],
+            CURRENT_LOCKFILE_VERSION,
+        )
         self.write()
 
     def destroy(self):
@@ -1544,7 +1626,7 @@ class Environment:
                     raise SpackEnvironmentError(f"no such package: {spec.name}")
 
         list_to_change = self.spec_lists[list_name]
-        existing = str(spec) in list_to_change.yaml_list
+        existing = any(spec_string(x) == str(spec) for x in list_to_change.yaml_list)
         if not existing:
             list_to_change.add(spec)
             if list_name == USER_SPECS_KEY:
@@ -1847,25 +1929,14 @@ class Environment:
         """
         old_concretized_roots = self.concretized_roots[:]
         old_specs_by_hash = self.specs_by_hash.copy()
-
-        # This is slightly complicated to pass by value the correct portion of the way
-        # down the stack
-        old_concrete_data = {
-            env_name: env_data.copy()
-            for env_name, env_data in self.included_concrete_spec_data.items()
-        }
-        old_included_by_hash = {
-            env_name: env_by_hash.copy()
-            for env_name, env_by_hash in self.included_specs_by_hash.items()
-        }
+        old_included_envs = self.included_envs
 
         try:
             return EnvironmentConcretizer(self, ui=ui).concretize(force=force, tests=tests)
         except BaseException:
             self.concretized_roots = old_concretized_roots
             self.specs_by_hash = old_specs_by_hash
-            self.included_specs_by_hash = old_included_by_hash
-            self.included_concrete_spec_data = old_concrete_data
+            self.included_envs = old_included_envs
             raise
 
     def sync_concretized_specs(self) -> None:
@@ -1928,10 +1999,12 @@ class Environment:
         return any(x.hash == dag_hash for x in self.concretized_roots)
 
     def unify_specs(self) -> None:
-        # Keep the information on new specs by copying the concretized roots
-        old_concretized_roots = self.concretized_roots
-        self._read_lockfile_dict(self._to_lockfile_dict())
-        self.concretized_roots = old_concretized_roots
+        self.specs_by_hash = self._read_roots(
+            READER_CLS[CURRENT_LOCKFILE_VERSION],
+            CURRENT_LOCKFILE_VERSION,
+            self._concrete_specs_dict(),
+            self.concretized_roots,
+        )
 
     @property
     def default_view(self):
@@ -2020,7 +2093,7 @@ class Environment:
             # default view if they are installed.
             with spack.store.STORE.db.read_transaction():
                 for view_name, view in self.views.items():
-                    for spec in self.concrete_roots():
+                    for spec in self.installable_roots():
                         if spec in view and spec.package and spack.store.STORE.db.installed(spec):
                             msg = '{0} in view "{1}"'
                             tty.debug(msg.format(spec.name, view_name))
@@ -2038,7 +2111,7 @@ class Environment:
         try:
             with spack.store.STORE.db.read_transaction():
                 installed_roots = [
-                    s for s in self.concrete_roots() if spack.store.STORE.db.installed(s)
+                    s for s in self.installable_roots() if spack.store.STORE.db.installed(s)
                 ]
             mods = uenv.environment_modifications_for_specs(*installed_roots, view=view)
         except Exception as e:
@@ -2170,14 +2243,44 @@ class Environment:
         """
         self.install_specs(None, **install_args)
 
+    def warn_skipped_roots(self) -> None:
+        """Warns about all roots that are not installed because of ``install: false``:
+        marked roots and dependencies."""
+        self._warn_skipped(self._root_status())
+
+    @staticmethod
+    def _warn_skipped(status: _RootStatus) -> None:
+        for root in status.marked.values():
+            tty.warn(_marked_message(root))
+        for spec, blockers in status.blocked:
+            tty.warn(_blocked_message(spec, blockers))
+
     def create_installer(self, specs: Optional[List[Spec]] = None, **install_args):
         """Returns an installer for the given specs of this environment, or for all its roots.
 
         Args:
-            specs: specs to install, by default the concrete roots
+            specs: specs to install, by default the installable roots. Specs that are marked
+                ``install: false``, or depend on a root that is, are skipped with a warning.
             install_args: keyword arguments of ``spack.installer_dispatch.create_installer``
         """
-        specs = specs if specs is not None else self.concrete_roots()
+        status = self._root_status()
+        if specs is None:
+            self._warn_skipped(status)
+            specs = status.installable
+        else:
+            installable_specs = []
+            candidates = [s for s in specs if s.dag_hash() not in status.marked]
+            all_blockers = _install_false_dependencies(candidates, status.marked)
+            for spec in specs:
+                if spec.dag_hash() in status.marked:
+                    tty.warn(_marked_message(status.marked[spec.dag_hash()]))
+                    continue
+                blockers = all_blockers.get(spec.dag_hash())
+                if blockers:
+                    tty.warn(_blocked_message(spec, blockers))
+                else:
+                    installable_specs.append(spec)
+            specs = installable_specs
 
         # Extend the set of specs to overwrite with modified dev specs and their parents
         install_args["overwrite"] = {
@@ -2247,23 +2350,81 @@ class Environment:
 
     def concretized_specs_from_all_included_environments(self):
         seen = {(x.root, x.hash) for x in self.concretized_roots}
-        for included_env in self.included_concretized_roots:
-            yield from self.concretized_specs_from_included_environment(included_env, _seen=seen)
-
-    def concretized_specs_from_included_environment(
-        self, included_env: str, *, _seen: Optional[Set[Tuple[spack.spec.Spec, str]]] = None
-    ):
-        _seen = set() if _seen is None else _seen
-        for x in self.included_concretized_roots[included_env]:
-            if (x.root, x.hash) in _seen:
-                continue
-            _seen.add((x.root, x.hash))
-            yield x.root, self.included_specs_by_hash[included_env][x.hash]
+        for included_env in self.included_envs.roots:
+            yield from self.included_envs.concretized_specs(included_env, seen)
 
     def concrete_roots(self):
         """Same as concretized_specs, except it returns the list of concrete
         roots *without* associated user spec"""
         return [root for _, root in self.concretized_specs()]
+
+    def _marked_roots(self) -> List[Tuple[ConcretizedRootInfo, str]]:
+        """Roots that are not installed because of ``install: false``, each with the entry that
+        is marked"""
+        marked: Dict[Tuple[str, Spec], str] = {}
+        for group in self.manifest.groups():
+            speclist = self.spec_lists.get(self._user_specs_key(group=group))
+            if speclist is None:  # e.g. while the user specs are being removed
+                continue
+            marked.update(
+                ((group, spec), by) for spec, by in zip(speclist.specs, speclist.marked) if by
+            )
+        return [
+            (x, marked[(x.group, x.root)])
+            for x in self.concretized_roots
+            if (x.group, x.root) in marked
+        ]
+
+    def _root_status(self) -> _RootStatus:
+        marked_roots = self._marked_roots()
+        marked_keys = {(x.group, x.root) for x, _ in marked_roots}
+        unmarked = [
+            self.specs_by_hash[x.hash]
+            for x in self.concretized_roots
+            if (x.group, x.root) not in marked_keys
+        ]
+        unmarked.extend(self.included_envs.specs_by_hash.values())
+        # dedupe by hash, user spellings for the same concrete spec can differ between envs
+        unmarked = list({s.dag_hash(): s for s in unmarked}.values())
+
+        unmarked_hashes = {s.dag_hash() for s in unmarked}
+        marked = {
+            x.hash: _MarkedRoot(self.specs_by_hash[x.hash], by)
+            for x, by in marked_roots
+            if x.hash not in unmarked_hashes
+        }
+
+        # for envs without marked roots, skip walking each root's deps
+        if not marked:
+            return _RootStatus(marked, unmarked, unmarked, [])
+
+        installable, blocked = [], []
+        all_blockers = _install_false_dependencies(unmarked, marked)
+        for spec in unmarked:
+            blockers = all_blockers.get(spec.dag_hash())
+            if blockers:
+                blocked.append((spec, blockers))
+            else:
+                installable.append(spec)
+        return _RootStatus(marked, unmarked, installable, blocked)
+
+    def installable_roots(self) -> List[Spec]:
+        """Same as concrete_roots(), but excludes roots marked ``install: false``, and
+        dependent roots."""
+        return self._root_status().installable
+
+    def not_installable_hashes(self) -> Set[str]:
+        """Hashes of the specs that are not installed because of ``install: false``. This covers
+        marked roots, dependent roots, and dependencies not needed by an installed root."""
+        status = self._root_status()
+        # if no marked roots, don't traverse the env
+        if not status.marked:
+            return set()
+        everything = traverse.traverse_nodes(
+            [*status.unmarked, *(r.spec for r in status.marked.values())], key=traverse.by_dag_hash
+        )
+        needed = traverse.traverse_nodes(status.installable, key=traverse.by_dag_hash)
+        return {s.dag_hash() for s in everything} - {s.dag_hash() for s in needed}
 
     def concretized_specs_by(self, *, group: str) -> Iterable[Tuple[Spec, Spec]]:
         """Generates all the (abstract, concrete) spec pairs for a given group"""
@@ -2402,7 +2563,7 @@ class Environment:
     def _lockfile_fingerprint(self) -> Tuple[Any, ...]:
         """Roots and included data, which determine the lockfile content up to version metadata"""
         roots = tuple((str(x.root), x.hash, x.group) for x in self.concretized_roots)
-        return roots, self.included_concrete_spec_data
+        return roots, self.included_envs.lockfile_data()
 
     def _concrete_roots_dict(self):
         if not self.has_groups():
@@ -2446,8 +2607,9 @@ class Environment:
             "concrete_specs": concrete_specs,
         }
 
-        if self.included_concrete_env_root_dirs:
-            data[lockfile_include_key] = self.included_concrete_spec_data
+        included_data = self.included_envs.lockfile_data()
+        if included_data is not None:
+            data[lockfile_include_key] = included_data
 
         return data
 
@@ -2457,60 +2619,63 @@ class Environment:
         self._read_lockfile_dict(lockfile_dict)
         return lockfile_dict
 
-    def _set_included_env_roots(
-        self,
-        env_name: str,
-        env_info: Dict[str, Dict[str, Any]],
-        included_json_specs_by_hash: Dict[str, Dict[str, Any]],
-    ) -> Dict[str, Dict[str, Any]]:
-        """Populates included_concretized_roots from included environment data,
-        including any transitively nested included environments.
+    def _read_included_envs(
+        self, root_dirs: List[str], data: Dict[str, Any], reader, lockfile_version: int
+    ) -> IncludedEnvironments:
+        """Returns the included environments with the given root directories, with the specs
+        parsed from their lockfile data.
 
         Args:
-           env_name: the path of the included environment
-           env_info: included concrete environment data
-           included_json_specs_by_hash: concrete spec data keyed by hash
-
-        Returns: updated specs_by_hash
+            root_dirs: root directories of the included environments, from the manifest
+            data: lockfile data of the included environments, keyed by root directory
+            reader: reader for the lockfile format of ``data``
+            lockfile_version: version of the lockfile format of ``data``
         """
-        self.included_concretized_roots[env_name] = []
+        roots: Dict[str, List[ConcretizedRootInfo]] = {}
+        json_specs_by_hash: Dict[str, Any] = {}
 
-        def add_specs(name, info, specs_by_hash):
-            # Add specs from the environment as well as any of its nested
-            # environments.
-            for root_info in info["roots"]:
-                self.included_concretized_roots[name].append(
-                    ConcretizedRootInfo.from_info_dict(root_info)
-                )
-            if "concrete_specs" in info:
-                specs_by_hash.update(info["concrete_specs"])
+        def add_specs(env_dir, info):
+            # Add specs from the environment as well as any of its nested environments
+            roots.setdefault(env_dir, []).extend(
+                ConcretizedRootInfo.from_info_dict(x) for x in info["roots"]
+            )
+            json_specs_by_hash.update(info.get("concrete_specs", {}))
+            for nested_dir, nested_info in info.get(lockfile_include_key, {}).items():
+                add_specs(nested_dir, nested_info)
 
-            if lockfile_include_key in info:
-                for included_name, included_info in info[lockfile_include_key].items():
-                    if included_name not in self.included_concretized_roots:
-                        self.included_concretized_roots[included_name] = []
-                    add_specs(included_name, included_info, specs_by_hash)
+        for env_dir, info in data.items():
+            roots[env_dir] = []
+            add_specs(env_dir, info)
 
-        add_specs(env_name, env_info, included_json_specs_by_hash)
-        return included_json_specs_by_hash
+        all_roots = [x for env_roots in roots.values() for x in env_roots]
+        specs_by_hash = self._read_roots(reader, lockfile_version, json_specs_by_hash, all_roots)
+        return IncludedEnvironments(root_dirs, data, roots, specs_by_hash)
+
+    def _read_roots(
+        self,
+        reader,
+        lockfile_version: int,
+        json_specs_by_hash: Dict[str, Any],
+        roots: List[ConcretizedRootInfo],
+    ) -> Dict[str, Spec]:
+        """Returns the concrete roots parsed from lockfile nodes, keyed by DAG hash. The hash of
+        each root is updated to the DAG hash, for older lockfiles keyed by other hashes.
+        """
+        if not roots:
+            return {}
+        first_seen, order = self._filter_specs(
+            reader, json_specs_by_hash, [x.hash for x in roots], lockfile_version
+        )
+        for x, dag_hash in zip(roots, order):
+            x.hash = dag_hash
+        return {x.hash: first_seen[x.hash] for x in roots}
 
     def _read_lockfile_dict(self, d):
         """Read a lockfile dictionary into this environment."""
-        self.specs_by_hash = {}
-        self.included_specs_by_hash = {}
-        self.included_concretized_roots = {}
-
         roots = d["roots"]
         self.concretized_roots = [ConcretizedRootInfo.from_info_dict(r) for r in roots]
 
         json_specs_by_hash = d["concrete_specs"]
-        included_json_specs_by_hash = {}
-
-        if lockfile_include_key in d:
-            for env_name, env_info in d[lockfile_include_key].items():
-                included_json_specs_by_hash.update(
-                    self._set_included_env_roots(env_name, env_info, included_json_specs_by_hash)
-                )
 
         current_lockfile_format = d["_meta"]["lockfile-version"]
         try:
@@ -2524,38 +2689,22 @@ class Environment:
                 msg += " You need to use a newer Spack version."
             raise SpackEnvironmentError(msg)
 
-        concretized_order = [x.hash for x in self.concretized_roots]
-        first_seen, concretized_order = self._filter_specs(
-            reader, json_specs_by_hash, concretized_order
+        self.specs_by_hash = self._read_roots(
+            reader, current_lockfile_format, json_specs_by_hash, self.concretized_roots
         )
-        for idx, spec_dag_hash in enumerate(concretized_order):
-            self.concretized_roots[idx].hash = spec_dag_hash
-            self.specs_by_hash[spec_dag_hash] = first_seen[spec_dag_hash]
+        # Included data is ignored if the manifest does not include any environment
+        root_dirs = self.included_envs.root_dirs
+        data = d.get(lockfile_include_key, {}) if root_dirs else {}
+        self.included_envs = self._read_included_envs(
+            root_dirs, data, reader, current_lockfile_format
+        )
 
-        if any(self.included_concretized_roots.values()):
-            first_seen = {}
-
-            for env_name, roots in self.included_concretized_roots.items():
-                order = [x.hash for x in roots]
-                filtered_spec, new_order = self._filter_specs(
-                    reader, included_json_specs_by_hash, order
-                )
-                first_seen.update(filtered_spec)
-                for idx, spec_dag_hash in enumerate(new_order):
-                    roots[idx].hash = spec_dag_hash
-
-            for env_path, roots in self.included_concretized_roots.items():
-                self.included_specs_by_hash[env_path] = {x.hash: first_seen[x.hash] for x in roots}
-
-    def _filter_specs(self, reader, json_specs_by_hash, order_concretized):
+    def _filter_specs(self, reader, json_specs_by_hash, order_concretized, lockfile_version):
         # Track specs by their lockfile key.  Currently, spack uses the finest
         # grained hash as the lockfile key, while older formats used the build
         # hash or a previous incarnation of the DAG hash (one that did not
         # include build deps or package hash).
         specs_by_hash = {}
-
-        # Track specs by their DAG hash, allows handling DAG hash collisions
-        first_seen = {}
 
         # First pass: Put each spec in the map ignoring dependencies
         for lockfile_key, node_dict in json_specs_by_hash.items():
@@ -2585,20 +2734,16 @@ class Environment:
         if reader.SPEC_VERSION < 6:
             spack.repo.reconstruct_virtuals(specs_by_hash.values(), repo=spack.repo.PATH)
 
-        # Traverse the root specs one at a time in the order they appear.
-        # The first time we see each DAG hash, that's the one we want to
-        # keep.  This is only required as long as we support older lockfile
-        # formats where the mapping from DAG hash to lockfile key is possibly
-        # one-to-many.
+        # Lockfiles other than v2 and v3 are keyed by DAG hash
+        if lockfile_version not in (2, 3):
+            return specs_by_hash, order_concretized
 
-        for lockfile_key in order_concretized:
-            for s in specs_by_hash[lockfile_key].traverse():
-                if s.dag_hash() not in first_seen:
-                    first_seen[s.dag_hash()] = s
-
-        # Now make sure concretized_order and our internal specs dict
-        # contains the keys used by modern spack (i.e. the dag_hash
-        # that includes build deps and package hash).
+        # Lockfiles v2 and v3 are keyed by build hash, so nodes differing only in build deps share
+        # a DAG hash. The first of them reached from the roots, in order, is kept.
+        first_seen = {}
+        roots = [specs_by_hash[lockfile_key] for lockfile_key in order_concretized]
+        for s in traverse.traverse_nodes(roots):
+            first_seen.setdefault(s.dag_hash(), s)
 
         order_concretized = [specs_by_hash[h_key].dag_hash() for h_key in order_concretized]
 
@@ -2615,7 +2760,7 @@ class Environment:
             regenerate: regenerate views and run post-write hooks as well as writing if True.
         """
         self.manifest_uptodate_or_warn()
-        if self.specs_by_hash or self.included_concrete_env_root_dirs:
+        if self.specs_by_hash or self.included_envs.root_dirs:
             self.ensure_env_directory_exists(dot_env=True)
             self.update_environment_repository()
             self.manifest.flush()
@@ -2802,9 +2947,9 @@ class ReusableSpecsFactory:
                 continue
 
             env_dir = as_env_dir(source["path"])
-            if env_dir in self.env.included_concrete_env_root_dirs:
+            if env_dir in self.env.included_envs.root_dirs:
                 spec_pairs_from_included_envs = [
-                    x for _, x in self.env.concretized_specs_from_included_environment(env_dir)
+                    x for _, x in self.env.included_envs.concretized_specs(env_dir)
                 ]
                 included_specs = list(traverse.traverse_nodes(spec_pairs_from_included_envs))
                 result.append(
@@ -2888,7 +3033,7 @@ class EnvironmentConcretizer:
             self.env.sync_concretized_specs()
 
         # If a combined env, check updated spec is in the linked envs
-        if self.env.included_concrete_env_root_dirs:
+        if self.env.included_envs.root_dirs:
             self.env.include_concrete_envs()
 
     def _partition_user_specs(
@@ -2901,7 +3046,7 @@ class EnvironmentConcretizer:
         kept_user_specs, new_user_specs = stable_partition(
             self.env.user_specs_by(group=group), lambda x: x in concretized_user_specs
         )
-        kept_user_specs += self.env.included_user_specs
+        kept_user_specs += self.env.included_envs.user_specs()
         return new_user_specs, kept_user_specs
 
     def _order_groups(self) -> List[str]:
@@ -3062,6 +3207,36 @@ def _equiv_dict(first, second):
     return same_values and same_keys_with_same_overrides
 
 
+#: Statuses of specs that are not installed, shown as [x] when ``install: false`` skips the spec
+_NOT_PRESENT = (
+    spack.spec.InstallStatus.absent,
+    spack.spec.InstallStatus.missing,
+    spack.spec.InstallStatus.buildcache,
+)
+
+
+def install_status_fn(
+    env: Optional[Environment],
+    status_fn: Optional[Callable[[Spec], spack.spec.InstallStatus]] = None,
+) -> Callable[[Spec], spack.spec.InstallStatus]:
+    """Status for specs that aren't installed because of ``install:false`` in ``env``."""
+    base = status_fn if status_fn is not None else spack.store.STORE.db.install_status
+    if env is None:
+        return base
+
+    not_installable = env.not_installable_hashes()
+    if not not_installable:
+        return base
+
+    def _status_fn(spec: Spec) -> spack.spec.InstallStatus:
+        status = base(spec)
+        if status in _NOT_PRESENT and spec.dag_hash() in not_installable:
+            return spack.spec.InstallStatus.not_installable
+        return status
+
+    return _status_fn
+
+
 def display_specs(
     specs: List[spack.spec.Spec],
     *,
@@ -3082,7 +3257,7 @@ def display_specs(
         format=spack.spec.DISPLAY_FORMAT,
         hashes=True,
         hashlen=7,
-        status_fn=status_fn if status_fn is not None else spack.store.STORE.db.install_status,
+        status_fn=install_status_fn(active_environment(), status_fn),
         version_style_fn=(
             spack.package_base.non_preferred_version if highlight_non_defaults else None
         ),
@@ -3312,7 +3487,8 @@ def initialize_environment_dir(
 
 
 class ManifestEntry(NamedTuple):
-    """A spec string written in a list of the manifest file"""
+    """A spec string written in a list of the manifest file, either on its own or as the ``spec``
+    attribute of an entry with options"""
 
     #: ``specs`` for the default group, otherwise the name of a definition
     list_name: str
@@ -3428,6 +3604,8 @@ class EnvironmentManifestFile(collections.abc.Mapping):
                     )
                 elif "specs" in item:
                     self._user_specs[group].extend(item["specs"])
+                elif "spec" in item:
+                    self._user_specs[group].append(item)
 
     def _clear_user_specs(self) -> None:
         self._user_specs = {DEFAULT_USER_SPEC_GROUP: []}
@@ -3456,12 +3634,13 @@ class EnvironmentManifestFile(collections.abc.Mapping):
         else:
             containers = [item[list_name] for item in self._active_definitions(list_name)]
 
-        return [
-            ManifestEntry(list_name, container, idx, item, expand(item))
-            for container in containers
-            for idx, item in enumerate(container)
-            if isinstance(item, str) and not item.startswith("$")
-        ]
+        result = []
+        for container in containers:
+            for idx, item in enumerate(container):
+                text = spec_string(item)
+                if text is not None and not text.startswith("$"):
+                    result.append(ManifestEntry(list_name, container, idx, text, expand(text)))
+        return result
 
     def _default_group_lists(self) -> List[List[Any]]:
         """Returns the YAML lists holding the specs of the default group"""
@@ -3490,7 +3669,11 @@ class EnvironmentManifestFile(collections.abc.Mapping):
             replacements: entries, each paired with its new text
         """
         for entry, text in replacements:
-            entry.container[entry.position] = text
+            item = entry.container[entry.position]
+            if isinstance(item, dict):  # spec entry with options, which are kept
+                item["spec"] = text
+            else:
+                entry.container[entry.position] = text
         self._entries_changed([entry for entry, _ in replacements])
 
     def remove_entries(self, entries: List[ManifestEntry]) -> None:
