@@ -12,15 +12,15 @@ set command = $argv[1]
 set varname = $argv[2]
 
 if ( $#argv > 2 ) then
-    set value = $argv[3]
+    set value = "$argv[3]"
 endif
 if ( $#argv == 4 ) then
-    set sep = $argv[4]
+    set sep = "$argv[4]"
 endif
 
 switch ($command)
 case _spack_env_set:
-    setenv $varname $value
+    setenv $varname "$value"
     breaksw
 case _spack_env_unset:
     unsetenv $varname
@@ -28,28 +28,28 @@ case _spack_env_unset:
 case _spack_env_append:
     # set varname to value if varname is not set
     if ( ! `eval echo '$?'$varname` ) then
-        setenv $varname $value
+        setenv $varname "$value"
     else
         # set varname to value if varname is set but empty
         set var = `printenv $varname`
         if ( "$var" == "" ) then
-            setenv $varname $value
+            setenv $varname "$value"
         else
-            setenv $varname $var$sep$value
+            setenv $varname "$var$sep$value"
         endif
     endif
     breaksw
 case _spack_env_prepend:
     # Check if varname is not set
     if ( ! `eval echo '$?'$varname` ) then
-        setenv $varname $value
+        setenv $varname "$value"
     else
         # Check if varname is set but empty
         set var = `printenv $varname`
         if ( "$var" == "" ) then
-            setenv $varname $value
+            setenv $varname "$value"
         else
-            setenv $varname $value$sep$var
+            setenv $varname "$value$sep$var"
         endif
     endif
     breaksw
@@ -74,7 +74,7 @@ case _spack_env_remove_value:
         endif
     endif
 
-    setenv $varname $result
+    setenv $varname "$result"
     breaksw
 case _spack_env_remove_first:
     if ( ! `eval echo '$?'$varname` ) then
@@ -96,7 +96,7 @@ case _spack_env_remove_first:
         endif
     endif
 
-    setenv $varname $result
+    setenv $varname "$result"
     breaksw
 case _spack_env_remove_last:
     if ( ! `eval echo '$?'$varname` ) then
@@ -118,7 +118,7 @@ case _spack_env_remove_last:
         endif
     endif
 
-    setenv $varname $result
+    setenv $varname "$result"
     breaksw
 case _spack_env_prune_duplicates:
     # Only command that takes sep at position 3
@@ -126,6 +126,6 @@ case _spack_env_prune_duplicates:
 
     # This is heinous awk magic and I hate it...     for each field       print         if new       sep if not 1st field to print else ""
     set result = `printenv $varname | awk -F"$sep" '{for(i=1; i<=NF; i++) printf "%s", (\\!seen[$i]++? (i==1?"":FS) $i: "")}'`
-    setenv $varname $result
+    setenv $varname "$result"
     breaksw
 endsw
