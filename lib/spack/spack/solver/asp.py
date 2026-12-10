@@ -691,7 +691,7 @@ def _merge_deprecated_errors(error_args):
 
 
 def _raise_if_no_compiler_is_available(setup: "SpackSolverSetup") -> None:
-    needs_compiler = any(x in setup.possible_virtuals for x in ("c", "cxx", "fortran"))
+    needs_compiler = any(x in setup.possible_virtuals for x in COMPILER_WRAPPER_LANGUAGES)
     if needs_compiler and not setup.possible_compilers:
         raise spack.compilers.config.NoAvailableCompilerError(
             "no compiler configured, and Spack cannot find working compilers in PATH, in the "
