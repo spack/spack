@@ -210,9 +210,12 @@ class SpecClauseGenerator:
                 variant_clause = f.variant_value(name, vname, value)
                 if variant.concrete and variant.type == vt.VariantType.MULTI and not spec.concrete:
                     if body is False:
+                        # The last argument is the origin of the request: the solver checks
+                        # requests with different value sets separately
                         variant_clause.args = (
                             f"concrete_{variant_clause.args[0]}",
                             *variant_clause.args[1:],
+                            ",".join(str(x) for x in variant.values),
                         )
                     else:
                         clauses.append(fn.attr("concrete_variant_request", name, vname, value))
