@@ -362,7 +362,6 @@ class SpackNamespace(types.ModuleType):
         self.__path__ = []
         self.__name__ = namespace
         self.__package__ = namespace
-        self.__modules = {}
 
     def __getattr__(self, name):
         """Getattr lazily loads modules if they're not already loaded."""
