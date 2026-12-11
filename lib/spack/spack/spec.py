@@ -5989,17 +5989,6 @@ class DuplicateArchitectureError(spack.error.SpecError):
     """Raised when the same architecture occurs in a spec twice."""
 
 
-class InvalidDependencyError(spack.error.SpecError):
-    """Raised when a dependency in a spec is not actually a dependency
-    of the package."""
-
-    def __init__(self, pkg, deps):
-        self.invalid_deps = deps
-        super().__init__(
-            "Package {0} does not depend on {1}".format(pkg, spack.util.string.comma_or(deps))
-        )
-
-
 class UnsatisfiableSpecNameError(spack.error.UnsatisfiableSpecError):
     """Raised when two specs aren't even for the same package."""
 
