@@ -55,6 +55,7 @@ from spack.compilers.adaptor import DeprecatedCompiler
 from spack.enums import Deprecation
 from spack.error import InstallError, NoURLError, PackageError
 from spack.filesystem_view import YamlFilesystemView
+from spack.languages import COMPILER_WRAPPER_LANGUAGES
 from spack.resource import Resource
 from spack.util import tty
 from spack.util.filesystem import AlreadyExistsError, find_all_shared_libraries, islink, symlink
@@ -1988,7 +1989,7 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
 
     def do_test(self, *, dirty=False, externals=False, timeout: Optional[int] = None):
         if self.test_requires_compiler and not any(
-            lang in self.spec for lang in ("c", "cxx", "fortran")
+            lang in self.spec for lang in COMPILER_WRAPPER_LANGUAGES
         ):
             tty.error(
                 f"Skipping tests for package {self.spec}, since a compiler is required, "

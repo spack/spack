@@ -105,6 +105,7 @@ import spack.util.tty.color as clr
 import spack.variant as vt
 import spack.version
 import spack.version as vn
+from spack.languages import COMPILER_WRAPPER_LANGUAGES, LEGACY_COMPILER_WRAPPER_LANGUAGES
 from spack.util import lang, tty
 
 from .enums import PropagationPolicy
@@ -916,7 +917,7 @@ class DeprecatedCompilerSpec(lang.DeprecatedProperty):
             assert compiler is not None, "a compiler spec is expected"
             return CompilerSpec(compiler)
 
-        for language in ("c", "cxx", "fortran"):
+        for language in LEGACY_COMPILER_WRAPPER_LANGUAGES:
             deps = instance.dependencies(virtuals=language)
             if deps:
                 return CompilerSpec(deps[0])
@@ -1750,7 +1751,7 @@ def _satisfying_edges(lhs_node: "Spec", rhs_edge: DependencySpec) -> Iterator[De
             lhs_node,
             compiler_spec,
             depflag=dt.BUILD,
-            virtuals=("c", "cxx", "fortran"),
+            virtuals=LEGACY_COMPILER_WRAPPER_LANGUAGES,
             direct=True,
         )
         if _satisfies_edge_attributes(compiler_edge, rhs_edge):
@@ -3216,13 +3217,15 @@ class Spec:
             if spec.name and not repo.is_virtual(spec.name):
                 repo.get_pkg_class(spec.fullname)
 
-            # FIXME: atm allow '%' on abstract specs only if they depend on C, C++, or Fortran
+            # FIXME: atm allow '%' on abstract specs only if they depend on a language
+            # FIXME: (e.g. c or c++)
             if spec.dependencies(deptype="build"):
                 pkg_cls = repo.get_pkg_class(spec.fullname)
                 pkg_dependencies = pkg_cls.dependency_names()
-                if not any(x in pkg_dependencies for x in ("c", "cxx", "fortran")):
+                if not any(x in pkg_dependencies for x in COMPILER_WRAPPER_LANGUAGES):
                     raise UnsupportedCompilerError(
-                        f"{spec.fullname} does not depend on 'c', 'cxx, or 'fortran'"
+                        f"{spec.fullname} does not depend on any of "
+                        f"{' '.join(COMPILER_WRAPPER_LANGUAGES)}"
                     )
 
             # Ensure correctness of variants (if the spec is not virtual)
@@ -4545,7 +4548,7 @@ class Spec:
         # TODO: get rid of the space here and make formatting smarter
         return " " + self._format_dependencies(
             "{name}{@version}",
-            include=lambda dep: any(lang in dep.virtuals for lang in ("c", "cxx", "fortran")),
+            include=lambda dep: any(lang in dep.virtuals for lang in COMPILER_WRAPPER_LANGUAGES),
             deptypes=False,
             _force_direct=True,
         )
