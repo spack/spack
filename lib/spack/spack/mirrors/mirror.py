@@ -56,13 +56,13 @@ def _url_or_path_to_url(url_or_path: str) -> str:
     This helper function takes care of distinguishing between URLs and paths, and
     canonicalizes paths before transforming them into file:// URLs."""
     # Is it a supported URL already? Then don't do path-related canonicalization.
-    test_url = spack.config.substitute_path_variables(url_or_path)
+    test_url = spack.config.canonicalize_path(url_or_path)
     parsed = urllib.parse.urlparse(test_url)
     if parsed.scheme in supported_url_schemes:
         return test_url
 
     # Otherwise we interpret it as path, and we should promote it to file:// URL.
-    return url_util.path_to_file_url(spack.config.canonicalize_path(url_or_path))
+    return url_util.path_to_file_url(test_url)
 
 
 class Mirror:
