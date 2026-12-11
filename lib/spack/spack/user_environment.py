@@ -218,13 +218,13 @@ def write_shell_script(shell_script_path: str, mods: str, shell: str):
         if "_spack_env_" in mods:
             if shell == "sh":
                 env_mods_path = os.path.join(
-                    spack.paths.share_path, "spack", "environment-mods.sh"
+                    spack.paths.share_path, "environment-mods.sh"
                 )
                 preamble = f". {shlex.quote(env_mods_path)}\n\n"
             elif shell == "csh":
                 # Define aliases that call the environment-mods.csh script
                 env_mods_path = os.path.join(
-                    spack.paths.share_path, "spack", "environment-mods.csh"
+                    spack.paths.share_path, "environment-mods.csh"
                 )
                 quoted_path = shlex.quote(env_mods_path)
                 preamble = (
@@ -245,17 +245,17 @@ def write_shell_script(shell_script_path: str, mods: str, shell: str):
                 )
             elif shell == "fish":
                 env_mods_path = os.path.join(
-                    spack.paths.share_path, "spack", "environment-mods.fish"
+                    spack.paths.share_path, "environment-mods.fish"
                 )
                 preamble = f"source {shlex.quote(env_mods_path)}\n\n"
             elif shell == "bat":
                 env_mods_path = os.path.join(
-                    spack.paths.share_path, "spack", "environment-mods.bat"
+                    spack.paths.share_path, "environment-mods.bat"
                 )
                 preamble = f"call {shlex.quote(env_mods_path)}\n\n"
             elif shell == "pwsh":
                 env_mods_path = os.path.join(
-                    spack.paths.share_path, "spack", "environment-mods.ps1"
+                    spack.paths.share_path, "environment-mods.ps1"
                 )
                 preamble = f". {shlex.quote(env_mods_path)}\n\n"
 
