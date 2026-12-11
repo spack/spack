@@ -12,7 +12,6 @@ import shutil
 import stat
 import sys
 from argparse import Namespace
-from os import getuid
 from typing import Any, Dict, Optional
 
 import pytest
@@ -748,7 +747,7 @@ def test_env_activate_without_view(
     assert "SPACK_ENV_VIEW" not in activate_content
 
 
-@pytest.mark.skipif(getuid() == 0, reason="user is root")
+@pytest.mark.skipif(spack.config.get_user() == "root", reason="user is root")
 @pytest.mark.parametrize(
     "shell", (["--bat", "--pwsh"] if sys.platform == "win32" else ["--sh", "--csh", "--fish"])
 )

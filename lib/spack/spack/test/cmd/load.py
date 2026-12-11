@@ -11,6 +11,7 @@ from contextlib import contextmanager
 import pytest
 
 import spack.concretize
+import spack.config
 import spack.hooks.generate_spec_scripts as spec_script
 import spack.store
 import spack.user_environment as uenv
@@ -519,6 +520,7 @@ def test_load_outputs_module_env_modifications(
     assert spec_script.source_script(load_script_path, shell[2:]) in load_output
 
 
+@pytest.mark.skipif(spack.config.get_user() == "root", reason="user is root")
 @pytest.mark.parametrize(
     "shell", (["--bat", "--pwsh"] if sys.platform == "win32" else ["--sh", "--csh", "--fish"])
 )
@@ -526,7 +528,8 @@ def test_load_readonly_prefix_outputs_env_modifications(
     shell, install_mockery, mock_fetch, mock_archive, mock_packages
 ):
     """Test that if the .spack directory is read-only, when loading a package
-    spack outputs the environment modifications to stdout instead of writing to a script.
+    spack outputs the environment modifications to stdout instead of writing to a script,
+    without any error messages (silent fallback).
     """
     spec = spack.concretize.concretize_one("mpileaks")
     PackageInstaller([spec.package], fake=True).install()
@@ -539,9 +542,6 @@ def test_load_readonly_prefix_outputs_env_modifications(
 
     with _read_only_dir(spack_dir):
         load_output = load(shell, "mpileaks", fail_on_error=False)
-
-    assert f"Error generating {load_script_path}" in load_output
-    assert "Permission denied" in load_output
 
     cmd_name = _get_shell_cmd_invocation("_spack_env_prepend", shell)
 

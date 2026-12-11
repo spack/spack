@@ -334,7 +334,8 @@ eval "spack() {
 if [ "$_sp_shell" = bash ]; then
     export -f spack
     export -f _spack_shell_wrapper
-    # Export helper functions so they work in subshells (e.g., from scripts)
+
+    # Export environment modificaiton helper functions
     export -f _separator_exists
     export -f _spack_env_varname_is_empty
     export -f _spack_env_set

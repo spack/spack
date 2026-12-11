@@ -105,7 +105,7 @@ def unload(parser, args):
         if args.fresh or spec.external:
             _, commands = spec_script.get_environment_modifications(spec, shell, use_cache=False)
             sys.stdout.write(commands)
-            return
+            continue
         else:
             unload_script_path = spec_script.path_to_unload_shell_script(spec, shell)
 
@@ -115,19 +115,21 @@ def unload(parser, args):
                 try:
                     # Try to get cached repo if it exists
                     cached_repo = spec_script.make_repo_path(spack_dir)
-                    _, mods = spec_script.get_environment_modifications(
+                    _, unload_mods = spec_script.get_environment_modifications(
                         spec, shell, cached_repo, use_cache=True
                     )
                 except Exception as err:
                     tty.die(f"Error generating environment modifications for {spec}:\n{err}")
 
                 try:
-                    spec_script.write_script(unload_script_path, mods, shell)
+                    # Will only write the load script if it doesn't exist
+                    spec_script.write_script(unload_script_path, unload_mods, shell)
+                    commands = spec_script.source_script(unload_script_path, shell)
                 except Exception as err:
-                    tty.debug(f"Error writing to {unload_script_path}\n{err}")
-                    sys.stdout.write(mods)
-
-            commands = spec_script.source_script(unload_script_path, shell)
+                    tty.debug(f"Could not write load script, using fallback \n{err}")
+                    commands = unload_mods
+            else:
+                commands = spec_script.source_script(unload_script_path, shell)
 
         env_mods = uenv.prefix_inspections_environment_modifications([spec]).reversed()
         if env_mods:
