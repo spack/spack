@@ -37,9 +37,6 @@ from spack.util.tty.color import colorize
 
 from ..enums import InstallRecordStatus
 
-# cmd has a submodule called "list" so preserve the python list module
-python_list = list
-
 # Patterns to ignore in the commands directory when looking for commands.
 ignore_files = r"^\.|^__init__.py$|^#"
 
