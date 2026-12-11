@@ -434,3 +434,14 @@ def test_mirror_name_or_url_dir_parsing(tmp_path: pathlib.Path):
     with working_dir(curdir):
         assert mirror_name_or_url(".").fetch_url == curdir.as_uri()
         assert mirror_name_or_url("..").fetch_url == tmp_path.as_uri()
+
+
+@pytest.mark.regression("53466")
+def test_mirror_url_from_env_var_resolves_correctly(monkeypatch):
+    """Prior attemtps to detect a file or url skipped variable expansion
+    This lead to a variable expansion being treated as an abs file path plus the url
+    """
+    expected_url = "http://somemirror:80"
+    monkeypatch.setenv("REMAP_CACHE_URL", expected_url)
+    m = spack.mirrors.mirror.Mirror({"url": r"${REMAP_CACHE_URL}"})
+    assert m.get_url("fetch") == expected_url
