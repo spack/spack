@@ -346,7 +346,6 @@ _dest_to_fish_complete = {
     ("config", "section"): "-f -a '(__fish_spack_config_sections)'",
     ("develop", "specs?"): "-f -k -a '(__fish_spack_specs_or_id)'",
     ("diff", "specs?"): "-f -a '(__fish_spack_installed_specs)'",
-    ("gpg sign", "output"): "-f -a '(__fish_complete_directories)'",
     ("gpg", "keys?"): "-f -a '(__fish_spack_gpg_keys)'",
     ("graph", "specs?"): "-f -k -a '(__fish_spack_specs_or_id)'",
     ("help", "help_command"): "-f -a '(__fish_spack_commands)'",
