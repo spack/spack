@@ -377,6 +377,7 @@ complete -c spack -n '__fish_spack_using_command_pos 0 ' -f -a edit -d 'open pac
 complete -c spack -n '__fish_spack_using_command_pos 0 ' -f -a env -d 'manage environments'
 complete -c spack -n '__fish_spack_using_command_pos 0 ' -f -a extensions -d 'list extensions for package'
 complete -c spack -n '__fish_spack_using_command_pos 0 ' -f -a external -d 'manage external packages in Spack configuration'
+complete -c spack -n '__fish_spack_using_command_pos 0 ' -f -a extract-patch -d 'extract a patch from a developed package'
 complete -c spack -n '__fish_spack_using_command_pos 0 ' -f -a fetch -d 'fetch archives for packages'
 complete -c spack -n '__fish_spack_using_command_pos 0 ' -f -a find -d 'list and search installed packages'
 complete -c spack -n '__fish_spack_using_command_pos 0 ' -f -a gc -d 'remove specs that are now no longer needed'
@@ -1856,6 +1857,20 @@ complete -c spack -n '__fish_spack_using_command external read-cray-manifest' -l
 complete -c spack -n '__fish_spack_using_command external read-cray-manifest' -l dry-run -d 'don'"'"'t modify DB with files that are read'
 complete -c spack -n '__fish_spack_using_command external read-cray-manifest' -l fail-on-error -f -a fail_on_error
 complete -c spack -n '__fish_spack_using_command external read-cray-manifest' -l fail-on-error -d 'if a manifest file cannot be parsed, fail and report the full stack trace'
+
+# spack extract-patch
+set -g __fish_spack_optspecs_spack_extract_patch h/help o/output= A/apply-for-version= no-update-package force
+complete -c spack -n '__fish_spack_using_command_pos 0 extract-patch' -f -a '(__fish_spack_packages)'
+complete -c spack -n '__fish_spack_using_command extract-patch' -s h -l help -f -a help
+complete -c spack -n '__fish_spack_using_command extract-patch' -s h -l help -d 'show this help message and exit'
+complete -c spack -n '__fish_spack_using_command extract-patch' -s o -l output -r -f -a output
+complete -c spack -n '__fish_spack_using_command extract-patch' -s o -l output -r -d 'output patch filename (default: <package>-<sha>.patch)'
+complete -c spack -n '__fish_spack_using_command extract-patch' -s A -l apply-for-version -r -f -a apply_for_version
+complete -c spack -n '__fish_spack_using_command extract-patch' -s A -l apply-for-version -r -d 'version to apply patch to: explicit version ("develop", "1.2.3") or ".next" (auto-detect CalVer vs semantic versioning)'
+complete -c spack -n '__fish_spack_using_command extract-patch' -l no-update-package -f -a no_update_package
+complete -c spack -n '__fish_spack_using_command extract-patch' -l no-update-package -d 'don'"'"'t update package.py with patch directive'
+complete -c spack -n '__fish_spack_using_command extract-patch' -l force -f -a force
+complete -c spack -n '__fish_spack_using_command extract-patch' -l force -d 'with -A=.next, error if current commit matches existing version'
 
 # spack fetch
 set -g __fish_spack_optspecs_spack_fetch h/help n/no-checksum m/missing D/dependencies f/force U/fresh reuse fresh-roots deprecated
