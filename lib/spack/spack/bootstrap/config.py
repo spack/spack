@@ -43,7 +43,7 @@ def spec_for_current_python() -> str:
 def root_path() -> str:
     """Root of all the bootstrap related folders"""
     return spack.config.canonicalize_path(
-        spack.config.CONFIG.get("bootstrap:root", spack.paths.default_user_bootstrap_path)
+        spack.config.CONFIG.get("bootstrap:root", "$state_home/bootstrap")
     )
 
 
@@ -90,8 +90,7 @@ def ensure_bootstrap_configuration() -> Generator:
     """Swap the current configuration for the one used to bootstrap Spack.
 
     The context manager is reference counted to ensure we don't swap multiple
-    times if there's nested use of it in the stack. One compelling use case
-    is bootstrapping patchelf during the bootstrap of clingo.
+    times if there's nested use of it in the stack.
     """
     global _REF_COUNT  # pylint: disable=global-statement
     already_swapped = bool(_REF_COUNT)
@@ -132,7 +131,10 @@ def _bootstrap_config_scopes() -> Sequence["spack.config.ConfigScope"]:
     config_scopes: MutableSequence["spack.config.ConfigScope"] = [
         spack.config.InternalConfigScope("_builtin", spack.config.CONFIG_DEFAULTS)
     ]
-    configuration_paths = (spack.config.CONFIGURATION_DEFAULTS_PATH, ("bootstrap", _config_path()))
+    configuration_paths = (
+        ("defaults", os.path.join(spack.paths.etc_path, "defaults")),
+        ("bootstrap", _config_path()),
+    )
     for name, path in configuration_paths:
         generic_scope = spack.config.DirectoryConfigScope(name, path)
         config_scopes.append(generic_scope)

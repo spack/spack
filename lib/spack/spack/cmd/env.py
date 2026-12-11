@@ -681,7 +681,7 @@ def _env_untrack_or_remove(
                 continue
 
             # check if an environment is included in another
-            if remove_env.path in env.included_concrete_env_root_dirs:
+            if remove_env.path in env.included_envs.root_dirs:
                 msg = f"Environment '{remove_env.name}' is used by environment '{env.name}'"
                 if force:
                     tty.warn(msg)

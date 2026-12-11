@@ -5,7 +5,6 @@ import collections
 import itertools
 import os
 import re
-import sys
 from typing import Dict, Iterable, List, Optional
 
 import spack.vendor.macholib.mach_o
@@ -16,21 +15,13 @@ import spack.util.filesystem as fs
 import spack.util.lang
 from spack.util import elf, executable, tty
 from spack.util.filesystem import readlink, symlink
-from spack.util.lang import memoized
 
-from .relocate_text import BinaryFilePrefixReplacer, PrefixToPrefix, TextFilePrefixReplacer
-
-
-@memoized
-def _patchelf() -> Optional[executable.Executable]:
-    """Return the full path to the patchelf binary, if available, else None."""
-    import spack.bootstrap
-
-    if sys.platform == "darwin":
-        return None
-
-    with spack.bootstrap.ensure_bootstrap_configuration():
-        return spack.bootstrap.ensure_patchelf_in_path_or_raise()
+from .relocate_text import (
+    BinaryFilePrefixReplacer,
+    CannotGrowString,
+    PrefixToPrefix,
+    TextFilePrefixReplacer,
+)
 
 
 def _decode_macho_data(bytestring):
@@ -178,36 +169,6 @@ def _macholib_get_paths(cur_path):
     return (rpaths, deps, ident)
 
 
-def _set_elf_rpaths_and_interpreter(
-    target: str, rpaths: List[str], interpreter: Optional[str] = None
-) -> Optional[str]:
-    """Replace the original RPATH of the target with the paths passed as arguments.
-
-    Args:
-        target: target executable. Must be an ELF object.
-        rpaths: paths to be set in the RPATH
-        interpreter: optionally set the interpreter
-
-    Returns:
-        A string concatenating the stdout and stderr of the call to ``patchelf`` if it was invoked
-    """
-    # Join the paths using ':' as a separator
-    rpaths_str = ":".join(rpaths)
-
-    try:
-        # TODO: error handling is not great here?
-        # TODO: revisit the use of --force-rpath as it might be conditional
-        # TODO: if we want to support setting RUNPATH from binary packages
-        args = ["--force-rpath", "--set-rpath", rpaths_str]
-        if interpreter:
-            args.extend(["--set-interpreter", interpreter])
-        args.append(target)
-        return _patchelf()(*args, output=str, error=str)
-    except executable.ProcessError as e:
-        tty.warn(str(e))
-        return None
-
-
 def relocate_macho_binaries(
     path_names, prefix_to_prefix, rpath_transform: Optional[elf.RpathTransform] = None
 ):
@@ -250,10 +211,9 @@ def relocate_elf_binaries(
                 path, prefix_to_prefix_bin, rpath_transform
             )
         except elf.ElfCStringUpdatesFailed as e:
-            # Fall back to `patchelf --set-rpath ... --set-interpreter ...`
-            rpaths = e.rpath.new_value.decode("utf-8").split(":") if e.rpath else []
-            interpreter = e.pt_interp.new_value.decode("utf-8") if e.pt_interp else None
-            _set_elf_rpaths_and_interpreter(path, rpaths=rpaths, interpreter=interpreter)
+            action = e.rpath if e.rpath and not e.rpath.inplace else e.pt_interp
+            assert action is not None
+            raise CannotGrowString(action.old_value, action.new_value) from e
 
 
 def relocate_links(links: Iterable[str], prefix_to_prefix: Dict[str, str]) -> None:

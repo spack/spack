@@ -9,7 +9,6 @@ import tempfile
 import spack.binary_distribution
 import spack.config
 import spack.mirrors.mirror
-import spack.paths
 import spack.stage
 import spack.util.gpg
 import spack.util.url
@@ -120,23 +119,6 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
     )
     publish.set_defaults(func=gpg_publish, subparser=publish)
 
-    # Deprecated
-    verify = subparsers.add_parser("verify", help=gpg_verify.__doc__)
-    arguments.add_common_arguments(verify, ["installed_spec"])
-    verify.add_argument("signature", type=str, nargs="?", help="the signature file")
-    verify.set_defaults(func=gpg_verify, subparser=verify)
-
-    sign = subparsers.add_parser("sign", help=gpg_sign.__doc__)
-    sign.add_argument(
-        "--output", metavar="DEST", type=str, help="the directory to place signatures"
-    )
-    sign.add_argument("--key", metavar="KEY", type=str, help="the key to use for signing")
-    sign.add_argument(
-        "--clearsign", action="store_true", help="if specified, create a clearsign signature"
-    )
-    arguments.add_common_arguments(sign, ["installed_spec"])
-    sign.set_defaults(func=gpg_sign, subparser=sign)
-
 
 def gpg_create(args):
     """create a new key"""
@@ -180,7 +162,7 @@ def gpg_init(args):
     """add the default keys to the keyring"""
     import_dir = args.import_dir
     if import_dir is None:
-        import_dir = spack.paths.gpg_keys_path
+        import_dir = spack.config.gpg_keys_path()
 
     for root, _, filenames in os.walk(import_dir):
         for filename in filenames:
@@ -210,22 +192,6 @@ def gpg_publish(args):
         spack.binary_distribution._url_push_keys(
             mirror, keys=args.keys, tmpdir=tmpdir, update_index=args.update_index
         )
-
-
-def gpg_sign(args):
-    """sign a package"""
-    args.subparser.error(
-        "This command has been deprecated as it no longer applies to any supported build cache. "
-        "Use `gpg --detach-sign` instead"
-    )
-
-
-def gpg_verify(args):
-    """verify a signed package"""
-    args.subparser.error(
-        "This command has been deprecated as it no longer applies to any supported build cache. "
-        "Use `gpg --verify` instead"
-    )
 
 
 def gpg(parser, args):

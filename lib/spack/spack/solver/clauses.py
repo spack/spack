@@ -210,9 +210,12 @@ class SpecClauseGenerator:
                 variant_clause = f.variant_value(name, vname, value)
                 if variant.concrete and variant.type == vt.VariantType.MULTI and not spec.concrete:
                     if body is False:
+                        # The last argument is the origin of the request: the solver checks
+                        # requests with different value sets separately
                         variant_clause.args = (
                             f"concrete_{variant_clause.args[0]}",
                             *variant_clause.args[1:],
+                            ",".join(str(x) for x in variant.values),
                         )
                     else:
                         clauses.append(fn.attr("concrete_variant_request", name, vname, value))
@@ -329,6 +332,8 @@ class SpecClauseGenerator:
                 for virtual_name in dspec.virtuals:
                     clauses.append(fn.attr("virtual_on_edge", name, dep.name, virtual_name))
                     clauses.append(fn.attr("virtual_node", virtual_name))
+            elif dspec.depflag != dt.BUILD:
+                clauses.append(fn.attr("concrete_edge_has_also_build_type", name, dep.name))
 
         # imposing hash constraints for all but pure build deps of
         # already-installed concrete specs.
@@ -381,6 +386,9 @@ class SpecClauseGenerator:
         for clause in dependency_clauses:
             clause.name = "node_requirement"
             clauses.append(fn.attr("direct_dependency", name, clause))
+        for dependency_type in dt.flag_to_tuple(dspec.depflag):
+            edge_type = fn.node_requirement("edge_type", dep.name, dependency_type)
+            clauses.append(fn.attr("direct_dependency", name, edge_type))
         return clauses
 
     def _spec_clauses(

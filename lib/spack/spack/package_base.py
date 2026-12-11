@@ -611,13 +611,7 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
     #: for immediate dependencies.
     transitive_rpaths: bool = True
 
-    #: List of shared objects that should be replaced with a different library at
-    #: runtime. Typically includes stub libraries like ``libcuda.so``. When linking
-    #: against a library listed here, the dependent will only record its soname
-    #: or filename, not its absolute path, so that the dynamic linker will search
-    #: for it. Note: accepts both file names and directory names, for example
-    #: ``["libcuda.so", "stubs"]`` will ensure ``libcuda.so`` and all libraries in the
-    #: ``stubs`` directory are not bound by path.
+    #: Has no effect since ``config:shared_linking:bind`` was deprecated.
     non_bindable_shared_objects: List[str] = []
 
     #: List of fnmatch patterns of library file names (specifically DT_NEEDED entries) that are not

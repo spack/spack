@@ -206,6 +206,69 @@ def test_buildcache_autopush(tmp_path: pathlib.Path, install_mockery, mock_fetch
     assert (mirror_autopush_dir / specs_dirs / manifest_file).exists()
 
 
+@pytest.fixture(
+    params=[
+        # A regular file where the mirror directory should be makes the upload fail
+        ("not_a_dir", [], spack.binary_distribution.PushToBuildCacheError),
+        # An unset access token variable makes resolving the credentials fail
+        (
+            "mirror",
+            ["--s3-access-token-variable", "SPACK_TEST_UNSET_TOKEN"],
+            spack.error.MirrorError,
+        ),
+    ],
+    ids=["upload", "credentials"],
+)
+def failing_autopush_mirror(request, tmp_path: pathlib.Path, monkeypatch, install_mockery):
+    """Add an autopush mirror that fails to push, and return the expected push error"""
+    mirror_name, extra_args, push_error = request.param
+    (tmp_path / "not_a_dir").write_text("not a directory")
+    monkeypatch.delenv("SPACK_TEST_UNSET_TOKEN", raising=False)
+    mirror(
+        "add",
+        "--autopush",
+        "--unsigned",
+        *extra_args,
+        "mirror-autopush",
+        (tmp_path / mirror_name).as_uri(),
+    )
+    return push_error
+
+
+@pytest.mark.disable_clean_stage_check
+def test_buildcache_autopush_failure_is_fatal(
+    failing_autopush_mirror, install_mockery, mock_fetch, installer_variant
+):
+    """Test that autopush failures fail the install with autopush:fail_on_error:true"""
+    push_error = failing_autopush_mirror
+    spack.config.CONFIG.set(
+        "mirrors:mirror-autopush:autopush", {"enable": True, "fail_on_error": True}
+    )
+    s = spack.concretize.concretize_one("trivial-install-test-package")
+
+    # The old installer propagates the push error, the new one reports a failed build
+    with pytest.raises((push_error, spack.error.InstallError)):
+        install("--fake", "trivial-install-test-package")
+    assert f"{push_error.__name__}: " in install.output
+    assert not s.installed
+
+
+@pytest.mark.disable_clean_stage_check
+def test_buildcache_autopush_failure_is_not_fatal(
+    failing_autopush_mirror, install_mockery, mock_fetch, installer_variant
+):
+    """Test that autopush failures only warn with autopush:fail_on_error:false"""
+    spack.config.CONFIG.set(
+        "mirrors:mirror-autopush:autopush", {"enable": True, "fail_on_error": False}
+    )
+    s = spack.concretize.concretize_one("trivial-install-test-package")
+
+    # The new installer only shows build output on stdout with --verbose
+    out = install("--verbose", "--fake", "trivial-install-test-package")
+    assert s.installed
+    assert "Failed to push to build cache 'mirror-autopush'" in out
+
+
 def test_buildcache_sync(
     mutable_mock_env_path,
     install_mockery,
