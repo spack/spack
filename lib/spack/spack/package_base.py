@@ -967,14 +967,6 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
             version: The version for which a URL is sought."""
         return self._implement_all_urls_for_version(version)[0]
 
-    def _update_external_dependencies(
-        self, extendee_spec: Optional[spack.spec.Spec] = None
-    ) -> None:
-        """
-        Method to override in package classes to handle external dependencies
-        """
-        pass
-
     def detect_dev_src_change(self) -> bool:
         """
         Method for checking for source code changes to trigger rebuild/reinstall
