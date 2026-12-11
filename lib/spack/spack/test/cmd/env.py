@@ -3868,7 +3868,8 @@ spack:
     - [mpileaks]
   packages:
     all:
-      compiler: [gcc]
+      providers:
+        mpi: [mpich]
   view: true
 """
 

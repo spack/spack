@@ -623,15 +623,9 @@ def test_non_existing_variants_under_all(concretize_scope, mock_packages):
 @pytest.mark.parametrize(
     "packages_yaml,spec_str,expected_satisfies",
     [
-        # In the tests below we set the compiler preference to "gcc" to be explicit on the
-        # fact that "clang" is not the preferred compiler. That helps making more robust the
-        # tests that verify enforcing "%clang" as a requirement.
         (
             """\
     packages:
-      all:
-        compiler: ["gcc", "clang"]
-
       libelf:
         require:
         - one_of: ["%clang"]
@@ -643,9 +637,6 @@ def test_non_existing_variants_under_all(concretize_scope, mock_packages):
         (
             """\
     packages:
-      all:
-        compiler: ["gcc", "clang"]
-
       libelf:
         require:
         - one_of: ["%clang"]
@@ -657,9 +648,6 @@ def test_non_existing_variants_under_all(concretize_scope, mock_packages):
         (
             """\
     packages:
-      all:
-        compiler: ["gcc", "clang"]
-
       libelf:
         require:
         - spec: "%clang"
@@ -671,9 +659,6 @@ def test_non_existing_variants_under_all(concretize_scope, mock_packages):
         (
             """\
     packages:
-      all:
-        compiler: ["gcc", "clang"]
-
       libelf:
         require:
         - spec: "@0.8.13"
