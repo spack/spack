@@ -152,6 +152,15 @@ def test_monkey_patching_test_log_file():
     assert builder.pkg_with_dispatcher.tester.test_log_file == "/some/file"
 
 
+@pytest.mark.usefixtures("builder_test_repository", "config", "working_env")
+def test_wrapped_pkg_shares_attributes_set_later():
+    """Attributes set on the package after its builder is created, like its stage, are the same
+    through the wrapper of an old-style package."""
+    s = spack.concretize.concretize_one("old-style-autotools")
+    builder = spack.builder.create(s.package)
+    assert builder.pkg_with_dispatcher.stage is s.package.stage
+
+
 # Windows context manager's __exit__ fails with ValueError ("I/O operation
 # on closed file").
 @pytest.mark.not_on_windows("Does not run on windows")
