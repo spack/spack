@@ -215,7 +215,7 @@ def activate(
         if view and env.has_view(view):
             with spack.store.STORE.db.read_transaction():
                 prefix_mods, spec_mods = env.add_view_to_env(env_mods, view)
-                env_mods.extend(spec_mods)
+
     except (spack.repo.UnknownPackageError, spack.repo.UnknownNamespaceError) as e:
         tty.error(e)
         tty.die(
@@ -274,7 +274,7 @@ def deactivate(active_env, view) -> Tuple[EnvironmentModifications, EnvironmentM
         try:
             with spack.store.STORE.db.read_transaction():
                 prefix_mods, spec_mods = active_env.rm_view_from_env(env_mods, view)
-                env_mods.extend(spec_mods)
+
         except (spack.repo.UnknownPackageError, spack.repo.UnknownNamespaceError) as e:
             tty.warn(e)
             tty.warn(
