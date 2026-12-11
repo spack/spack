@@ -502,7 +502,6 @@ def make_argument_parser(**kwargs):
         default="SPACK_BACKTRACE" in os.environ,
         help="always show backtraces for exceptions",
     )
-    debug.add_argument("--pdb", action="store_true", help=argparse.SUPPRESS)
     debug.add_argument("--timestamp", action="store_true", help="add a timestamp to tty output")
     debug.add_argument(
         "-m", "--mock", action="store_true", help="use mock packages instead of real ones"
@@ -1065,20 +1064,7 @@ def finish_parse_and_run(parser, cmd_name, main_args, env_format_error):
     spack.paths.set_working_dir()
 
     # now we can actually execute the command.
-    if main_args.pdb:
-        new_args = [sys.executable, "-m", "pdb", spack.paths.spack_script]
-        new_args.extend(arg for arg in sys.argv[1:] if arg != "--pdb")
-        formatted_args = " ".join(shlex.quote(arg) for arg in new_args)
-        tty.warn(
-            "The --pdb flag is deprecated and will be removed in Spack v1.3. "
-            f"Use `{formatted_args}` instead."
-        )
-        import pdb
-
-        pdb.runctx("_invoke_command(command, parser, args, unknown)", globals(), locals())
-        return 0
-    else:
-        return _invoke_command(command, parser, args, unknown)
+    return _invoke_command(command, parser, args, unknown)
 
 
 def _exit_by_signal(signum: int) -> int:
