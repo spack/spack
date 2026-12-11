@@ -182,11 +182,12 @@ def custom_spack_repo(tmp_path, namespace, pkg_name, pkg_class, git_url, commits
         versions_lines = "\n".join(
             [f'    version("{ver}", commit="{commit}")' for ver, commit in commits.items()]
         )
+        # Escape backslashes in git_url for Windows paths
+        escaped_git_url = git_url.replace("\\", "\\\\")
         content = f"""from spack.package import *
 
 class {pkg_class}(Package):
-    homepage = "http://www.example.com"
-    git = "{git_url}"
+    git = "{escaped_git_url}"
 
 {versions_lines}
 
@@ -203,7 +204,6 @@ class {pkg_class}(Package):
         content = f"""from spack.package import *
 
 class {pkg_class}(Package):
-    homepage = "http://www.example.com"
     url = "http://www.example.com/{pkg_name}-1.0.tar.gz"
 
 {versions_lines}
