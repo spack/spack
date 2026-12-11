@@ -495,7 +495,6 @@ def _rewrite_relative_dev_paths_on_relocation(env, init_file_dir, copied_env=Fal
 
         spack.config.CONFIG.set("develop", dev_specs, scope=env.scope_name)
 
-        env._dev_specs = None
         # If we changed the environment's spack.yaml scope, that will not be reflected
         # in the manifest that we read
         env._re_read()
@@ -1252,7 +1251,6 @@ class Environment:
         lock_enabled = spack.config.CONFIG.get("config:locks", True)
         self.txlock = lk.Lock(self._transaction_lock_path, enable=lock_enabled)
 
-        self._unify = None
         self.views: Dict[str, ViewDescriptor] = {}
 
         #: Parser for spec lists
@@ -1271,7 +1269,6 @@ class Environment:
 
         #: Previously active environment
         self._previous_active = None
-        self._dev_specs = None
         #: Fingerprint of the lockfile on disk, None if there is none
         self._lockfile_fingerprint_on_disk: Optional[Tuple[Any, ...]] = None
 
@@ -1499,7 +1496,6 @@ class Environment:
     def clear(self):
         """Clear the contents of the environment"""
         self.spec_lists = {}
-        self._dev_specs = {}
         self.concretized_roots = []
         self.specs_by_hash = {}  # concretized specs by hash
         self._lockfile_fingerprint_on_disk = None
