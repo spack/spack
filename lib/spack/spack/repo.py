@@ -1754,11 +1754,6 @@ class RepoDescriptor:
     def __init__(self, name: Optional[str]) -> None:
         self.name = name
 
-    @property
-    def _maybe_name(self) -> str:
-        """Return the name if it exists, otherwise an empty string."""
-        return f"{self.name}: " if self.name else ""
-
     def initialize(self, fetch: bool = True, git: MaybeExecutable = None) -> None:
         return None
 
