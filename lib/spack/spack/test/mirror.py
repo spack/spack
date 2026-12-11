@@ -533,3 +533,14 @@ def test_mirror_matches(mock_packages, mutable_config):
     )
     assert m.matches_binary(spec, direction="fetch") is False
     assert m.matches_binary(spec, direction="push") is True
+
+
+@pytest.mark.regression("53466")
+def test_mirror_url_from_env_var_resolves_correctly(monkeypatch):
+    """Prior attemtps to detect a file or url skipped variable expansion
+    This lead to a variable expansion being treated as an abs file path plus the url
+    """
+    expected_url = "http://somemirror:80"
+    monkeypatch.setenv("REMAP_CACHE_URL", expected_url)
+    m = spack.mirrors.mirror.Mirror({"url": r"${REMAP_CACHE_URL}"})
+    assert m.get_url("fetch") == expected_url
