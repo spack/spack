@@ -218,12 +218,8 @@ class ReposFinder:
 # These names describe how repos should be laid out in the filesystem.
 #
 repo_config_name = "repo.yaml"  # Top-level filename for repo config.
-repo_index_name = "index.yaml"  # Top-level filename for repository index.
 packages_dir_name = "packages"  # Top-level repo directory containing pkgs.
 package_file_name = "package.py"  # Filename for packages in a repository.
-
-#: Guaranteed unused default value for some functions.
-NOT_PROVIDED = object()
 
 
 def builtin_repo() -> "Repo":
@@ -362,7 +358,6 @@ class SpackNamespace(types.ModuleType):
         self.__path__ = []
         self.__name__ = namespace
         self.__package__ = namespace
-        self.__modules = {}
 
     def __getattr__(self, name):
         """Getattr lazily loads modules if they're not already loaded."""
@@ -1753,11 +1748,6 @@ class RepoDescriptor:
 
     def __init__(self, name: Optional[str]) -> None:
         self.name = name
-
-    @property
-    def _maybe_name(self) -> str:
-        """Return the name if it exists, otherwise an empty string."""
-        return f"{self.name}: " if self.name else ""
 
     def initialize(self, fetch: bool = True, git: MaybeExecutable = None) -> None:
         return None

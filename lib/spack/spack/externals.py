@@ -442,11 +442,6 @@ class ExternalSpecsParser:
             self.specs_by_name.setdefault(node.name, []).append(spec_and_config)
             self.nodes.append(node)
 
-    def get_specs_for_package(self, package_name: str) -> List[spack.spec.Spec]:
-        """Returns the external specs for a given package name."""
-        result = self.specs_by_name.get(package_name, [])
-        return [x.spec for x in result]
-
     def all_specs(self) -> List[spack.spec.Spec]:
         """Returns all the external specs."""
         return self.nodes

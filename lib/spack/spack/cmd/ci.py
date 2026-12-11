@@ -44,10 +44,6 @@ INSTALL_FAIL_CODE = 1
 FAILED_CREATE_BUILDCACHE_CODE = 100
 
 
-def deindent(desc):
-    return desc.replace("    ", "")
-
-
 def unicode_escape(path: str) -> str:
     """Returns transformed path with any unicode
     characters replaced with their corresponding escapes"""

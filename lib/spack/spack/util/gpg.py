@@ -1004,17 +1004,6 @@ def export_keys(location: str, keys: List[GpgKey], secret: bool = False):
 
 
 @_autoinit
-def extract_public_keys(keyfile: str):
-    """Extract the key ids from a file
-
-    Args:
-        keyfile: file with the public key
-    """
-    assert GPG
-    return GPG.list_keyfile(keyfile, ktype=GpgKeyType.PUBLIC)
-
-
-@_autoinit
 def trust(keyfile: str, *, fprs: Optional[List[str]] = None, yes_to_all: bool = False):
     """Import a public key from a file and trust it.
 

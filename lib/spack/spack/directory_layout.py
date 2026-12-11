@@ -114,7 +114,6 @@ class DirectoryLayout:
         self.spec_file_name = "spec.json"
         # Use for checking yaml and deprecated types
         self._spec_file_name_yaml = "spec.yaml"
-        self.extension_file_name = "extensions.yaml"
         self.packages_dir = "repos"  # archive of package.py files
         self.manifest_file_name = "install_manifest.json"
 

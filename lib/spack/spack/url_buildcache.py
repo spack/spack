@@ -819,8 +819,6 @@ class URLBuildcacheEntryV2(URLBuildcacheEntry):
         self.spec: Optional[spack.spec.Spec] = spec
         self.allow_unsigned: bool = allow_unsigned
 
-        self.has_metadata: bool = False
-        self.has_tarball: bool = False
         self.has_signed: bool = False
         self.has_unsigned: bool = False
         self.spec_stage: Optional[spack.stage.Stage] = None
@@ -836,7 +834,6 @@ class URLBuildcacheEntryV2(URLBuildcacheEntry):
 
         self._checked_signed = False
         self._checked_unsigned = False
-        self._checked_exists = False
 
     @classmethod
     def get_layout_version(cls) -> int:

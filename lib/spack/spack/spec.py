@@ -2035,19 +2035,6 @@ class Spec:
                         continue
                     _add_edge_to_map(dep._dependents, edge.parent.name, edge)
 
-    def _get_dependency(self, name):
-        # WARNING: This function is an implementation detail of the
-        # WARNING: original concretizer. Since with that greedy
-        # WARNING: algorithm we don't allow multiple nodes from
-        # WARNING: the same package in a DAG, here we hard-code
-        # WARNING: using index 0 i.e. we assume that we have only
-        # WARNING: one edge from package "name"
-        deps = self.edges_to_dependencies(name=name)
-        if len(deps) != 1:
-            err_msg = 'expected only 1 "{0}" dependency, but got {1}'
-            raise spack.error.SpecError(err_msg.format(name, len(deps)))
-        return deps[0]
-
     def edges_from_dependents(
         self,
         name: Optional[str] = None,
@@ -6000,17 +5987,6 @@ class UnsupportedCompilerError(spack.error.SpecError):
 
 class DuplicateArchitectureError(spack.error.SpecError):
     """Raised when the same architecture occurs in a spec twice."""
-
-
-class InvalidDependencyError(spack.error.SpecError):
-    """Raised when a dependency in a spec is not actually a dependency
-    of the package."""
-
-    def __init__(self, pkg, deps):
-        self.invalid_deps = deps
-        super().__init__(
-            "Package {0} does not depend on {1}".format(pkg, spack.util.string.comma_or(deps))
-        )
 
 
 class UnsatisfiableSpecNameError(spack.error.UnsatisfiableSpecError):
