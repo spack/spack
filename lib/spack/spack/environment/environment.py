@@ -3543,7 +3543,6 @@ class EnvironmentManifestFile(collections.abc.Mapping):
         self.name = name or str(manifest_dir)
         self.manifest_file = self.manifest_dir / manifest_name
         self.scope_name = f"env:{self.name}"
-        self.config_stage_dir = os.path.join(env_subdir_path(manifest_dir), "config")
 
         #: Configuration scope associated with this environment. Note that this is not
         #: invalidated by a re-read of the manifest file.
