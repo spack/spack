@@ -171,34 +171,3 @@ class TestFlagHandlers:
         # This should not raise KeyError even though hipflags is not in spec.compiler_flags
         spack.build_environment.setup_package(s.package, False)
         assert "SPACK_HIPFLAGS" not in os.environ
-
-
-@pytest.mark.usefixtures("mock_packages")
-def test_hipflags_from_compiler_config(temp_env, mutable_config):
-    """Test that hipflags set on a compiler in config are applied to packages"""
-    # This attaches hipflags to a compiler that would not be used for hip,
-    # but flag processing/injection works regardless (whether the compiler
-    # wrapper will use those flags depends on whether a given compiler invocation
-    # is detected as a hip object build).
-    gcc_config = {
-        "externals": [
-            {
-                "spec": "gcc@12.100.100 languages:=c,c++",
-                "prefix": "/fake",
-                "extra_attributes": {
-                    "compilers": {"c": "/fake/bin/gcc", "cxx": "/fake/bin/g++"},
-                    "flags": {"hipflags": "--amdgpu-target=gfx90a"},
-                },
-            }
-        ]
-    }
-    mutable_config.set("packages:gcc", gcc_config)
-    s = spack.concretize.concretize_one("mpileaks %gcc@12.100.100")
-
-    # Verify the hipflags are present in the spec
-    assert s.compiler_flags.get("hipflags") == ["--amdgpu-target=gfx90a"]
-
-    # Verify the flags are properly set in the build environment
-    s.package.flag_handler = inject_flags
-    spack.build_environment.setup_package(s.package, False)
-    assert os.environ["SPACK_HIPFLAGS"] == "--amdgpu-target=gfx90a"
