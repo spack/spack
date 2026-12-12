@@ -2,14 +2,18 @@
 #
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 
+import collections
 import errno
 import inspect
 import io
 import os
 import shutil
 import sys
-from typing import Any, BinaryIO, Callable, Dict, List, Optional
+import tarfile
+from typing import Any, BinaryIO, Callable, Dict, List, Optional, Tuple
 
+import spack.util.filesystem
+import spack.util.path
 import spack.util.url
 from spack.error import SpackError
 from spack.util import tty
@@ -39,12 +43,11 @@ except ImportError:
     LZMA_SUPPORTED = False
 
 
-def _system_untar(archive_file: str, remove_archive_file: bool = False) -> str:
-    """Returns path to unarchived tar file. Untars archive via system tar.
+def _prepare_untar_input(archive_file: str) -> Tuple[str, str]:
+    """Returns the (possibly renamed) archive to extract and the name of the expected output.
 
     Args:
-        archive_file (str): absolute path to the archive to be extracted.
-        Can be one of .tar(.[gz|bz2|xz|Z]) or .(tgz|tbz|tbz2|txz).
+        archive_file: absolute path to the archive to be extracted.
     """
     archive_file_no_ext = spack.util.url.strip_extension(archive_file)
     outfile = os.path.basename(archive_file_no_ext)
@@ -54,6 +57,17 @@ def _system_untar(archive_file: str, remove_archive_file: bool = False) -> str:
         # also have other extensions (on Unix) such as tgz, tbz2, ...
         archive_file = archive_file_no_ext + "-input"
         shutil.move(archive_file_no_ext, archive_file)
+    return archive_file, outfile
+
+
+def _system_untar(archive_file: str) -> str:
+    """Returns path to unarchived tar file. Untars archive via system tar.
+
+    Args:
+        archive_file (str): absolute path to the archive to be extracted.
+        Can be one of .tar(.[gz|bz2|xz|Z]) or .(tgz|tbz|tbz2|txz).
+    """
+    archive_file, outfile = _prepare_untar_input(archive_file)
     if sys.platform == "win32":
         # Prefer the Windows-native tar (System32) over MSYS2/Git-bundled tar
         # The latter of which does not handle windows paths well
@@ -70,6 +84,249 @@ def _system_untar(archive_file: str, remove_archive_file: bool = False) -> str:
     # ownership is known to fail, so we need to disable it.
     tar.add_default_arg("-oxf")
     tar(archive_file)
+    return outfile
+
+
+def _windows_extended_length_path(path: str) -> str:
+    """Returns the extended-length form of an absolute, normalized Windows path, which is not
+    limited to MAX_PATH characters, even when long paths are not enabled on the system."""
+    if path.startswith("\\\\?\\"):
+        return path
+    if path.startswith("\\\\"):
+        # UNC path \\server\share
+        return "\\\\?\\UNC\\" + path[2:]
+    return "\\\\?\\" + path
+
+
+def _windows_sanitize_path(path: str) -> str:
+    """Returns the normalized relative path with each component sanitized as Windows system tar
+    does: invalid characters are replaced with underscores, and the trailing dots and spaces
+    Windows strips from file names are removed. Extended-length paths are not normalized by
+    Windows, so this must be done explicitly."""
+    return os.sep.join(
+        c
+        if c in (os.curdir, os.pardir)
+        else (spack.util.path.sanitize_filename(c).rstrip(" .") or c)
+        for c in path.split(os.sep)
+    )
+
+
+def _windows_normalize_tar_name(name: str) -> str:
+    """Returns the name of a tar member as a sanitized, normalized path relative to the
+    destination, with Windows separators. Leading separators are stripped, as tar does."""
+    return _windows_sanitize_path(os.path.normpath(name.lstrip("/" + os.sep)))
+
+
+def _check_tar_member(member: tarfile.TarInfo, dest: str) -> None:
+    """Raises if extracting the member would write outside of dest, or hard link to a file
+    outside of dest.
+
+    Symlinks pointing outside of dest are not checked here, as they are only created after all
+    other members are extracted, so no member can be written through them."""
+    paths = [member.name]
+    if member.islnk():
+        paths.append(member.linkname)
+    for path in paths:
+        if not spack.util.filesystem.path_contains_subdirectory(os.path.join(dest, path), dest):
+            raise SpackError(
+                f"Refusing to extract tar member {member.name}: {path} is outside of {dest}"
+            )
+
+
+def _check_tar_member_parents(members: Dict[str, tarfile.TarInfo]) -> None:
+    """Raises if a member is located under a symlink member, as members are not extracted
+    through symlinks.
+
+    Args:
+        members: members of the tarball, by normalized and case-normalized name
+    """
+    symlinks = {key for key, member in members.items() if member.issym()}
+    if not symlinks:
+        return
+    for key, member in members.items():
+        parent = os.path.dirname(key)
+        while parent:
+            if parent in symlinks:
+                raise SpackError(
+                    f"Cannot extract tar member {member.name}: its parent directory "
+                    f"{members[parent].name} is a symlink in the archive, and extracting members "
+                    "through symlinks is not supported on Windows"
+                )
+            parent = os.path.dirname(parent)
+
+
+def _windows_create_tar_link(link: str, target: str, resolved: str, can_symlink: bool) -> None:
+    """Creates link to target, falling back to a hard link or copy when symlinks are
+    unavailable.
+
+    Args:
+        link: extended-length path of the link to create
+        target: target of the link, relative to the link's directory, with Windows separators
+        resolved: extended-length path of the target
+        can_symlink: whether the current user can create symlinks
+    """
+    if can_symlink:
+        os.symlink(target, link, target_is_directory=os.path.isdir(resolved))
+    elif os.path.isdir(resolved):
+        # A junction requires an absolute target, which would break once the stage moves the
+        # extracted tree into place, so copy the directory instead.
+        shutil.copytree(resolved, link)
+    else:
+        try:
+            os.link(resolved, link)
+        except OSError:
+            shutil.copy2(resolved, link)
+
+
+def _windows_create_tar_symlinks(symlinks: List[tarfile.TarInfo], dest: str) -> None:
+    """Creates the symlink members of a tarball, once all of its other members are extracted.
+
+    Each link is created only after its target exists, so a symlink's type (file or directory)
+    is known at creation, and symlinks whose target is another symlink are created in order.
+    Without permission to create symlinks, links to files become hard links and links to
+    directories become copies. Directories are only copied once no pending link remains inside
+    them, so the copy is complete.
+
+    Args:
+        symlinks: symlink members of the tarball
+        dest: directory the tarball was extracted into
+    """
+    if not symlinks:
+        return
+    can_symlink = spack.util.filesystem._windows_can_symlink()
+    if not can_symlink:
+        tty.debug("Cannot create symlinks, replacing symlinks with hard links and copies")
+
+    #: absolute path of each link -> (member name, target relative to the link's directory,
+    #: absolute path of the target)
+    pending: Dict[str, Tuple[str, str, str]] = {}
+    #: number of pending links inside each directory, by case-normalized path
+    pending_inside: "collections.Counter[str]" = collections.Counter()
+    root = os.path.normcase(dest)
+
+    def ancestors(path: str):
+        """Yields the case-normalized directories containing path, up to and including dest"""
+        path = os.path.normcase(path)
+        while path != root and os.path.dirname(path) != path:
+            path = os.path.dirname(path)
+            yield path
+
+    def remove(link: str) -> Tuple[str, str, str]:
+        pending_inside.subtract(ancestors(link))
+        return pending.pop(link)
+
+    created_dirs = set()
+    for member in symlinks:
+        link = os.path.normpath(os.path.join(dest, member.name))
+        # Windows does not resolve relative symlink targets with forward slashes
+        target = os.path.normpath(member.linkname)
+        # A target with a drive, e.g. C:file.txt, is resolved from the current directory of the
+        # drive, and a rooted one from the root of the drive. Check before sanitizing the target
+        # to match the member names, which replaces the colon.
+        rooted = bool(os.path.splitdrive(target)[0]) or target.startswith(os.sep)
+        target = _windows_sanitize_path(target)
+        resolved = os.path.normpath(os.path.join(os.path.dirname(link), target))
+        if rooted or not spack.util.filesystem.path_contains_subdirectory(resolved, dest):
+            tty.warn(
+                f"Skipping symlink {member.name} -> {member.linkname}: "
+                "target is outside of the archive"
+            )
+            continue
+        # as with other members, the archive need not list the parent directories
+        parent = os.path.dirname(link)
+        if parent not in created_dirs:
+            os.makedirs(_windows_extended_length_path(parent), exist_ok=True)
+            created_dirs.add(parent)
+        pending[link] = (member.name, target, resolved)
+        pending_inside.update(ancestors(link))
+
+    unresolved: Dict[str, Tuple[str, str, str]] = {}
+    while pending:
+        created = False
+        for link, (_, target, resolved) in list(pending.items()):
+            # the target is missing, or is a symlink that is not created yet
+            if not os.path.exists(_windows_extended_length_path(resolved)):
+                continue
+            if not can_symlink and pending_inside[os.path.normcase(resolved)] > 0:
+                continue
+            _windows_create_tar_link(
+                _windows_extended_length_path(link),
+                target,
+                _windows_extended_length_path(resolved),
+                can_symlink,
+            )
+            remove(link)
+            created = True
+        if created:
+            continue
+        # No pending link can be created. Set aside the links that never can be, so they do not
+        # prevent copying the directories containing them: links whose target is missing, and
+        # links inside the directory they point to. If there are none, the remaining links are
+        # copies of directories containing each other.
+        stuck = [
+            link
+            for link, (_, _, resolved) in pending.items()
+            if not os.path.exists(_windows_extended_length_path(resolved))
+            or (
+                not can_symlink
+                and spack.util.filesystem.path_contains_subdirectory(
+                    os.path.normcase(link), os.path.normcase(resolved)
+                )
+            )
+        ]
+        for link in stuck or list(pending):
+            unresolved[link] = remove(link)
+
+    for link, (name, target, _) in unresolved.items():
+        if can_symlink:
+            # dangling or cyclic links are created, as tar does on other platforms
+            os.symlink(target, _windows_extended_length_path(link))
+        else:
+            tty.warn(f"Skipping symlink {name} -> {target}: cannot create a hard link or copy")
+
+
+def _windows_untar(archive_file: str, remove_archive_file: bool = False) -> str:
+    """Returns path to unarchived tar file. Untars archive via Python's tarfile module.
+
+    Windows system tar fails to extract symlinks without permission to create them, fails to
+    create a symlink whose parent directory is not created yet, and creates a symlink to a
+    directory that is not extracted yet as a file symlink, which cannot be traversed. MSYS tar
+    does not handle Windows paths. Instead, all members but symlinks are extracted first, and
+    symlinks are created once their targets exist.
+
+    Args:
+        archive_file: absolute path to the archive to be extracted.
+    """
+    archive_file, outfile = _prepare_untar_input(archive_file)
+    dest = os.getcwd()
+    with tarfile.open(archive_file, "r") as tar:
+        #: the last member of each name, by case-normalized name, as a later member replaces an
+        #: earlier one when extracted by tar. Ordered by the position of that last member.
+        latest: Dict[str, tarfile.TarInfo] = {}
+        for member in tar:
+            # Members are extracted with extended-length paths, which Windows does not normalize,
+            # so normalize and sanitize their names here.
+            member.name = _windows_normalize_tar_name(member.name)
+            if member.islnk():
+                member.linkname = _windows_normalize_tar_name(member.linkname)
+            if member.name == os.curdir:
+                # the destination itself
+                continue
+            _check_tar_member(member, dest)
+            key = os.path.normcase(member.name)
+            latest.pop(key, None)
+            latest[key] = member
+        _check_tar_member_parents(latest)
+        members: List[tarfile.TarInfo] = []
+        symlinks: List[tarfile.TarInfo] = []
+        for member in latest.values():
+            (symlinks if member.issym() else members).append(member)
+        # Use the extraction filter where available, which also strips unsafe permission bits
+        extract_kwargs: Dict[str, Any] = {}
+        if hasattr(tarfile, "data_filter"):
+            extract_kwargs["filter"] = "data"
+        tar.extractall(_windows_extended_length_path(dest), members=members, **extract_kwargs)
+    _windows_create_tar_symlinks(symlinks, dest)
     if remove_archive_file:
         # remove input file to prevent two stage
         # extractions from being treated as exploding
@@ -209,21 +466,17 @@ def _win_compressed_tarball_handler(decompressor: Callable[[str], str]) -> Calla
     and extraction method
     Decompress and extract compressed tarballs on Windows.
     This method uses a decompression method in conjunction with
-    the tar utility to perform decompression and extraction in
+    _windows_untar to perform decompression and extraction in
     a two step process first using decompressor to decompress,
-    and tar to extract.
-
-    The motivation for this method is Windows tar utility's lack
-    of access to the xz tool (unsupported natively on Windows) but
-    can be installed manually or via spack
+    and _windows_untar to extract.
     """
 
     def unarchive(archive_file: str):
         # perform intermediate extraction step
         # record name of new archive so we can extract
         decomped_tarball = decompressor(archive_file)
-        # run tar on newly decomped archive
-        outfile = _system_untar(decomped_tarball, remove_archive_file=True)
+        # extract newly decomped archive
+        outfile = _windows_untar(decomped_tarball, remove_archive_file=True)
         return outfile
 
     return unarchive
@@ -346,8 +599,9 @@ def decompressor_for_win(extension: str) -> Callable[[str], Any]:
     extension_to_decompressor: Dict[str, Callable[[str], Any]] = {
         # Windows native tar can handle .zip extensions, use standard unzip method
         "zip": _unzip,
-        # if extension is standard tarball, invoke Windows native tar
-        "tar": _system_untar,
+        # if extension is standard tarball, extract with Python's tarfile module, as Windows
+        # native tar cannot reliably extract symlinks
+        "tar": _windows_untar,
         # Python does not have native support of any kind for .Z files. In these cases, we rely on
         # 7zip, which must be installed outside of Spack and added to the PATH or externally
         # detected
