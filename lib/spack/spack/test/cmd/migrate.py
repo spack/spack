@@ -20,6 +20,11 @@ from spack.util.filesystem import getuid
 sp_migrate = spack.main.SpackCommand("migrate")
 
 
+def _make_install(prefix: Path) -> None:
+    (prefix / ".spack").mkdir(parents=True)
+    (prefix / ".spack" / "spec.json").write_text("{}", encoding="utf-8")
+
+
 def _write_layout_config(path: Path, **config):
     path.mkdir(parents=True, exist_ok=True)
     lines = ["config: {}"] if not config else ["config:"]
@@ -416,7 +421,7 @@ def test_migration_summary_names_sources_and_destinations(mock_spack_instance, c
     old_licenses.mkdir(parents=True)
     (old_licenses / "license.dat").write_text("license", encoding="utf-8")
     old_installs = Path(spack.paths.opt_path) / "spack"
-    (old_installs / "pkg").mkdir(parents=True)
+    _make_install(old_installs / "pkg")
 
     spack.migrate.force_old_layout(spack.migrate.detect_old_resources())
     err = capsys.readouterr().err
@@ -449,10 +454,43 @@ def test_migration_locations_skip_empty_directories(mock_spack_instance):
 def test_migrate_says_when_there_is_nothing_to_list(mock_spack_instance):
     """With only installs in the prefix, `undo` and `use-new-layout --dry-run` say there's
     nothing to do instead of printing an empty list."""
-    (Path(spack.paths.opt_path) / "spack" / "pkg").mkdir(parents=True)
+    _make_install(Path(spack.paths.opt_path) / "spack" / "pkg")
     assert "nothing to copy" in sp_migrate("use-new-layout", "--dry-run")
     assert "nothing to point back at" in sp_migrate("undo", "--dry-run")
     assert "Nothing to point back at" in sp_migrate("undo")
+
+
+def test_migrate_use_new_layout_moves_an_emptied_install_tree(mock_spack_instance, monkeypatch):
+    """Once its installs are gone, `use-new-layout` moves the install tree to the new location,
+    though the layout scope still points at the old one and the tree is not quite empty."""
+    old_installs = Path(spack.paths.opt_path) / "spack"
+    _make_install(old_installs / "linux-x86_64" / "zlib-1.3-abc")
+    spack.migrate.force_old_layout(spack.migrate.detect_old_resources(), print_message=False)
+
+    # what `spack uninstall --all` leaves behind
+    shutil.rmtree(old_installs / "linux-x86_64")
+    (old_installs / ".spack-db").mkdir()
+    (old_installs / ".spack-db" / "index.json").write_text("{}", encoding="utf-8")
+    (old_installs / "bin").mkdir()
+    (old_installs / "bin" / "sbang").write_text("#!/bin/sh\n", encoding="utf-8")
+
+    monkeypatch.setattr(spack.config, "CONFIG", spack.config.create())
+    assert spack.config.CONFIG.get("config:install_tree:root") == os.path.join(
+        "$spack", "opt", "spack"
+    )
+
+    out = sp_migrate("use-new-layout", "--dry-run")
+    assert "would be removed" in out
+    assert "installs stay" not in out
+
+    assert "Removed layout scope" in sp_migrate("use-new-layout")
+    assert not os.path.exists(spack.paths.layout_scope_path)
+    assert spack.migrate.migration_done()
+    monkeypatch.setattr(spack.config, "CONFIG", spack.config.create())
+    assert spack.config.CONFIG.get("config:install_tree:root") == "$data_home/installs"
+
+    # with no old resources and no layout scope, there is nothing left to do
+    assert "nothing to migrate" in sp_migrate("use-new-layout")
 
 
 def test_migration_says_it_is_starting_once(mock_spack_instance, monkeypatch, capsys):
