@@ -5062,6 +5062,9 @@ class Spec:
         state.pop("_package", None)
         # As with to_dict, do not include dependents. This avoids serializing more than intended.
         state.pop("_dependents", None)
+        # last_query holds a reference to the spec that queried this one, which would pull its
+        # dependents into the pickle and restore them before this spec is restored.
+        state.pop("last_query", None)
 
         return state
 
