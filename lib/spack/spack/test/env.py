@@ -18,6 +18,7 @@ import spack.platforms
 import spack.solver.asp
 import spack.spec
 import spack.util.filesystem as fs
+from spack.active_environment import active_environment
 from spack.config import Configuration
 from spack.enums import ConfigScopePriority
 from spack.environment import SpackEnvironmentConfigError
@@ -2365,3 +2366,19 @@ class TestLockfileWrites:
             e.concretize()
             e.write()
         assert roots() == {"mpileaks"}
+
+
+def test_nested_with_environment_restores_previous(tmp_path: pathlib.Path, mutable_config):
+    """Tests that leaving each nested ``with env:`` block activates the environment that was
+    active when the block was entered.
+    """
+    outer = ev.create_in_dir(tmp_path / "outer")
+    inner = ev.create_in_dir(tmp_path / "inner")
+
+    with outer:
+        with inner:
+            with inner:
+                assert active_environment() is inner
+            assert active_environment() is inner
+        assert active_environment() is outer
+    assert active_environment() is None

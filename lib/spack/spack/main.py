@@ -980,10 +980,7 @@ def _main(argv=None):
             # All other cases will raise in `finish_parse_and_run`
             spack.environment.environment._active_environment_error = env_format_error
             return
-        # do not call activate here, as it has a lot of expensive function calls to deal
-        # with mutation of spack.config.CONFIG -- but we are still building the config.
-        env.manifest.prepare_config_scope()
-        spack.environment.environment.set_active_environment(env)
+        spack.environment.environment.activate_at_startup(env)
 
     # add the environment
     if env:
