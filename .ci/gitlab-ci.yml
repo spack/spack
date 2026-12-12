@@ -9,7 +9,7 @@ variables:
 .clone_spack: &clone_spack
   - git init ${CI_PROJECT_DIR}/spack/spack/
   - git -C ${CI_PROJECT_DIR}/spack/spack/ remote add origin ${CI_REPOSITORY_URL}
-  - git -C ${CI_PROJECT_DIR}/spack/spack/ fetch --depth 1 origin ${CI_COMMIT_REF_NAME}
+  - git -C ${CI_PROJECT_DIR}/spack/spack/ fetch --depth 1 origin ${CI_COMMIT_SHA}
   - git -C ${CI_PROJECT_DIR}/spack/spack/ checkout FETCH_HEAD
 
 .clone_packages: &clone_packages
@@ -38,7 +38,7 @@ dotenv:
 
   artifacts:
     paths:
-      - .ci/gitlab/*
+      - .ci/gitlab/**
 
 spack-packages:
   stage: packages
