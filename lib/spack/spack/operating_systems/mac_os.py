@@ -69,14 +69,19 @@ def macos_cltools_version():
     """
     pkgutil = Executable("pkgutil")
     output = pkgutil(
-        "--pkg-info=com.apple.pkg.cltools_executables", output=str, fail_on_error=False
+        "--pkg-info=com.apple.pkg.cltools_executables",
+        output=str,
+        error=os.devnull,
+        fail_on_error=False,
     )
     match = re.search(r"version:\s*([0-9.]+)", output)
     if match:
         return Version(match.group(1))
 
     # No CLTools installed by package manager: try Xcode
-    output = pkgutil("--pkg-info=com.apple.pkg.Xcode", output=str, fail_on_error=False)
+    output = pkgutil(
+        "--pkg-info=com.apple.pkg.Xcode", output=str, error=os.devnull, fail_on_error=False
+    )
     match = re.search(r"version:\s*([0-9.]+)", output)
     if match:
         return Version(match.group(1))
