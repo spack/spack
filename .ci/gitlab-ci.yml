@@ -20,9 +20,10 @@ variables:
 
 dotenv:
   stage: .pre
-  image: ghcr.io/spack/e4s-ubuntu-18.04:v2021-10-18
+  image: "ghcr.io/spack/ubuntu-24.04@sha256:ecde6ae56251fa78b844d3be4c824716479042698f1dce74379b350cd05e159f"  # v2026-11-09
   variables:
     # Start from a clean slate
+    # This removes the ability to run pre/post get sources scripts
     GIT_STRATEGY: "empty"
   tags: [ spack, service ]
   script:

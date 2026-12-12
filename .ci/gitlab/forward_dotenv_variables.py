@@ -131,7 +131,7 @@ def update_local_include(config: Config, from_path) -> Tuple[Config, Optional[st
 
 
 if __name__ == "__main__":
-    """Usage: forward_dotenv_variables.py dotenv gitlab.yml"""
+    """Usage: forward_dotenv_variables.py dotenv gitlab.yml [/path/to/project/root]"""
     configs = {}
     project_root = sys.argv[3] if len(sys.argv) > 3 else "."
     gl_entrypoint = os.path.join(project_root, sys.argv[2])
@@ -141,15 +141,19 @@ if __name__ == "__main__":
     # Pass dotenv variables to top level config variables section
     dotenv = read_dotenv(sys.argv[1])
     if dotenv:
+        if not configs[gl_entrypoint] or configs[gl_entrypoint][0] is None:
+            raise RuntimeError(f"Empty config: {gl_entrypoint}")
+
         if "spec" in configs[gl_entrypoint][0]:
             msg = (
                 f"It appears the root config {gl_entrypoint} is a component, this is not allowed."
             )
             raise RuntimeError(msg)
 
-        if "variables" not in configs[gl_entrypoint][0]:
-            configs[gl_entrypoint][0]["variables"] = {}
-        configs[gl_entrypoint][0]["variables"].update(dotenv)
+        configs[gl_entrypoint][0]["variables"] = {
+            **configs[gl_entrypoint][0].get("variables", {}),
+            **dotenv
+        }
 
     # Update local includes to be artifact job includes
     visited_configs = set()
