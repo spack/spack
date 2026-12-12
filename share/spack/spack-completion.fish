@@ -873,12 +873,14 @@ complete -c spack -n '__fish_spack_using_command buildcache check-index' -l outp
 complete -c spack -n '__fish_spack_using_command buildcache check-index' -l output -s o -r -d 'File to write check details to'
 
 # spack buildcache update-index
-set -g __fish_spack_optspecs_spack_buildcache_update_index h/help n/name= a/append f/force k/keys y/yes-to-all
+set -g __fish_spack_optspecs_spack_buildcache_update_index h/help n/name= hashes-file= a/append f/force k/keys y/yes-to-all
 
 complete -c spack -n '__fish_spack_using_command buildcache update-index' -s h -l help -f -a help
 complete -c spack -n '__fish_spack_using_command buildcache update-index' -s h -l help -d 'show this help message and exit'
 complete -c spack -n '__fish_spack_using_command buildcache update-index' -l name -s n -r -f -a name
 complete -c spack -n '__fish_spack_using_command buildcache update-index' -l name -s n -r -d 'Name of the view index to update'
+complete -c spack -n '__fish_spack_using_command buildcache update-index' -l hashes-file -r -f -a hashes_file
+complete -c spack -n '__fish_spack_using_command buildcache update-index' -l hashes-file -r -d 'read the view'"'"'s spec hashes, dependencies included, from FILE, one per line, instead of from environments (cannot be combined with them)'
 complete -c spack -n '__fish_spack_using_command buildcache update-index' -l append -s a -f -a append
 complete -c spack -n '__fish_spack_using_command buildcache update-index' -l append -s a -d 'Append the listed specs to the current view index if it already exists. This operation does not guarantee atomic write and should be run with care.'
 complete -c spack -n '__fish_spack_using_command buildcache update-index' -l force -s f -f -a force
@@ -889,12 +891,14 @@ complete -c spack -n '__fish_spack_using_command buildcache update-index' -s y -
 complete -c spack -n '__fish_spack_using_command buildcache update-index' -s y -l yes-to-all -d 'assume "yes" is the answer to every confirmation request'
 
 # spack buildcache rebuild-index
-set -g __fish_spack_optspecs_spack_buildcache_rebuild_index h/help n/name= a/append f/force k/keys y/yes-to-all
+set -g __fish_spack_optspecs_spack_buildcache_rebuild_index h/help n/name= hashes-file= a/append f/force k/keys y/yes-to-all
 
 complete -c spack -n '__fish_spack_using_command buildcache rebuild-index' -s h -l help -f -a help
 complete -c spack -n '__fish_spack_using_command buildcache rebuild-index' -s h -l help -d 'show this help message and exit'
 complete -c spack -n '__fish_spack_using_command buildcache rebuild-index' -l name -s n -r -f -a name
 complete -c spack -n '__fish_spack_using_command buildcache rebuild-index' -l name -s n -r -d 'Name of the view index to update'
+complete -c spack -n '__fish_spack_using_command buildcache rebuild-index' -l hashes-file -r -f -a hashes_file
+complete -c spack -n '__fish_spack_using_command buildcache rebuild-index' -l hashes-file -r -d 'read the view'"'"'s spec hashes, dependencies included, from FILE, one per line, instead of from environments (cannot be combined with them)'
 complete -c spack -n '__fish_spack_using_command buildcache rebuild-index' -l append -s a -f -a append
 complete -c spack -n '__fish_spack_using_command buildcache rebuild-index' -l append -s a -d 'Append the listed specs to the current view index if it already exists. This operation does not guarantee atomic write and should be run with care.'
 complete -c spack -n '__fish_spack_using_command buildcache rebuild-index' -l force -s f -f -a force
