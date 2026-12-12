@@ -74,13 +74,6 @@ def _needs_stage(fun):
     return wrapper
 
 
-def _ensure_one_stage_entry(stage_path):
-    """Ensure there is only one stage entry in the stage path."""
-    stage_entries = os.listdir(stage_path)
-    assert len(stage_entries) == 1
-    return os.path.join(stage_path, stage_entries[0])
-
-
 def fetcher(cls):
     """Decorator used to register fetch strategies."""
     all_strategies.append(cls)
@@ -735,75 +728,6 @@ class VCSFetchStrategy(FetchStrategy):
 
     def __repr__(self):
         return f"{self.__class__}<{self.url}>"
-
-
-@fetcher
-class GoFetchStrategy(VCSFetchStrategy):
-    """Fetch strategy that employs the ``go get`` infrastructure.
-
-    Use like this in a package::
-
-       version("name", go="github.com/monochromegane/the_platinum_searcher/...")
-
-    Go get does not natively support versions, they can be faked with git.
-
-    The fetched source will be moved to the standard stage sourcepath directory
-    during the expand step.
-    """
-
-    url_attr = "go"
-
-    def __init__(self, **kwargs):
-        # Discards the keywords in kwargs that may conflict with the next
-        # call to __init__
-        forwarded_args = copy.copy(kwargs)
-        forwarded_args.pop("name", None)
-        super().__init__(**forwarded_args)
-
-        self._go = None
-
-    @property
-    def go_version(self):
-        vstring = self.go("version", output=str).split(" ")[2]
-        return spack.version.Version(vstring)
-
-    @property
-    def go(self):
-        if not self._go:
-            self._go = which("go", required=True)
-        return self._go
-
-    @_needs_stage
-    def fetch(self):
-        tty.debug("Getting go resource: {0}".format(self.url))
-
-        with working_dir(self.stage.path):
-            try:
-                os.mkdir("go")
-            except OSError:
-                pass
-            env = dict(os.environ)
-            env["GOPATH"] = os.path.join(os.getcwd(), "go")
-            self.go("get", "-v", "-d", self.url, env=env)
-
-    def archive(self, destination):
-        super().archive(destination, exclude=".git")
-
-    @_needs_stage
-    def expand(self):
-        tty.debug("Source fetched with %s is already expanded." % self.url_attr)
-
-        # Move the directory to the well-known stage source path
-        repo_root = _ensure_one_stage_entry(self.stage.path)
-        shutil.move(repo_root, self.stage.source_path)
-
-    @_needs_stage
-    def reset(self):
-        with working_dir(self.stage.source_path):
-            self.go("clean")
-
-    def __str__(self):
-        return "[go] %s" % self.url
 
 
 @fetcher
