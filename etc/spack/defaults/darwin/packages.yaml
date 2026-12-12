@@ -25,6 +25,11 @@ packages:
       glu: [apple-glu]
       unwind: [apple-libunwind]
       uuid: [apple-libuuid]
+    prefer:
+      - ~cuda
+      - ~fortran
+      - ~mpi
+      - ~rocm
   apple-clang:
     buildable: false
   apple-gl:
