@@ -606,6 +606,32 @@ def test_filter_file_restores_original_on_error(tmp_path: pathlib.Path):
     assert [p.name for p in tmp_path.iterdir()] == ["file.txt"]
 
 
+@pytest.mark.parametrize(
+    "regex,repl,expected",
+    [
+        # back-substitution, like sed
+        (r"(\w+) (\w+)", r"\2 \1", "world hello"),
+        # an escaped backslash is a literal backslash
+        (r"world", r"a\\b", r"hello a\b"),
+        # an escaped backslash followed by a digit is not a group reference
+        (r"(world)", r"\\1", r"hello \1"),
+        (r"(world)", r"\\\1", r"hello \world"),
+        # escaped Windows paths, which contain digits after separators
+        (
+            r"world",
+            r"C:\\Program Files\\VS\\2022\\MSVC\\14.44\\cl.exe",
+            r"hello C:\Program Files\VS\2022\MSVC\14.44\cl.exe",
+        ),
+        (r"(hello) world", r"\1 " + r"C:\\VS\\14.44\\cl.exe", r"hello C:\VS\14.44\cl.exe"),
+    ],
+)
+def test_filter_file_replacement_escapes(tmp_path: pathlib.Path, regex, repl, expected):
+    path = tmp_path / "file.txt"
+    path.write_text("hello world\n", encoding="utf-8")
+    fs.filter_file(regex, repl, str(path))
+    assert path.read_text(encoding="utf-8") == f"{expected}\n"
+
+
 # Each test input is a tuple of entries which prescribe
 # - the 'subdirs' to be created from tmp_path
 # - the 'files' in that directory

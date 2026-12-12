@@ -323,7 +323,9 @@ def filter_file(
 
     As with :func:`re.sub`, ``repl`` can be either a string or a callable. If it is a callable, it
     is passed the match object and should return a suitable replacement string. If it is a string,
-    it can contain ``\1``, ``\2``, etc. to represent back-substitution as sed would allow.
+    it can contain ``\1``, ``\2``, etc. to represent back-substitution as sed would allow, and
+    ``\\`` for a literal backslash. Escape backslashes in replacements that contain paths, as in
+    ``path.replace("\\", "\\\\")``, as a Windows path such as ``C:\VS\2022`` contains ``\2``.
 
     Args:
         regex: The regular expression to search for
@@ -346,13 +348,15 @@ def filter_file(
     """
     # Allow strings to use \1, \2, etc. for replacement, like sed
     if not callable(repl):
-        unescaped = repl.replace(r"\\", "\\")
+        template = repl
 
         def replace_groups_with_groupid(m: Match) -> str:
+            # Expand escapes in a single pass, so an escaped backslash followed by a digit is a
+            # literal backslash and digit, not a group ref
             def groupid_to_group(x):
-                return m.group(int(x.group(1)))
+                return "\\" if x.group(1) == "\\" else m.group(int(x.group(1)))
 
-            return re.sub(r"\\([1-9])", groupid_to_group, unescaped)
+            return re.sub(r"\\([1-9\\])", groupid_to_group, template)
 
         repl = replace_groups_with_groupid
 
