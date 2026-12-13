@@ -28,7 +28,6 @@ packages:
     prefer:
       - ~cuda
       - ~fortran
-      - ~mpi
       - ~rocm
   apple-clang:
     buildable: false
