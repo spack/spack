@@ -277,6 +277,17 @@ def test_hash_detection(checksum_type):
     assert checker.hash_name == checksum_type
 
 
+def test_uppercase_hexdigest_check(tmp_path: pathlib.Path, checksum_type):
+    data = b"spack uppercase checksum test"
+    target = tmp_path / "payload.bin"
+    target.write_bytes(data)
+
+    hasher = crypto.hash_fun_for_algo(checksum_type)()
+    hasher.update(data)
+    checker = crypto.Checker(hasher.hexdigest().upper())
+    assert checker.check(str(target))
+
+
 def test_unknown_hash(checksum_type):
     with pytest.raises(ValueError):
         crypto.Checker("a")

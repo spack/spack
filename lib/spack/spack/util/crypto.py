@@ -135,7 +135,7 @@ class Checker:
         otherwise.  Actual checksum is stored in self.sum.
         """
         self.sum = checksum(self.hash_fun, filename, block_size=self.block_size)
-        return self.sum == self.hexdigest
+        return self.sum == self.hexdigest.lower()
 
 
 def prefix_bits(byte_array, bits):
