@@ -5,14 +5,16 @@ import os
 import shutil
 import sys
 from argparse import ArgumentParser
-from typing import Dict, List
+from typing import Dict, List, Optional, Tuple
 
 import spack.config
+import spack.error
 import spack.migrate
 import spack.paths
 import spack.util.path
 import spack.util.spack_yaml as syaml
 from spack.util import filesystem, tty
+from spack.util.tty.colify import colify_table
 
 description = "isolate the current spack instance from the home directory"
 section = "config"
@@ -219,13 +221,31 @@ def _do_isolate(args):
     else:
         config_path = os.path.join(cfg_destination, "config.yaml")
 
+    rows = [("isolate scope", spack.paths.isolate_scope_path), ("user config", cfg_destination)]
     # --reuse-old keeps whatever configuration is already in place: a layout file generated
     # by an earlier --reuse-old (possibly edited since), or for --self the user scope itself.
     if args.reuse_old and os.path.exists(config_path):
-        tty.msg(f"Keeping existing {config_path}")
-        return
+        rows.append(("kept config", config_path))
+    else:
+        spack.config.write_config_file(config_path, scope_config)
+        rows.append(("data", spack.config.canonicalize_path(data_destination)))
+        rows.extend((f"{name} (in place)", path) for name, path in _kept_in_place(scope_config))
 
-    spack.config.write_config_file(config_path, scope_config)
+    tty.msg("Isolated this Spack instance from the home directory")
+    colify_table(rows, indent=2)
+
+
+def _kept_in_place(scope_config) -> List[Tuple[str, str]]:
+    """Get ``(name, path)`` for each resource the layout config keeps in the Spack prefix."""
+    config = scope_config["config"]
+    paths = {
+        "installs": config.get("install_tree", {}).get("root"),
+        "environments": config.get("environments_root"),
+        "licenses": config.get("license_dir"),
+        "GPG keyring": config.get("gpg_path"),
+        "GPG keys": config.get("gpg_keys_path"),
+    }
+    return [(name, spack.config.canonicalize_path(p)) for name, p in paths.items() if p]
 
 
 def _undo_isolate():
@@ -234,8 +254,30 @@ def _undo_isolate():
     if not os.path.exists(spack.paths.isolate_scope_path):
         tty.die("Cannot find isolation to undo")
 
+    kept = [path for path in (_isolated_user_path(), spack.paths.self_isolation_prefix) if path]
     shutil.rmtree(spack.paths.isolate_scope_path)
-    tty.msg(f"Removed isolate scope: {spack.paths.isolate_scope_path}")
+    tty.msg("Undid the isolation of this Spack instance")
+    colify_table(
+        [("removed", spack.paths.isolate_scope_path)]
+        + [("kept", path) for path in kept if os.path.isdir(path)],
+        indent=2,
+    )
+
+
+def _isolated_user_path() -> Optional[str]:
+    """Get the isolated user scope path, if it's outside the isolate scope (i.e., ``--path``)."""
+    try:
+        include = spack.config.read_config_file(
+            os.path.join(spack.paths.isolate_scope_path, "include.yaml")
+        )
+        path = next(e["path"] for e in (include or {})["include"] if e.get("name") == "user")
+    except (spack.error.ConfigError, KeyError, TypeError, StopIteration):
+        return None
+    path = spack.config.canonicalize_path(path)
+    scope = os.path.realpath(spack.paths.isolate_scope_path)
+    if filesystem.path_contains_subdirectory(os.path.realpath(path), scope):
+        return None
+    return path
 
 
 def isolate(parser, args):
