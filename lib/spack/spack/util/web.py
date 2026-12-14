@@ -708,6 +708,28 @@ def list_url(url, recursive=False):
         return gcs.get_all_blobs(recursive=recursive)
 
 
+def list_url_mtimes(url: str) -> Dict[str, float]:
+    """Recursively list files under a URL with their modification times.
+
+    Args:
+        url: URL to list
+    Returns:
+        Dictionary from paths relative to the URL to modification times.
+    """
+    parsed_url = urllib.parse.urlparse(url)
+    local_path = url_util.local_file_path(parsed_url)
+
+    if local_path:
+        return {
+            str(PurePosixPath(Path(p))): os.stat(os.path.join(local_path, p)).st_mtime
+            for p in _iter_local_prefix(local_path)
+        }
+    elif parsed_url.scheme == "s3":
+        return s3_util.list_objects_mtimes(parsed_url)
+    else:
+        raise NotImplementedError(f"Unrecognized URL scheme: {parsed_url.scheme}")
+
+
 def stat_url(url: str) -> Optional[Tuple[int, float]]:
     """Get stat result for a URL.
 

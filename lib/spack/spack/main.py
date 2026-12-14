@@ -14,7 +14,6 @@ import inspect
 import multiprocessing
 import operator
 import os
-import pstats
 import re
 import shlex
 import signal
@@ -48,9 +47,6 @@ from spack.util import tty
 from spack.util.tty import color
 
 from .enums import ConfigScopePriority
-
-#: names of profile statistics
-stat_names = pstats.Stats.sort_arg_dict_default
 
 #: help levels in order of detail (i.e., number of commands shown)
 levels = ["short", "long"]
@@ -506,7 +502,6 @@ def make_argument_parser(**kwargs):
         default="SPACK_BACKTRACE" in os.environ,
         help="always show backtraces for exceptions",
     )
-    debug.add_argument("--pdb", action="store_true", help=argparse.SUPPRESS)
     debug.add_argument("--timestamp", action="store_true", help="add a timestamp to tty output")
     debug.add_argument(
         "-m", "--mock", action="store_true", help="use mock packages instead of real ones"
@@ -538,13 +533,6 @@ def make_argument_parser(**kwargs):
         dest="locks",
         help="do not use filesystem locking (unsafe)",
     )
-
-    debug.add_argument(
-        "-p", "--profile", action="store_true", dest="spack_profile", help=argparse.SUPPRESS
-    )
-    debug.add_argument("--profile-file", default=None, help=argparse.SUPPRESS)
-    debug.add_argument("--sorted-profile", default=None, metavar="STAT", help=argparse.SUPPRESS)
-    debug.add_argument("--lines", default=20, action="store", help=argparse.SUPPRESS)
 
     return parser
 
@@ -732,42 +720,6 @@ class SpackCommand:
                 tty.clear_isatty_cache()
                 tmp_file.seek(0)
                 self.binary_output = tmp_file.read()
-
-
-def _profile_wrapper(command, main_args, parser, args, unknown_args):
-    import cProfile
-
-    try:
-        nlines = int(main_args.lines)
-    except ValueError:
-        if main_args.lines != "all":
-            tty.die("Invalid number for --lines: %s" % main_args.lines)
-        nlines = -1
-
-    # allow comma-separated list of fields
-    sortby = ["time"]
-    if main_args.sorted_profile:
-        sortby = main_args.sorted_profile.split(",")
-        for stat in sortby:
-            if stat not in stat_names:
-                tty.die("Invalid sort field: %s" % stat)
-
-    try:
-        # make a profiler and run the code.
-        pr = cProfile.Profile()
-        pr.enable()
-        return _invoke_command(command, parser, args, unknown_args)
-
-    finally:
-        pr.disable()
-
-        if main_args.profile_file:
-            pr.dump_stats(main_args.profile_file)
-
-        # print out profile stats.
-        stats = pstats.Stats(pr, stream=sys.stderr)
-        stats.sort_stats(*sortby)
-        stats.print_stats(nlines)
 
 
 @spack.util.lang.memoized
@@ -1100,7 +1052,6 @@ def finish_parse_and_run(parser, cmd_name, main_args, env_format_error):
     args, unknown = parser.parse_known_args(main_args.command)
     # we need to inherit verbose since the install command checks for it
     args.verbose = main_args.verbose
-    args.lines = main_args.lines
 
     # Now that we know what command this is and what its args are, determine
     # whether we can continue with a bad environment and raise if not.
@@ -1113,46 +1064,7 @@ def finish_parse_and_run(parser, cmd_name, main_args, env_format_error):
     spack.paths.set_working_dir()
 
     # now we can actually execute the command.
-    if main_args.spack_profile or main_args.sorted_profile or main_args.profile_file:
-        new_args = [sys.executable, "-m", "cProfile"]
-        if main_args.sorted_profile:
-            new_args.extend(["-s", main_args.sorted_profile])
-        if main_args.profile_file:
-            new_args.extend(["-o", main_args.profile_file])
-        new_args.append(spack.paths.spack_script)
-        skip_next = False
-        for arg in sys.argv[1:]:
-            if skip_next:
-                skip_next = False
-                continue
-            if arg in ("--sorted-profile", "--profile-file", "--lines"):
-                skip_next = True
-                continue
-            if arg.startswith(("--sorted-profile=", "--profile-file=", "--lines=")):
-                continue
-            if arg in ("--profile", "-p"):
-                continue
-            new_args.append(arg)
-        formatted_args = " ".join(shlex.quote(a) for a in new_args)
-        tty.warn(
-            "The --profile flag is deprecated and will be removed in Spack v1.3. "
-            f"Use `{formatted_args}` instead."
-        )
-        _profile_wrapper(command, main_args, parser, args, unknown)
-    elif main_args.pdb:
-        new_args = [sys.executable, "-m", "pdb", spack.paths.spack_script]
-        new_args.extend(arg for arg in sys.argv[1:] if arg != "--pdb")
-        formatted_args = " ".join(shlex.quote(arg) for arg in new_args)
-        tty.warn(
-            "The --pdb flag is deprecated and will be removed in Spack v1.3. "
-            f"Use `{formatted_args}` instead."
-        )
-        import pdb
-
-        pdb.runctx("_invoke_command(command, parser, args, unknown)", globals(), locals())
-        return 0
-    else:
-        return _invoke_command(command, parser, args, unknown)
+    return _invoke_command(command, parser, args, unknown)
 
 
 def _exit_by_signal(signum: int) -> int:

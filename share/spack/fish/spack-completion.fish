@@ -246,11 +246,7 @@ function __fish_spack_repos
 end
 
 function __fish_spack_scopes
-    # TODO: how to list all scopes?
-    set -l scope system site user defaults
-    set -l platform cray darwin linux test
-
-    string join \n $scope
+    spack config scopes
 end
 
 function __fish_spack_specs

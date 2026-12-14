@@ -39,12 +39,8 @@ lib_path = os.path.join(prefix, "lib", "spack")
 module_path = os.path.join(lib_path, "spack")
 vendor_path = os.path.join(module_path, "vendor")
 command_path = os.path.join(module_path, "cmd")
-analyzers_path = os.path.join(module_path, "analyzers")
 platform_path = os.path.join(module_path, "platforms")
-compilers_path = os.path.join(module_path, "compilers")
-operating_system_path = os.path.join(module_path, "operating_systems")
 test_path = os.path.join(module_path, "test")
-hooks_path = os.path.join(module_path, "hooks")
 opt_path = os.path.join(prefix, "opt")
 share_path = os.path.join(prefix, "share", "spack")
 etc_path = os.path.join(prefix, "etc", "spack")
@@ -69,7 +65,6 @@ test_repos_path = os.path.join(var_path, "test_repos")
 mock_packages_path = os.path.join(test_repos_path, "spack_repo", "builtin_mock")
 
 # GPG paths for mock data
-mock_gpg_data_path = os.path.join(var_path, "gpg.mock", "data")
 mock_gpg_keys_path = os.path.join(var_path, "gpg.mock", "keys")
 
 #

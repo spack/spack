@@ -4,6 +4,7 @@
 """Shared fakes and helpers for the installer unit tests."""
 
 import json
+import os
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 import spack.deptypes as dt
@@ -108,6 +109,8 @@ class Script(NamedTuple):
     ignore_terminate: bool = False
     #: The build receives Ctrl-C in the terminal too, like builds on Windows.
     receives_interrupt: bool = False
+    #: Files in the prefix when the build exits; None for a build that does not create its prefix.
+    prefix_files: Optional[Tuple[str, ...]] = None
 
 
 class FakeBuild:
@@ -175,6 +178,10 @@ class ScriptedLauncher:
             write_connection(channels.state_w, script.raw_state)
         if script.output:
             write_connection(channels.output_w, script.output)
+        if script.prefix_files is not None:
+            os.makedirs(request.spec.prefix)
+            for name in script.prefix_files:
+                open(os.path.join(request.spec.prefix, name), "wb").close()
         build = FakeBuild(script.exitcode, channels, script.ignore_terminate)
         self.builds.append(build)
         if script.hang:

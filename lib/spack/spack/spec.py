@@ -1379,7 +1379,8 @@ def _libs_default_handler(spec: "Spec"):
 
     Tries to search for ``lib{spec.name}`` recursively starting from
     ``spec.package.home``. If ``spec.name`` starts with ``lib``, searches for
-    ``{spec.name}`` instead.
+    ``{spec.name}`` instead. On Windows, the name without the ``lib`` prefix is
+    searched for as well.
 
     Parameters:
         spec: spec that is being queried
@@ -1404,9 +1405,12 @@ def _libs_default_handler(spec: "Spec"):
     name = spec.name.replace("-", "?")
     home = getattr(spec.package, "home")
 
-    # Avoid double 'lib' for packages whose names already start with lib
-    if not name.startswith("lib") and not spec.satisfies("platform=windows"):
-        name = "lib" + name
+    # Windows has no conventional naming scheme, so .lib names are a
+    # mix of lib<name> and <name>, search both on Windows
+    stem = name[3:] if name.startswith("lib") else name
+    names = ["lib" + stem]
+    if spec.satisfies("platform=windows"):
+        names.append(stem)
 
     # If '+shared' search only for shared library; if '~shared' search only for
     # static library; otherwise, first search for shared and then for static.
@@ -1415,9 +1419,7 @@ def _libs_default_handler(spec: "Spec"):
     )
 
     for shared in search_shared:
-        # Since we are searching for link libraries, on Windows search only for
-        # ".Lib" extensions by default as those represent import libraries for implicit links.
-        libs = fs.find_libraries(name, home, shared=shared, recursive=True, runtime=False)
+        libs = fs.find_libraries(names, home, shared=shared, recursive=True, runtime=False)
         if libs:
             return libs
 
@@ -2035,19 +2037,6 @@ class Spec:
                     if edge.parent.dag_hash() == key:
                         continue
                     _add_edge_to_map(dep._dependents, edge.parent.name, edge)
-
-    def _get_dependency(self, name):
-        # WARNING: This function is an implementation detail of the
-        # WARNING: original concretizer. Since with that greedy
-        # WARNING: algorithm we don't allow multiple nodes from
-        # WARNING: the same package in a DAG, here we hard-code
-        # WARNING: using index 0 i.e. we assume that we have only
-        # WARNING: one edge from package "name"
-        deps = self.edges_to_dependencies(name=name)
-        if len(deps) != 1:
-            err_msg = 'expected only 1 "{0}" dependency, but got {1}'
-            raise spack.error.SpecError(err_msg.format(name, len(deps)))
-        return deps[0]
 
     def edges_from_dependents(
         self,
@@ -5063,6 +5052,9 @@ class Spec:
         state.pop("_package", None)
         # As with to_dict, do not include dependents. This avoids serializing more than intended.
         state.pop("_dependents", None)
+        # last_query holds a reference to the spec that queried this one, which would pull its
+        # dependents into the pickle and restore them before this spec is restored.
+        state.pop("last_query", None)
 
         return state
 
@@ -6003,17 +5995,6 @@ class UnsupportedCompilerError(spack.error.SpecError):
 
 class DuplicateArchitectureError(spack.error.SpecError):
     """Raised when the same architecture occurs in a spec twice."""
-
-
-class InvalidDependencyError(spack.error.SpecError):
-    """Raised when a dependency in a spec is not actually a dependency
-    of the package."""
-
-    def __init__(self, pkg, deps):
-        self.invalid_deps = deps
-        super().__init__(
-            "Package {0} does not depend on {1}".format(pkg, spack.util.string.comma_or(deps))
-        )
 
 
 class UnsatisfiableSpecNameError(spack.error.UnsatisfiableSpecError):

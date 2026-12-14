@@ -6,7 +6,6 @@ import argparse
 import collections
 import io
 import sys
-import warnings
 
 from spack.util.ctest_log_parser import Severity
 from spack.util.log_parse import scan_log, write_block
@@ -40,12 +39,6 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
         help="print out a profile of time spent in regexes during parse",
     )
     subparser.add_argument(
-        "-w", "--width", action="store", type=int, default=None, help=argparse.SUPPRESS
-    )
-    subparser.add_argument(
-        "-j", "--jobs", action="store", type=int, default=None, help=argparse.SUPPRESS
-    )
-    subparser.add_argument(
         "-t",
         "--tail",
         metavar="LINES",
@@ -62,11 +55,6 @@ def log_parse(parser, args):
     input = args.file
     if args.file == "-":
         input = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace")
-
-    if args.width is not None:
-        warnings.warn("The --width option is deprecated and will be removed in Spack v1.3")
-    if args.jobs is not None:
-        warnings.warn("The --jobs option is deprecated and will be removed in Spack v1.3")
 
     types = [s.strip() for s in args.show.split(",")]
     for e in types:

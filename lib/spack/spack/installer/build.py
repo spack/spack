@@ -85,8 +85,8 @@ class ProcessLike(Protocol):
 
 class ChildInfo:
     """Loop-side handle to a running build: the child process and its IPC channels. Owns the
-    prefix write lock while the build runs; on success ownership transfers to the pending
-    ``AddSpecAction`` DB insert."""
+    prefix write lock and the prefix pivot while the build runs; on success ownership of the lock
+    transfers to the pending ``AddSpecAction`` DB insert."""
 
     __slots__ = (
         "proc",
@@ -97,6 +97,7 @@ class ChildInfo:
         "log_path",
         "receives_interrupt",
         "prefix_lock",
+        "pivoter",
         "state_buffer",
         "exit_code",
     )
@@ -120,12 +121,14 @@ class ChildInfo:
         #: Whether Ctrl-C in the terminal reaches the build too, so that it stops by itself
         self.receives_interrupt = receives_interrupt
         self.prefix_lock: Optional[spack.util.lock.Lock] = None
+        #: Moves and removes the prefix directory; None for externals
+        self.pivoter: Optional[PrefixPivoter] = None
         # Buffer for partially received state data from this child. Kept as raw bytes and split on
         # b"\n": the newline byte cannot occur inside a multi-byte UTF-8 sequence, so framing is
         # safe without decoding partial reads.
         self.state_buffer = b""
-        #: Exit code reported by the build as its last state message.
-        self.exit_code: Optional[int] = None
+        #: Exit code the build reported as its last state message; an error until it does.
+        self.exit_code: int = ExitCode.BUILD_ERROR
 
     def release_prefix_lock(self) -> None:
         if self.prefix_lock is not None:
@@ -157,7 +160,7 @@ class ChildInfo:
         self.proc.join()
         if hasattr(self.proc, "close"):  # No known equivalent in Python 3.6
             self.proc.close()
-        return ExitCode.BUILD_ERROR if self.exit_code is None else self.exit_code
+        return self.exit_code
 
 
 def dump_packages(spec: spack.spec.Spec, path: str) -> None:
@@ -337,78 +340,59 @@ def install_from_buildcache(
     return True
 
 
+def keeps_prefix(exit_code: int, keep_prefix: bool) -> bool:
+    """Return whether the install prefix should be kept."""
+    if exit_code == ExitCode.SUCCESS:
+        return True
+    # A binary cache miss is not a build failure, so keep_prefix does not apply
+    return keep_prefix and exit_code != ExitCode.BUILD_CACHE_MISS
+
+
 class PrefixPivoter:
-    """Manages the installation prefix of a build."""
+    """Removes and moves aside the install prefix of a spec, using operations that are not blocking
+    the event loop. It does not perform recursive removal, which is done either in the build
+    process or as a cleanup after install has finished."""
 
-    def __init__(self, prefix: str, keep_prefix: bool = False) -> None:
-        """Initialize the prefix pivoter.
-
-        Args:
-            prefix: The installation prefix path
-            keep_prefix: Whether to keep a failed installation prefix
-        """
+    def __init__(self, prefix: str) -> None:
         self.prefix = prefix
-        #: Whether to keep a failed installation prefix
-        self.keep_prefix = keep_prefix
         #: Temporary location for the original prefix
         self.tmp_prefix: Optional[str] = None
         self.parent = os.path.dirname(prefix)
 
-    def __enter__(self) -> "PrefixPivoter":
-        """Enter the context: move existing prefix to temporary location if needed."""
-        if not self._lexists(self.prefix):
-            return self
-        # Move the existing prefix to a temporary location so the build starts fresh
-        self.tmp_prefix = self._mkdtemp(
-            dir=self.parent, prefix=".", suffix=OVERWRITE_BACKUP_SUFFIX
-        )
-        self._rename(self.prefix, self.tmp_prefix)
-        return self
+    def start(self) -> None:
+        """Move an existing prefix to a temporary location, so that the build starts fresh."""
+        if os.path.lexists(self.prefix):
+            self.tmp_prefix = self._move_aside(OVERWRITE_BACKUP_SUFFIX)
 
-    def __exit__(
-        self, exc_type: Optional[type], exc_val: Optional[BaseException], exc_tb: Optional[object]
-    ) -> None:
-        """Exit the context: cleanup on success, restore on failure."""
-        if exc_type is None:
-            # Success: remove the backup
-            if self.tmp_prefix is not None:
-                self._rmtree_ignore_errors(self.tmp_prefix)
-            return
+    def finish(self, keep: bool) -> Optional[str]:
+        """Called after the build has exited. If keep is False, a cheap attempt to remove the
+        prefix is made, and if that fails the prefix is moved to a temporary location for the
+        caller to remove, once the event loop exits. The original prefix is then put back. The
+        optional return value is a path to a garbage dir to be removed later."""
+        if keep:
+            return self.tmp_prefix
 
-        # Failure handling:
-        if self.keep_prefix and not issubclass(exc_type, BinaryCacheMiss):
-            # Leave the failed prefix in place, discard the backup. Except for binary cache misses,
-            # which is a scheduling failure and not a build failure.
-            if self.tmp_prefix is not None:
-                self._rmtree_ignore_errors(self.tmp_prefix)
-        elif self.tmp_prefix is not None:
-            # There was a pre-existing prefix: pivot back to it and discard the failed build
-            garbage = self._mkdtemp(dir=self.parent, prefix=".", suffix=OVERWRITE_GARBAGE_SUFFIX)
-            try:
-                self._rename(self.prefix, garbage)
-                has_failed_prefix = True
-            except FileNotFoundError:  # build never created the prefix dir
-                has_failed_prefix = False
+        garbage = None
+        try:
+            os.rmdir(self.prefix)
+        except FileNotFoundError:  # build never created the prefix dir
+            pass
+        except OSError:
+            # The build did not get to empty its prefix
+            garbage = self._move_aside(OVERWRITE_GARBAGE_SUFFIX)
+
+        if self.tmp_prefix is not None:
             self._rename(self.tmp_prefix, self.prefix)
-            if has_failed_prefix:
-                self._rmtree_ignore_errors(garbage)
-        elif self._lexists(self.prefix):
-            # No backup, just remove the failed installation
-            garbage = self._mkdtemp(dir=self.parent, prefix=".", suffix=OVERWRITE_GARBAGE_SUFFIX)
-            self._rename(self.prefix, garbage)
-            self._rmtree_ignore_errors(garbage)
+        return garbage
 
-    def _lexists(self, path: str) -> bool:
-        return os.path.lexists(path)
+    def _move_aside(self, suffix: str) -> str:
+        """Rename the prefix to a new directory next to it, and return its path."""
+        path = tempfile.mkdtemp(dir=self.parent, prefix=".", suffix=suffix)
+        self._rename(self.prefix, path)
+        return path
 
     def _rename(self, src: str, dst: str) -> None:
         fs.rename(src, dst)
-
-    def _mkdtemp(self, dir: str, prefix: str, suffix: str) -> str:
-        return tempfile.mkdtemp(dir=dir, prefix=prefix, suffix=suffix)
-
-    def _rmtree_ignore_errors(self, path: str) -> None:
-        shutil.rmtree(path, ignore_errors=True)
 
 
 class BuildRequest(NamedTuple):
@@ -539,8 +523,7 @@ def worker_function(
     exit_code = ExitCode.SUCCESS
 
     try:
-        with PrefixPivoter(spec.prefix, request.keep_prefix):
-            _install(request, state_stream, spack.store.STORE)
+        _install(request, state_stream, spack.store.STORE)
     except spack.error.StopPhase:
         exit_code = ExitCode.STOPPED_AT_PHASE
     except ProcessError as e:
@@ -567,6 +550,11 @@ def worker_function(
                     gzip_file.close()
             except Exception:
                 pass  # don't fail the build just because log compression failed
+    elif not keeps_prefix(exit_code, request.keep_prefix):
+        try:
+            fs.remove_directory_contents(spec.prefix)
+        except OSError:
+            pass  # the parent process moves what is left out of the way
 
     send_exit(exit_code, state_stream)
     sys.exit(exit_code)

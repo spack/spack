@@ -785,11 +785,6 @@ Either undo the isolation with the old Spack first (``spack isolate --undo``, wh
 ``--reuse-old`` accepts an existing target and leaves the ``config.yaml``, ``repos.yaml`` and ``bootstrap.yaml`` in it byte for byte intact (writing the generated locations to ``isolate_layout`` instead), so that explicit repository destinations and other settings from the old isolation keep applying.
 It cannot be combined with ``--overwrite``, which deletes and replaces an existing target.
 
-.. note::
-
-   The shell completion scripts list the names of the configuration scopes, so ``spack commands --update-completion`` run from an isolated instance (or with an active environment) produces a different result than from a plain checkout.
-   If you are contributing changes back to Spack, regenerate them from a non-isolated checkout, with ``spack -E commands --update-completion``.
-
 With default config and environment variables
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

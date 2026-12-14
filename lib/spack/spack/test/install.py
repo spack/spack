@@ -195,6 +195,26 @@ def test_failing_overwrite_install_should_keep_previous_installation(
     assert os.path.exists(s.prefix)
 
 
+@pytest.mark.disable_clean_stage_check
+def test_new_installer_failing_overwrite_install_restores_previous_installation(
+    mock_fetch, temporary_store, install_mockery
+):
+    """Tests that a failing overwrite install with the new installer puts the previous
+    installation back, and leaves nothing next to it."""
+    s = spack.concretize.concretize_one("build-error")
+    spack.installer.PackageInstaller([s.package], explicit=True, fake=True).install()
+    installed = sorted(os.listdir(s.prefix))
+
+    with pytest.raises(spack.error.InstallError):
+        spack.installer.PackageInstaller(
+            [s.package], explicit=True, overwrite=[s.dag_hash()]
+        ).install()
+
+    assert temporary_store.db.installed(s)
+    assert sorted(os.listdir(s.prefix)) == installed
+    assert not [f for f in os.listdir(os.path.dirname(s.prefix)) if f.startswith(".")]
+
+
 def test_dont_add_patches_to_installed_package(install_mockery, mock_fetch, monkeypatch):
     dependency = spack.concretize.concretize_one("dependency-install")
     PackageInstaller([dependency.package], explicit=True).install()

@@ -495,7 +495,6 @@ def _rewrite_relative_dev_paths_on_relocation(env, init_file_dir, copied_env=Fal
 
         spack.config.CONFIG.set("develop", dev_specs, scope=env.scope_name)
 
-        env._dev_specs = None
         # If we changed the environment's spack.yaml scope, that will not be reflected
         # in the manifest that we read
         env._re_read()
@@ -1252,7 +1251,6 @@ class Environment:
         lock_enabled = spack.config.CONFIG.get("config:locks", True)
         self.txlock = lk.Lock(self._transaction_lock_path, enable=lock_enabled)
 
-        self._unify = None
         self.views: Dict[str, ViewDescriptor] = {}
 
         #: Parser for spec lists
@@ -1271,7 +1269,6 @@ class Environment:
 
         #: Previously active environment
         self._previous_active = None
-        self._dev_specs = None
         #: Fingerprint of the lockfile on disk, None if there is none
         self._lockfile_fingerprint_on_disk: Optional[Tuple[Any, ...]] = None
 
@@ -1499,7 +1496,6 @@ class Environment:
     def clear(self):
         """Clear the contents of the environment"""
         self.spec_lists = {}
-        self._dev_specs = {}
         self.concretized_roots = []
         self.specs_by_hash = {}  # concretized specs by hash
         self._lockfile_fingerprint_on_disk = None
@@ -3547,7 +3543,6 @@ class EnvironmentManifestFile(collections.abc.Mapping):
         self.name = name or str(manifest_dir)
         self.manifest_file = self.manifest_dir / manifest_name
         self.scope_name = f"env:{self.name}"
-        self.config_stage_dir = os.path.join(env_subdir_path(manifest_dir), "config")
 
         #: Configuration scope associated with this environment. Note that this is not
         #: invalidated by a re-read of the manifest file.

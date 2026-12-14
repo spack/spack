@@ -281,25 +281,14 @@ def test_update_completion_arg(shell, tmp_path: pathlib.Path, monkeypatch):
 def test_updated_completion_scripts(shell, tmp_path: pathlib.Path, monkeypatch):
     """Make sure our shell tab completion scripts remain up-to-date."""
 
-    # TODO: if the user is developing inside an instance they used `spack isolate`
-    # on, `spack commands --update-completion` will add scopes that will not
-    # match the CI instance
-
     width = 72
     lines = textwrap.wrap(
         "It looks like Spack's command-line interface has been modified. "
-        "If differences are more than your global 'include:' scopes, please "
-        "update Spack's shell tab completion scripts by running:",
+        "Please update Spack's shell tab completion scripts by running:",
         width,
     )
     lines.append("\n    spack -E commands --update-completion\n")
-    lines.extend(
-        textwrap.wrap(
-            "and adding the changed files (minus your global 'include:' scopes) "
-            "to your pull request.",
-            width,
-        )
-    )
+    lines.extend(textwrap.wrap("and adding the changed files to your pull request.", width))
     msg = "\n".join(lines)
 
     header = os.path.join(spack.paths.share_path, shell, f"spack-completion.{shell}")

@@ -346,7 +346,6 @@ _dest_to_fish_complete = {
     ("config", "section"): "-f -a '(__fish_spack_config_sections)'",
     ("develop", "specs?"): "-f -k -a '(__fish_spack_specs_or_id)'",
     ("diff", "specs?"): "-f -a '(__fish_spack_installed_specs)'",
-    ("gpg sign", "output"): "-f -a '(__fish_complete_directories)'",
     ("gpg", "keys?"): "-f -a '(__fish_spack_gpg_keys)'",
     ("graph", "specs?"): "-f -k -a '(__fish_spack_specs_or_id)'",
     ("help", "help_command"): "-f -a '(__fish_spack_commands)'",
@@ -643,7 +642,10 @@ class FishCompletionWriter(ArgparseWriter):
             if option.nargs != 0:
                 prefix = f"{prefix} -r"
 
-            if dest is not None:
+            if "--scope" in option.flags:
+                # Scope names depend on the Spack instance, so look them up when completing
+                commands.append(f"{prefix} -f -a '(__fish_spack_scopes)'")
+            elif dest is not None:
                 # If there are choices, we provide a completion for all possible values.
                 commands.append(f"{prefix} -f -a {shlex.quote(' '.join(dest))}")
             else:

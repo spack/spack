@@ -17,7 +17,6 @@ import pathlib
 import re
 import sys
 import textwrap
-import time
 import traceback
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Type, TypeVar, Union
 
@@ -716,9 +715,6 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
         self._fetcher = None
         self._tester: Optional[Any] = None
 
-        # Set up timing variables
-        self._fetch_time = 0.0
-
         super().__init__()
 
     def __getitem__(self, key: str) -> "PackageBase":
@@ -967,14 +963,6 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
         Arguments:
             version: The version for which a URL is sought."""
         return self._implement_all_urls_for_version(version)[0]
-
-    def _update_external_dependencies(
-        self, extendee_spec: Optional[spack.spec.Spec] = None
-    ) -> None:
-        """
-        Method to override in package classes to handle external dependencies
-        """
-        pass
 
     def detect_dev_src_change(self) -> bool:
         """
@@ -1634,9 +1622,7 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
 
         self.stage.create()
         err_msg = None if not self.manual_download else self.download_instr
-        start_time = time.time()
         self.stage.fetch(mirror_only, err_msg=err_msg)
-        self._fetch_time = time.time() - start_time
 
         if checksum and self.version in self.versions:
             self.stage.check()

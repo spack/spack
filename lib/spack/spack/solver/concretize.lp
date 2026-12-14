@@ -56,7 +56,6 @@ has_provider_weight_config(Virtual, Provider) :- provider_weight_from_config(Vir
 virtual_has_incoming_edges(Virtual) :- attr("virtual_on_incoming_edges", _, Virtual).
 virtual_is_a_root(Virtual) :- attr("virtual_root", node(_, Virtual)).
 has_virtual_on_edge_to(ParentNode, ChildPkg, Virtual) :- attr("virtual_on_edge", ParentNode, node(_, ChildPkg), Virtual).
-pkg_has_virtual_on_any_edge(PackageNode, Virtual) :- attr("virtual_on_edge", PackageNode, _, Virtual).
 
 node_has_namespace(PackageNode) :- attr("namespace", PackageNode, _).
 node_has_namespace_set(PackageNode) :- attr("namespace_set", PackageNode, _).
@@ -258,7 +257,6 @@ build_set_used(ID) :- build_set_id(_, ID).
 node_attributes_with_custom_rules("depends_on").
 node_attributes_with_custom_rules("virtual_on_edge").
 node_attributes_with_custom_rules("provider_set").
-node_attributes_with_custom_rules("concrete_variant_set").
 node_attributes_with_custom_rules("concrete_variant_request").
 node_attributes_with_custom_rules("closure").
 
@@ -761,20 +759,6 @@ provider(ProviderNode, VirtualNode) :- attr("provider_set", ProviderNode, Virtua
   :- impose(ID, node(X, A1)),
      imposed_constraint(ID, "depends_on", A1, A2, A3).
 
-% A1-keyed existence projection for the concrete_variant_set constraint specifically
-% (the generic 5-arg projection is non-empty, so it would not prune this rule).
-concrete_variant_set_imposed_pkg(A1) :- imposed_constraint(_, "concrete_variant_set", A1, _, _).
-
-% For := we must keep track of the origin of the fact, since we need to check
-% each condition separately, i.e. foo:=a,b in one place and foo:=c in another
-% should not make foo:=a,b,c possible
-attr("concrete_variant_set", node(X, A1), Variant, Value, ID)
-  :- impose(ID, PackageNode),
-     imposed_nodes(PackageNode, node(X, A1)),
-     imposed_constraint(ID, "concrete_variant_set", A1, Variant, Value),
-     concrete_variant_set_imposed_pkg(A1).
-
-
 % depends_on imposed constraints projected on the condition id and on the parent package
 % A1. Used as guards on the cross-edge depends_on rule below.
 imposed_constraint_depends_on_id(ID)  :- imposed_constraint(ID, "depends_on", _, _, _).
@@ -843,6 +827,25 @@ error(100, "Cannot satisfy the request on {0} to have {1}={2}", BuildDependency,
    attr("concrete_build_dependency", ParentNode, BuildDependency, BuildDependencyHash),
    not hash_attr(BuildDependencyHash, "variant_value", BuildDependency, Variant, Value).
 
+error(100, "Cannot satisfy the request on {0} to have {1}:={2}", BuildDependency, Variant, Value)
+:- attr("direct_dependency", ParentNode, node_requirement("concrete_variant_set", BuildDependency, Variant, Value, _)),
+   concrete_build_requirement(ParentNode, BuildDependency),
+   attr("concrete_build_dependency", ParentNode, BuildDependency, BuildDependencyHash),
+   not hash_attr(BuildDependencyHash, "variant_value", BuildDependency, Variant, Value).
+
+error(100, "The variant {1} in package {0} specified as := has the extra value {2}", BuildDependency, Variant, Value)
+:- attr("direct_dependency", ParentNode, node_requirement("concrete_variant_set", BuildDependency, Variant, _, Origin)),
+   concrete_build_requirement(ParentNode, BuildDependency),
+   attr("concrete_build_dependency", ParentNode, BuildDependency, BuildDependencyHash),
+   hash_attr(BuildDependencyHash, "variant_value", BuildDependency, Variant, Value),
+   not attr("direct_dependency", ParentNode, node_requirement("concrete_variant_set", BuildDependency, Variant, Value, Origin)).
+
+error(100, "Cannot satisfy the request on {0} to have {1}={2}", BuildDependency, FlagType, Flag)
+:- attr("direct_dependency", ParentNode, node_requirement("node_flag_set", BuildDependency, node_flag(FlagType, Flag, _, _))),
+   concrete_build_requirement(ParentNode, BuildDependency),
+   attr("concrete_build_dependency", ParentNode, BuildDependency, BuildDependencyHash),
+   not hash_imposes_node_flag(BuildDependencyHash, BuildDependency, FlagType, Flag).
+
 error(100, "Cannot satisfy the request on {0} to have the target set to {1}", BuildDependency, Target)
 :- attr("direct_dependency", ParentNode, node_requirement("node_target_set", BuildDependency, Target)),
    concrete_build_requirement(ParentNode, BuildDependency),
@@ -894,45 +897,7 @@ build_requirement(ParentNode, ProviderNode)  :-
   not attr("depends_on", ParentNode, ProviderNode, "run"),
   attr("depends_on", ParentNode, ProviderNode, "build").
 
-% From cli we can have literal expressions like:
-%
-% root %gcc@12.0 ^dep %gcc@11.2
-%
-% Adding a "direct_dependency" is a way to discriminate between the incompatible
-% version constraints on "gcc" in the "imposed_constraint".
-attr("node_version_satisfies", node(X, BuildDependency), Constraint) :-
-  attr("direct_dependency", ParentNode, node_requirement("node_version_satisfies", BuildDependency, Constraint)),
-  build_requirement(ParentNode, node(X, BuildDependency)).
-
-% Account for properties on the build requirements
-%
-% root %gcc@12.0 <properties for gcc> ^dep
-%
-attr("variant_set", node(X, BuildDependency), Variant, Value) :-
-  attr("direct_dependency", ParentNode, node_requirement("variant_set", BuildDependency, Variant, Value)),
-  build_requirement(ParentNode, node(X, BuildDependency)).
-
 attr("depends_on",  node(X, Parent), node(Y, BuildDependency), "build") :- build_requirement(node(X, Parent), node(Y, BuildDependency)).
-
-attr("node_target_set", node(X, BuildDependency), Target) :-
-  attr("direct_dependency", ParentNode, node_requirement("node_target_set", BuildDependency, Target)),
-  build_requirement(ParentNode, node(X, BuildDependency)).
-
-attr("node_os_set", node(X, BuildDependency), NodeOS) :-
-  attr("direct_dependency", ParentNode, node_requirement("node_os_set", BuildDependency, NodeOS)),
-  build_requirement(ParentNode, node(X, BuildDependency)).
-
-attr("node_platform_set", node(X, BuildDependency), NodePlatform) :-
-  attr("direct_dependency", ParentNode, node_requirement("node_platform_set", BuildDependency, NodePlatform)),
-  build_requirement(ParentNode, node(X, BuildDependency)).
-
-attr("node_flag_set", node(X, BuildDependency), NodeFlag) :-
-  attr("direct_dependency", ParentNode, node_requirement("node_flag_set", BuildDependency, NodeFlag)),
-  build_requirement(ParentNode, node(X, BuildDependency)).
-
-attr("hash", node(X, BuildDependency), BuildHash) :-
-  attr("direct_dependency", ParentNode, node_requirement("hash", BuildDependency, BuildHash)),
-  build_requirement(ParentNode, node(X, BuildDependency)).
 
 % For a spec like `hdf5 %cxx=gcc` we need to ensure that
 % 1. gcc is a provider for cxx
@@ -949,7 +914,7 @@ error(10, "{0} cannot have a dependency on {1}", Package, Virtual)
 % For a spec like `hdf5 %cxx` we need to ensure that the virtual is needed on a direct edge
 error(10, "{0} cannot have a dependency on {1}", Package, Virtual)
   :- attr("direct_dependency", node(ID, Package), node_requirement("virtual_node", Virtual)),
-     not pkg_has_virtual_on_any_edge(node(ID, Package), Virtual).
+     not attr("uses_virtual", node(ID, Package), Virtual).
 
 % Reconstruct virtual dependencies for reused specs
 attr("virtual_on_edge", node(X, A1), node(Y, A2), Virtual)
@@ -963,9 +928,7 @@ virtual_condition_holds(node(Y, A2), Virtual)
      attr("virtual_on_edge", node(X, A1), node(Y, A2), Virtual),
      concrete(node(X, A1)).
 
-% Simplified virtual information for conditionl requirements in
-% conditional dependencies
-% Most specs track virtuals on edges
+% A node uses a virtual on one of its edges, including the build-only edges of reused specs
 attr("uses_virtual", PackageNode, Virtual) :-
   attr("virtual_on_edge", PackageNode, _, Virtual).
 
@@ -1624,7 +1587,8 @@ error(100, "No valid value for variant '{1}' of package '{0}'", Package, Variant
 % if a variant is set to anything, it is considered 'set'.
 attr("variant_set", PackageNode, Variant) :- attr("variant_set", PackageNode, Variant, _).
 
-% Setting a concrete variant implies setting a variant
+% Setting a concrete variant implies setting a variant. The origin is the set of values requested,
+% so that foo:=a,b in one place and foo:=c in another do not allow foo:=a,b,c
 concrete_variant_value(PackageNode, Variant, Value, Origin) :- attr("concrete_variant_set", PackageNode, Variant, Value, Origin).
 
 attr("variant_set", PackageNode, Variant, Value) :- attr("concrete_variant_set", PackageNode, Variant, Value, _).

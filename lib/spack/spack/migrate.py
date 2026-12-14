@@ -12,7 +12,19 @@ import sys
 import textwrap
 import time
 from enum import Enum
-from typing import IO, Any, Callable, Container, Dict, List, Optional, Sequence, Tuple, Union
+from typing import (
+    IO,
+    Any,
+    Callable,
+    Container,
+    Dict,
+    List,
+    NoReturn,
+    Optional,
+    Sequence,
+    Tuple,
+    Union,
+)
 
 import spack.config
 import spack.error
@@ -2249,6 +2261,48 @@ def generate_old_layout_config(old_resources, scope_config):
         tty.debug(f"Keeping environments in {spack.paths.old_envs_path}")
 
 
+def _legacy_isolation_target() -> Optional[str]:
+    """Get the ``--path`` target of an isolation done by Spack < 1.3.
+
+    Old ``spack isolate`` wrote ``bootstrap:root: <target>/bootstrap`` into the isolate scope,
+    so we can get the target back from that.
+    """
+    try:
+        with open(
+            os.path.join(spack.paths.isolate_scope_path, "bootstrap.yaml"), encoding="utf-8"
+        ) as f:
+            root = syaml.load(f)["bootstrap"]["root"]
+    except (OSError, KeyError, TypeError, syaml.SpackYAMLError):
+        return None
+    if not isinstance(root, str) or os.path.basename(os.path.normpath(root)) != "bootstrap":
+        return None
+    return os.path.dirname(os.path.normpath(root))
+
+
+def _die_on_legacy_isolation() -> NoReturn:
+    """Die before migrating an instance isolated by Spack < 1.3.
+
+    Old ``spack isolate`` edited ``etc/spack/include.yaml``, which users have to restore to
+    upgrade, and it left an isolate scope with no ``include.yaml``. Until it's isolated again,
+    the instance uses the home directory, and migrating would copy its stuff there.
+    """
+    target = _legacy_isolation_target()
+    if target and os.path.realpath(target) == os.path.realpath(spack.paths.isolate_scope_path):
+        restore = ["Run `spack isolate --self --reuse-old` to restore it."]
+    elif target:
+        restore = [f"Run `spack isolate --path {target} --reuse-old` to restore it."]
+    else:
+        restore = [
+            "Run `spack isolate --path <PATH> --reuse-old` with the path given to the earlier",
+            "`spack isolate`, or `spack isolate --self --reuse-old`, to restore it.",
+        ]
+    tty.die(
+        "This Spack instance was isolated by Spack < 1.3 and must be isolated again.",
+        *restore,
+        "To stop isolating it instead, run `spack isolate --undo`.",
+    )
+
+
 def perform_migration():
     """Run ``_perform_migration``, saying that Spack is migrating before it changes anything."""
     global _announce_pending
@@ -2275,6 +2329,9 @@ def _perform_migration():
         # This instance has been isolated post-1.3
         # The isolate scope is responsible for handling the layout to see old resources
         return False
+
+    if _is_nonempty_directory(spack.paths.isolate_scope_path):
+        _die_on_legacy_isolation()
 
     # Migrate user config scope and package repos. An entirely-new spack
     # instance can do this (and needs to in order to access user config

@@ -122,10 +122,7 @@ SPACK_RPATH_DIRS = "SPACK_RPATH_DIRS"
 SPACK_STORE_INCLUDE_DIRS = "SPACK_STORE_INCLUDE_DIRS"
 SPACK_STORE_LINK_DIRS = "SPACK_STORE_LINK_DIRS"
 SPACK_STORE_RPATH_DIRS = "SPACK_STORE_RPATH_DIRS"
-SPACK_RPATH_DEPS = "SPACK_RPATH_DEPS"
-SPACK_LINK_DEPS = "SPACK_LINK_DEPS"
 SPACK_PREFIX = "SPACK_PREFIX"
-SPACK_INSTALL = "SPACK_INSTALL"
 SPACK_DEBUG = "SPACK_DEBUG"
 SPACK_SHORT_SPEC = "SPACK_SHORT_SPEC"
 SPACK_DEBUG_LOG_ID = "SPACK_DEBUG_LOG_ID"
@@ -140,8 +137,6 @@ elif sys.platform == "win32":
     dso_suffix = "dll"
 else:
     dso_suffix = "so"
-
-stat_suffix = "lib" if sys.platform == "win32" else "a"
 
 
 def shared_library_suffix(spec: spack.spec.Spec) -> str:
