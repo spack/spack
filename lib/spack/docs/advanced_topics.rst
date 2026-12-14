@@ -32,6 +32,18 @@ If issues are found, they are reported to stdout:
        the variant 'adios' does not exist
        in spack_repo/builtin/packages/lammps/package.py
 
+Each check has an ID, shown by ``spack audit list``.
+The ``configs`` and ``packages`` subcommands can skip single checks by ID, and report which ones were skipped:
+
+.. code-block:: console
+
+   % spack audit configs --skip default-providers
+   CFG-PACKAGES: passed (skipped: default-providers)
+   CFG-REPOS: passed
+   CFG-MODULES: passed
+
+The ``--skip`` option takes one ID, and can be repeated to skip more than one check.
+
 .. index::
    single: SBOM; format and location
 
