@@ -36,10 +36,11 @@ def _select_best_version(
     deprecated"""
     constraint = spack.version.from_string(valid_versions)
     allowed_versions = [v for v in pkg_cls.versions if v.satisfies(constraint)]
-    try:
-        best_version = spack.package_base.preferred_version(pkg_cls, allowed_versions)
-    except (KeyError, ValueError, IndexError):
+    if not allowed_versions:
         return
+    deprecated = {v for v in allowed_versions if spack.package_base.deprecated_version(pkg_cls, v)}
+    ordered = spack.package_base.sort_by_pkg_preference(allowed_versions, pkg=pkg_cls)
+    best_version = min(ordered, key=lambda v: v in deprecated)
     node.versions.versions = [spack.version.from_string(f"={best_version}")]
 
 

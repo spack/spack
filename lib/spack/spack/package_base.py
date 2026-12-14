@@ -2719,7 +2719,9 @@ def _for_package_version(pkg, version=None):
     raise fs.InvalidArgsError(pkg, version, **args)
 
 
-def deprecated_version(pkg: PackageBase, version: Union[str, StandardVersion]) -> bool:
+def deprecated_version(
+    pkg: Union[PackageBase, Type[PackageBase]], version: Union[str, StandardVersion]
+) -> bool:
     """Return True iff the version is deprecated.
 
     Arguments:
@@ -2739,7 +2741,6 @@ def deprecated_version(pkg: PackageBase, version: Union[str, StandardVersion]) -
 
 def preferred_version(
     pkg: Union[PackageBase, Type[PackageBase]],
-    versions: Optional[Iterable[StandardVersion]] = None,
 ) -> Union[StandardVersion, GitVersion]:
     """Returns the preferred versions of the package according to package.py.
 
@@ -2748,7 +2749,6 @@ def preferred_version(
 
     Arguments:
         pkg: The package whose versions are to be assessed.
-        versions: The versions to choose from, all versions of the package by default.
     """
 
     def _version_order(version_info):
@@ -2756,8 +2756,7 @@ def preferred_version(
         deprecated_key = not deprecated_version(pkg, version)
         return (deprecated_key, *concretization_version_order(version_info))
 
-    candidates = pkg.versions if versions is None else {v: pkg.versions[v] for v in versions}
-    version, _ = max(candidates.items(), key=_version_order)
+    version, _ = max(pkg.versions.items(), key=_version_order)
     return version
 
 
