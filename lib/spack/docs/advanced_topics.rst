@@ -31,6 +31,8 @@ If issues are found, they are reported to stdout:
    1. lammps: wrong variant in "conflicts" directive
        the variant 'adios' does not exist
        in spack_repo/builtin/packages/lammps/package.py
+   PKG-ATTRIBUTES: passed
+   PKG-PROPERTIES: passed
 
 Each check has an ID, shown by ``spack audit list``.
 The ``configs`` and ``packages`` subcommands can skip single checks by ID, and report which ones were skipped:

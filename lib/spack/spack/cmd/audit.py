@@ -145,8 +145,10 @@ def _process_reports(reports) -> None:
             numdigits = len(str(len(errors)))
             for idx, error in enumerate(errors):
                 print(f"{idx + 1:>{numdigits}}. {error}")
-            raise SystemExit(1)
         elif len(skipped) == len(spack.audit.CALLBACKS[tag]):
             print(cl.colorize(f"{tag}: @*y{{skipped}}"))
         else:
             print(cl.colorize(f"{tag}: @*g{{passed}}{suffix}"))
+
+    if any(errors for _, errors, _ in reports):
+        raise SystemExit(1)

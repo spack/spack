@@ -103,3 +103,11 @@ def test_audit_skip_rejects_unknown_checks(mutable_config, mock_packages):
     assert audit.returncode == 2
     assert "default-providers" in output
     assert "CFG-PACKAGES" not in output
+
+
+def test_audit_prints_the_results_of_all_tags(mutable_config, mock_packages):
+    """Tests that the errors of a tag do not hide the results of the tags that follow."""
+    output = audit("packages", "wrong-variant-in-conflicts", fail_on_error=False)
+    assert audit.returncode == 1
+    assert "PKG-DIRECTIVES: 1 issue found" in output
+    assert "PKG-PROPERTIES: 2 issues found" in output
