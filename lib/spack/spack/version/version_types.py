@@ -263,14 +263,6 @@ class StandardVersion(ConcreteVersion):
         version, separators = parse_string_components(string)
         return StandardVersion(string, version, separators)
 
-    @staticmethod
-    def typemin() -> "StandardVersion":
-        return _STANDARD_VERSION_TYPEMIN
-
-    @staticmethod
-    def typemax() -> "StandardVersion":
-        return _STANDARD_VERSION_TYPEMAX
-
     @property
     def string(self) -> str:
         if not self._string:

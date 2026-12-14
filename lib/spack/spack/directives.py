@@ -459,18 +459,6 @@ class _DependsOn(NamedTuple):
         # call this patches here for clarity -- we want patch to be a list,
         # but the caller doesn't have to make it one.
 
-        # Note: we cannot check whether a package is virtual in a directive
-        # because directives are run as part of class instantiation, and specs
-        # instantiate the package class as part of the `virtual` check.
-        # To be technical, specs only instantiate the package class as part of the
-        # virtual check if the provider index hasn't been created yet.
-        # TODO: There could be a cache warming strategy that would allow us to
-        # ensure `Spec.virtual` is a valid thing to call in a directive.
-        # For now, we comment out the following check to allow for virtual packages
-        # with package files.
-        # if patches and spec.virtual:
-        #     raise DependencyPatchError("Cannot patch a virtual dependency.")
-
         # a single patch, given as a filename or as the result of the patch directive, stands for a
         # one-element list. _Patch is a tuple, so it has to be matched before the list check.
         patch_list: Sequence[Union[_Patch, str]]
@@ -1163,10 +1151,6 @@ class DependencyError(DirectiveError):
 
 class CircularReferenceError(DependencyError):
     """This is raised when something depends on itself."""
-
-
-class DependencyPatchError(DirectiveError):
-    """Raised for errors with patching dependencies."""
 
 
 class UnsupportedPackageDirective(DirectiveError):

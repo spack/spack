@@ -255,15 +255,6 @@ class NoStaticAnalysis(PossibleDependencyGraph):
             stack.append(current_spec.name)
         return sorted(set(stack))
 
-    def _has_deptypes(self, dependencies, *, allowed_deps: dt.DepFlag, strict: bool) -> bool:
-        if strict is True:
-            return any(
-                dep.depflag == allowed_deps for deplist in dependencies.values() for dep in deplist
-            )
-        return any(
-            dep.depflag & allowed_deps for deplist in dependencies.values() for dep in deplist
-        )
-
     def _is_possible(self, *, pkg_name):
         try:
             return self.is_allowed_on_this_platform(pkg_name=pkg_name) and self.can_be_installed(
