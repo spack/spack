@@ -157,43 +157,47 @@ if __name__ == "__main__":
 
     # Update local includes to be artifact job includes
     visited_configs = set()
-    while True:
-        unseen_configs = {conf: configs[conf] for conf in configs if conf not in visited_configs}
-        if not unseen_configs:
-            break
+    config_stack = {gl_entrypoint}
+    while config_stack:
+        config_path = config_stack.pop()
+        documents = configs[config_path]
 
-        for config_path, documents in unseen_configs.items():
-            print(f"Updating local includes for: {config_path}")
-            for conf in documents:
-                # Skip empty documents
-                if conf is None:
+        if config_path in visited_configs:
+            continue
+
+        visited_configs.add(config_path)
+
+        print(f"Updating local includes for: {config_path}")
+        for conf in documents:
+            # Skip empty documents
+            if conf is None:
+                continue
+
+            # Only update the document if there is a top level include
+            # We do not modify trigger includes as they should already
+            # be artifacts anyway.
+            if "include" not in conf:
+                continue
+
+            # Normalize includes sections to lists.
+            # This should not change the behavior of the Gitlab configuration but
+            # makes looping here easier.
+            includes = conf["include"]
+            if not isinstance(includes, list):
+                includes = [includes]
+
+            conf["include"] = includes
+            for idx, include in enumerate(includes):
+                conf["include"][idx], included_path = update_local_include(include, project_root)
+
+                if included_path is None or included_path in configs:
                     continue
 
-                if "include" not in conf:
-                    continue
+                print(f"Found included config: {included_path}")
+                with open(included_path, "r", encoding="utf-8") as fd:
+                    configs[included_path] = list(yaml.load_all(fd, Loader=GitlabLoader))
+                config_stack.add(included_path)
 
-                # Normalize includes sections to lists.
-                # This should not change the behavior of the Gitlab configuration but
-                # makes looping here easier.
-                includes = conf["include"]
-                if not isinstance(includes, list):
-                    includes = [includes]
-
-                conf["include"] = includes
-                for idx, include in enumerate(includes):
-                    conf["include"][idx], included_path = update_local_include(
-                        include, project_root
-                    )
-
-                    if included_path is None or included_path in configs:
-                        continue
-
-                    print(f"Found included config: {included_path}")
-                    with open(included_path, "r", encoding="utf-8") as fd:
-                        configs[included_path] = list(yaml.load_all(fd, Loader=GitlabLoader))
-
-            # Write the updated config
-            with open(config_path, "w", encoding="utf-8") as fd:
-                yaml.dump_all(documents, fd, GitlabDumper, sort_keys=False, explicit_start=False)
-
-            visited_configs.add(config_path)
+        # Write the updated config
+        with open(config_path, "w", encoding="utf-8") as fd:
+            yaml.dump_all(documents, fd, GitlabDumper, sort_keys=False, explicit_start=False)
