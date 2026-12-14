@@ -121,7 +121,7 @@ class ChildInfo:
         #: Whether Ctrl-C in the terminal reaches the build too, so that it stops by itself
         self.receives_interrupt = receives_interrupt
         self.prefix_lock: Optional[spack.util.lock.Lock] = None
-        #: Moves and removes the prefix directory; None for externals
+        #: Moves and removes the prefix directory
         self.pivoter: Optional[PrefixPivoter] = None
         # Buffer for partially received state data from this child. Kept as raw bytes and split on
         # b"\n": the newline byte cannot occur inside a multi-byte UTF-8 sequence, so framing is
@@ -530,12 +530,6 @@ def install_job(
     """
     spec, log_path = request.spec, request.log_path
     state_stream = make_state_stream(state)
-
-    # TODO: don't start a build for external packages
-    if spec.external:
-        send_exit(ExitCode.SUCCESS, state_stream)
-        return
-
     tee = _enter_job(state, parent, tee_control_r, tee_control_w, log_path, global_state)
     makeflags.apply(os.environ)
     exit_code = ExitCode.SUCCESS
