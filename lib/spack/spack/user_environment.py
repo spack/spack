@@ -217,15 +217,11 @@ def write_shell_script(shell_script_path: str, mods: str, shell: str):
         preamble = ""
         if "_spack_env_" in mods:
             if shell == "sh":
-                env_mods_path = os.path.join(
-                    spack.paths.share_path, "environment-mods.sh"
-                )
+                env_mods_path = os.path.join(spack.paths.share_path, "environment-mods.sh")
                 preamble = f". {shlex.quote(env_mods_path)}\n\n"
             elif shell == "csh":
                 # Define aliases that call the environment-mods.csh script
-                env_mods_path = os.path.join(
-                    spack.paths.share_path, "environment-mods.csh"
-                )
+                env_mods_path = os.path.join(spack.paths.share_path, "environment-mods.csh")
                 quoted_path = shlex.quote(env_mods_path)
                 preamble = (
                     f"alias _spack_env_set 'source {quoted_path} _spack_env_set';\n"
@@ -244,19 +240,13 @@ def write_shell_script(shell_script_path: str, mods: str, shell: str):
                     f"'source {quoted_path} _spack_env_prune_duplicates';\n\n"
                 )
             elif shell == "fish":
-                env_mods_path = os.path.join(
-                    spack.paths.share_path, "environment-mods.fish"
-                )
+                env_mods_path = os.path.join(spack.paths.share_path, "environment-mods.fish")
                 preamble = f"source {shlex.quote(env_mods_path)}\n\n"
             elif shell == "bat":
-                env_mods_path = os.path.join(
-                    spack.paths.share_path, "environment-mods.bat"
-                )
+                env_mods_path = os.path.join(spack.paths.share_path, "environment-mods.bat")
                 preamble = f"call {shlex.quote(env_mods_path)}\n\n"
             elif shell == "pwsh":
-                env_mods_path = os.path.join(
-                    spack.paths.share_path, "environment-mods.ps1"
-                )
+                env_mods_path = os.path.join(spack.paths.share_path, "environment-mods.ps1")
                 preamble = f". {shlex.quote(env_mods_path)}\n\n"
 
         with fs.write_tmp_and_move(shell_script_path, encoding="utf-8") as f:

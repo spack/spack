@@ -717,3 +717,27 @@ def test_load_adds_bin_once(install_mockery, mock_fetch, mock_archive, mock_pack
 
     all_paths = re.findall(set_command, load(shell, "mpileaks"), flags=re.MULTILINE)
     assert all_paths.count(bin_dir) == 1
+
+
+def test_load_multiple_specs_deduplicates_dependencies(
+    mock_stage, mock_fetch, install_mockery, mock_packages
+):
+    """Test loading multiple specs with shared dependencies doesn't duplicate
+    environment modifications"""
+    shell, set_command = (
+        ("--bat", r'%_spack_env_prepend% "PATH" "([^\s;]+)"')
+        if sys.platform == "win32"
+        else ("--sh", r"_spack_env_prepend PATH ([^\s:]+)")
+    )
+
+    install("--fake", "mpileaks")
+    install("--fake", "callpath")
+
+    callpath_spec = spack.concretize.concretize_one("callpath")
+    callpath_bin = os.path.join(callpath_spec.prefix, "bin")
+
+    output = load(shell, "mpileaks", "callpath")
+
+    all_paths = re.findall(set_command, output, flags=re.MULTILINE)
+
+    assert all_paths.count(callpath_bin)

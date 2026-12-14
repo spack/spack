@@ -104,8 +104,6 @@ def unload(parser, args):
 
         if args.fresh or spec.external:
             _, commands = spec_script.get_environment_modifications(spec, shell, use_cache=False)
-            sys.stdout.write(commands)
-            continue
         else:
             unload_script_path = spec_script.path_to_unload_shell_script(spec, shell)
 

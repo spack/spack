@@ -113,8 +113,6 @@ def load(parser, args):
 
         if args.fresh or spec.external:
             commands, _ = spec_script.get_environment_modifications(spec, shell, use_cache=False)
-            sys.stdout.write(commands)
-            continue
         else:
             load_script_path = spec_script.path_to_load_shell_script(spec, shell)
 
@@ -140,8 +138,10 @@ def load(parser, args):
             else:
                 commands = spec_script.source_script(load_script_path, shell)
 
-        env_mods = uenv.prefix_inspections_environment_modifications([spec])
-        if env_mods:
-            commands += env_mods.shell_modifications(shell, cache=True)
-
         sys.stdout.write(commands)
+
+    all_prefix_mods = uenv.prefix_inspections_environment_modifications(specs)
+    prefix_commands = (
+        all_prefix_mods.shell_modifications(shell, cache=True) if all_prefix_mods else ""
+    )
+    sys.stdout.write(prefix_commands)
