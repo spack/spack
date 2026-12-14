@@ -912,7 +912,7 @@ class Configuration:
 
         self.updated_scopes_by_section[section] = updated_scopes
 
-        # Return the full dict including the section name so we can gracefuly handle defaults
+        # Return the full dict including the section name so we can gracefully handle defaults
         # Also return the default type for the section so that calculation is memoized
         return merged_section, get_default_from_schema(section)
 

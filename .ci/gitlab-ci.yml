@@ -1,4 +1,4 @@
-# Gitlab configuraiton for spack/spack
+# Gitlab configuration for spack/spack
 
 stages:
   - packages
