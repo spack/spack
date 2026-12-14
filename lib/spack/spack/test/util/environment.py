@@ -431,3 +431,50 @@ def test_empty_string_not_normalized_to_dot(working_env):
     result = os.environ["TEST_PATH"]
     assert result != "."
     assert result == ""
+
+
+@pytest.mark.parametrize(
+    "shell",
+    (["bat", "pwsh"] if sys.platform == "win32" else ["sh", "csh", "fish"]),
+)
+def test_empty_string_vs_unset_in_shell_modifications(shell):
+    """When shell_modifications is called when writing file, variables set to empty
+    strings should be exported as empty, not unset.
+    """
+
+    base_env = {
+        "VAR_TO_UNSET": "will_be_removed",
+        "VAR_TO_EMPTY": "will_be_emptied",
+    }
+
+    mods = envutil.EnvironmentModifications()
+    mods.set("NEW_EMPTY_VAR", "")
+    mods.set("VAR_TO_EMPTY", "")
+
+    shell_code = mods.shell_modifications(shell=shell, explicit=True, env=base_env)
+
+    if shell == "sh":
+        assert "export NEW_EMPTY_VAR='';" in shell_code
+        assert "export VAR_TO_EMPTY='';" in shell_code
+    elif shell == "csh":
+        assert "setenv NEW_EMPTY_VAR '';" in shell_code
+        assert "setenv VAR_TO_EMPTY '';" in shell_code
+    elif shell == "fish":
+        assert (
+            "set -gx NEW_EMPTY_VAR '';" in shell_code
+        )
+        assert "set -gx VAR_TO_EMPTY '';" in shell_code
+    elif shell == "bat":
+        assert 'set "NEW_EMPTY_VAR="' in shell_code
+        assert 'set "VAR_TO_EMPTY="' in shell_code
+    elif shell == "pwsh":
+        assert "$Env:NEW_EMPTY_VAR=''" in shell_code
+        assert "$Env:VAR_TO_EMPTY=''" in shell_code
+
+    assert "VAR_TO_UNSET" not in shell_code
+    if shell in ("sh", "fish"):
+        assert "unset NEW_EMPTY_VAR" not in shell_code
+        assert "unset VAR_TO_EMPTY" not in shell_code
+    elif shell == "csh":
+        assert "unsetenv NEW_EMPTY_VAR" not in shell_code
+        assert "unsetenv VAR_TO_EMPTY" not in shell_code
