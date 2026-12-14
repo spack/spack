@@ -289,8 +289,8 @@ properties: Dict[str, Any] = {
                 "deprecatedProperties": [
                     {
                         "names": ["compiler"],
-                        "message": "packages:all:compiler was removed in Spack v1.3. Prefer a "
-                        "compiler for the c, cxx and fortran virtuals instead, see "
+                        "message": "packages:all:compiler was removed in Spack v1.3. To prefer a "
+                        'compiler, set "prefer" on the c, cxx and fortran virtuals instead, see '
                         "https://spack.readthedocs.io/en/latest/frequently_asked_questions.html"
                         "#code-example-prefer-compiler",
                         "error": True,
