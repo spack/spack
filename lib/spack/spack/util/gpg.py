@@ -902,7 +902,7 @@ def _parse_gpg_output(output: str) -> List[GpgKey]:
 
         data = _parse_gpg_fields(line.split(":"))
         # Skip special fields, Spack doesn't use them
-        if data["type"] in ("cfg", "pfc", "pkd", "tfs", "tru", "spk"):
+        if data["type"] in ("cfg", "pfc", "pkd", "tfs", "tru", "spk"):  # codespell:ignore tru
             continue
 
         # Start of a new key

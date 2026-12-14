@@ -203,17 +203,18 @@ def assert_actionable_error(exc_info, *required_part: str) -> None:
             ["'libelf platform=linux' is not compatible with this machine (platform=test)"],
             id="platform_mismatch",
         ),
-        # "fortan" is not a known virtual (typo of "fortran"). The error must name the
-        # unknown virtual and quote the originating spec, and must not be a generic internal error.
+        # "fortan" is not a known virtual (typo of "fortran").  # codespell:ignore
+        # The error must name the unknown virtual and quote the originating spec, and must not be
+        # a generic internal error.
         pytest.param(
-            "zlib %c,cxx,fortan=gcc",
-            ["fortan", "zlib %c,cxx,fortan=gcc", "not a known virtual"],
+            "zlib %c,cxx,fortan=gcc",  # codespell:ignore
+            ["fortan", "zlib %c,cxx,fortan=gcc", "not a known virtual"],  # codespell:ignore
             id="unknown_virtual_on_edge",
         ),
         # Two unknown virtuals on the same edge: both must appear in the single error raised.
         pytest.param(
-            "zlib %c,fortan,cxxxx=gcc",
-            ["fortan", "cxxxx", "zlib %c,cxxxx,fortan=gcc"],
+            "zlib %c,fortan,cxxxx=gcc",  # codespell:ignore
+            ["fortan", "cxxxx", "zlib %c,cxxxx,fortan=gcc"],  # codespell:ignore
             id="two_unknown_virtuals_on_edge",
         ),
         # libdwarf links libelf, so libelf cannot be compiled with a newer gcc than libdwarf.
@@ -295,16 +296,16 @@ def test_target_not_compatible_with_host_error(mock_packages, mutable_config: Co
         # unknown virtual and quote the originating spec so the user can find and fix the
         # config entry.
         pytest.param(
-            {"packages:zlib": {"require": ["%[virtuals=fortan]gcc"]}},
+            {"packages:zlib": {"require": ["%[virtuals=fortan]gcc"]}},  # codespell:ignore
             "zlib",
-            ["fortan", "%[virtuals=fortan]gcc"],
+            ["fortan", "%[virtuals=fortan]gcc"],  # codespell:ignore
             id="unknown_virtual_in_requirement",
         ),
         # Two unknown virtuals in a single requirement spec: both must appear in the error.
         pytest.param(
-            {"packages:zlib": {"require": ["%[virtuals=fortan,cxxxx]gcc"]}},
+            {"packages:zlib": {"require": ["%[virtuals=fortan,cxxxx]gcc"]}},  # codespell:ignore
             "zlib",
-            ["fortan", "cxxxx", "%[virtuals=fortan,cxxxx]gcc"],
+            ["fortan", "cxxxx", "%[virtuals=fortan,cxxxx]gcc"],  # codespell:ignore
             id="two_unknown_virtuals_in_requirement",
         ),
     ],

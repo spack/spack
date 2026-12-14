@@ -822,7 +822,7 @@ def test_basic_migrate_signed(v2_buildcache_layout, mock_gnupghome, mutable_conf
     assert error.value.message == "Signed migration requires exactly one secret key in keychain"
 
     # Create a signing key and trust the key used to sign the pkgs originally
-    gpg("create", "New Test Signing Key", "noone@nowhere.org")
+    gpg("create", "New Test Signing Key", "noone@nowhere.org")  # codespell:ignore noone
 
     output = buildcache("migrate", "my-mirror")
 
