@@ -4,7 +4,7 @@
 """Build subprocess (child) side of the new installer.
 
 This module holds everything that runs in (or directly manages) a single build's child process:
-the :func:`worker_function` entry point, the install steps it drives, and the loop-side
+the :func:`install_job` entry point, the install steps it drives, and the loop-side
 :class:`ChildInfo` handle the parent uses to talk to the child. See :mod:`spack.installer`
 for the overall design."""
 
@@ -416,36 +416,25 @@ class BuildRequest(NamedTuple):
     stop_at: Optional[str]
 
 
-def worker_function(
-    request: BuildRequest,
+def _enter_job(
     state: IpcChannel,
     parent: IpcChannel,
     tee_control_r: IpcChannel,
     tee_control_w: Optional[IpcChannel],
-    makeflags: Makeflags,
+    log_path: str,
     global_state: GlobalStateMarshaler,
-) -> None:
-    """
-    Function run in the build child process. Installs the requested spec, sending state updates
-    and build output back to the parent process.
+) -> Tee:
+    """Set up the process of a job: global state, process group, signal handlers, and output that
+    goes to the log file and the parent process. Returns the tee, which the job closes when done.
 
     Args:
-        request: Description of the build to perform
         state: Connection to send state updates to
-        parent: Connection to send build output to
+        parent: Connection to send output to
         tee_control_r: Read end of the control pipe; the parent sends echo on/off here
         tee_control_w: Write end of the control pipe; used to stop the tee thread on POSIX
-        makeflags: Sets MAKEFLAGS in this process, so that the build uses Spack's jobserver
+        log_path: Log file that the output is written to
         global_state: Global state to restore
     """
-    spec, log_path = request.spec, request.log_path
-    state_stream = make_state_stream(state)
-
-    # TODO: don't start a build for external packages
-    if spec.external:
-        send_exit(ExitCode.SUCCESS, state_stream)
-        return
-
     global_state.restore()
 
     if sys.platform != "win32":
@@ -494,8 +483,6 @@ def worker_function(
     if sys.platform != "win32" and signal.getsignal(signal.SIGHUP) is not signal.SIG_IGN:
         signal.signal(signal.SIGHUP, raise_after_children_exit)
 
-    makeflags.apply(os.environ)
-
     # Save encodings before the Tee redirects fds 1/2 to the pipe. We need them to create the
     # line-buffered wrappers after the Tee starts.
     _stdout_enc = sys.stdout.encoding or "utf-8"
@@ -520,6 +507,37 @@ def worker_function(
     sys.stderr = os.fdopen(
         sys.stderr.fileno(), "w", buffering=1, encoding=_stderr_enc, closefd=False
     )
+    return tee
+
+
+def install_job(
+    request: BuildRequest,
+    state: IpcChannel,
+    parent: IpcChannel,
+    tee_control_r: IpcChannel,
+    tee_control_w: Optional[IpcChannel],
+    makeflags: Makeflags,
+    global_state: GlobalStateMarshaler,
+) -> None:
+    """Entry point of the process of an install job. Installs the requested spec, sending state
+    updates and build output back to the parent process.
+
+    Args:
+        request: Description of the build to perform
+        makeflags: Sets MAKEFLAGS in this process, so that the build uses Spack's jobserver
+
+    The other arguments are those of ``_enter_job``.
+    """
+    spec, log_path = request.spec, request.log_path
+    state_stream = make_state_stream(state)
+
+    # TODO: don't start a build for external packages
+    if spec.external:
+        send_exit(ExitCode.SUCCESS, state_stream)
+        return
+
+    tee = _enter_job(state, parent, tee_control_r, tee_control_w, log_path, global_state)
+    makeflags.apply(os.environ)
     exit_code = ExitCode.SUCCESS
 
     try:
@@ -832,8 +850,8 @@ def _post_install(
     _write_timer_json(pkg, timer, cache)
 
 
-def start_build(request: BuildRequest, jobserver: JobServerBase) -> ChildInfo:
-    """Start a new build in a child process."""
+def start_job(request: BuildRequest, jobserver: JobServerBase) -> ChildInfo:
+    """Start a new job in a child process."""
     spec = request.spec
     channels = create_build_channels()
 
@@ -844,7 +862,7 @@ def start_build(request: BuildRequest, jobserver: JobServerBase) -> ChildInfo:
     # As a performance optimization, we do not serialize the environment which
     # is slow to serialize and not needed in the build job
     proc = Process(
-        target=worker_function,
+        target=install_job,
         args=(
             request,
             channels.state_w,
