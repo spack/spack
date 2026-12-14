@@ -2958,8 +2958,28 @@ packages:
         """
         spec = check_concretize("when-versions")
         assert spec.satisfies("@2.5.5")
+
+    def test_when_versions_variants(self):
+        """Tests that concretize a package that uses when= with a variant works properly"""
+        spec = check_concretize("when-versions@1.5")
+        assert spec.satisfies("@1.5+var")
+
+    def test_when_versions_unsat(self):
+        """Tests that concretize a package that uses when= fails properly when the constraint is
+        unsatisfiable"""
         with pytest.raises(spack.error.UnsatisfiableSpecError):
             spack.concretize.concretize_one("when-versions@1.0")
+
+        with pytest.raises(spack.error.UnsatisfiableSpecError):
+            spack.concretize.concretize_one("when-versions@1.5~var")
+
+        with pytest.raises(spack.error.UnsatisfiableSpecError):
+            spack.concretize.concretize_one("when-versions@3.0")
+
+    def test_when_versions_backwards_compatibility(self):
+        """Tests that concretize a package that does not use when= still works"""
+        spec = check_concretize("when-versions@2.0")
+        assert spec.satisfies("@2.0")
 
 
 @pytest.fixture()
