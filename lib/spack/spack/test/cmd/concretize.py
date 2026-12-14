@@ -61,3 +61,24 @@ def test_concretize_root_test_dependencies_are_concretized(
 
         data = e._to_lockfile_dict()
         assert data["spack"]["version"] == spack_version
+
+
+@pytest.mark.parametrize("unify", unification_strategies)
+def test_concretize_root_test_dependencies_in_spec_groups(
+    unify, mutable_config, mutable_mock_env_path, tmp_path
+):
+    """Check that root test dependencies in named spec groups are concretized."""
+    manifest = tmp_path / "spack.yaml"
+    manifest.write_text(
+        "spack:\n"
+        "  specs:\n"
+        "  - group: tools\n"
+        "    specs:\n"
+        "    - pkg-a\n"
+        "  concretizer:\n"
+        f"    unify: {str(unify).lower()}\n"
+    )
+    e = ev.Environment(tmp_path)
+    with e:
+        concretize("--test", "root")
+        assert e.matching_spec("test-dependency")

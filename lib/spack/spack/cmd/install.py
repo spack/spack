@@ -250,7 +250,7 @@ def compute_tests_install_kwargs(specs, cli_test_arg):
     if cli_test_arg == "all":
         return True
     elif cli_test_arg == "root":
-        return [spec.name for spec in specs]
+        return list(dict.fromkeys(spec.name for spec in specs))
     return False
 
 
@@ -360,7 +360,10 @@ def _maybe_add_and_concretize(args, env, specs):
                 env.add(spec)
 
         # `spack concretize`
-        tests = compute_tests_install_kwargs(env.user_specs, args.test)
+        all_user_specs = [
+            spec for group in env.manifest.groups() for spec in env.user_specs_by(group=group)
+        ]
+        tests = compute_tests_install_kwargs(all_user_specs, args.test)
         concretized_specs = env.concretize(tests=tests, ui=TerminalUI())
         if concretized_specs:
             tty.msg(f"Concretized {plural(len(concretized_specs), 'spec')}")

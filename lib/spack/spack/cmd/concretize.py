@@ -38,7 +38,13 @@ def concretize(parser, args):
     if args.test == "all":
         tests = True
     elif args.test == "root":
-        tests = [spec.name for spec in env.user_specs]
+        tests = list(
+            dict.fromkeys(
+                spec.name
+                for group in env.manifest.groups()
+                for spec in env.user_specs_by(group=group)
+            )
+        )
     else:
         tests = False
 
