@@ -459,6 +459,19 @@ class TestConcretize:
                 s.compiler_flags[x] == ["-O0", "-g"] for x in ("cflags", "cxxflags", "fflags")
             )
 
+    def test_hipflags_from_compiler_config(self, compiler_factory, mutable_config):
+        """Test that hipflags set on a compiler in config are applied to packages"""
+        # This attaches hipflags to a compiler that would not normally be used for HIP,
+        # but the flag processing works regardless (whether the compiler wrapper will
+        # actually use those flags depends on whether a given compiler invocation is
+        # detected as a HIP object build).
+        gcc_with_hipflags = compiler_factory(spec="gcc@12.100.100 languages:=c,c++")
+        gcc_with_hipflags["extra_attributes"]["flags"] = {"hipflags": "--amdgpu-target=gfx90a"}
+        mutable_config.set("packages", {"gcc": {"externals": [gcc_with_hipflags]}})
+
+        s = spack.concretize.concretize_one("mpileaks %gcc@12.100.100")
+        assert s.compiler_flags.get("hipflags") == ["--amdgpu-target=gfx90a"]
+
     @pytest.mark.parametrize(
         "spec_str,expected,not_expected",
         [
