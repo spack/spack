@@ -262,14 +262,8 @@ properties: Dict[str, Any] = {
                         "default": [],
                         "items": {"type": "string"},
                     },
-                    # compiler specs
-                    "compiler": {
-                        "type": "array",
-                        "description": "Soft preferences for compiler specs for all packages "
-                        "(deprecated)",
-                        "default": [],
-                        "items": {"type": "string"},
-                    },
+                    # placeholder, so that deprecatedProperties reports the removal
+                    "compiler": {},
                     "buildable": {
                         "type": "boolean",
                         "description": "Whether packages should be built from source (false "
@@ -299,10 +293,11 @@ properties: Dict[str, Any] = {
                 "deprecatedProperties": [
                     {
                         "names": ["compiler"],
-                        "message": "The packages:all:compiler preference has been deprecated in "
-                        "Spack v1.0, and is currently ignored. It will be removed from config in "
-                        "Spack v1.2.",
-                        "error": False,
+                        "message": "packages:all:compiler was removed in Spack v1.3. To prefer a "
+                        'compiler, set "prefer" on the c, cxx and fortran virtuals instead, see '
+                        "https://spack.readthedocs.io/en/latest/frequently_asked_questions.html"
+                        "#code-example-prefer-compiler",
+                        "error": True,
                     }
                 ],
             }
