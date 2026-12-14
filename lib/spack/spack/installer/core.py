@@ -45,7 +45,15 @@ from spack.installer.base import (
     IpcChannel,
     JobServerBase,
 )
-from spack.installer.build import BuildRequest, ChildInfo, PrefixPivoter, keeps_prefix, start_job
+from spack.installer.build import (
+    BuildRequest,
+    ChildInfo,
+    JobRequest,
+    PrefixPivoter,
+    PushRequest,
+    keeps_prefix,
+    start_job,
+)
 from spack.installer.schedule import (
     AddSpecAction,
     BuildGraph,
@@ -270,7 +278,7 @@ class PackageInstaller:
         dependencies_policy: InstallPolicy = "auto",
         create_reports: bool = False,
         ui: Optional[InstallerUI] = None,
-        launcher: Callable[[BuildRequest, JobServerBase], ChildInfo] = start_job,
+        launcher: Callable[[JobRequest, JobServerBase], ChildInfo] = start_job,
         store: Optional[spack.store.Store] = None,
         terminate_timeout: float = 30.0,
     ) -> None:
@@ -427,6 +435,8 @@ class PackageInstaller:
         retained_read_locks: List[spack.util.lock.Lock] = []
 
         failures: List[spack.spec.Spec] = []
+        #: Specs that were installed, but not pushed to a build cache
+        push_failures: List[spack.spec.Spec] = []
         finished_builds: List[str] = []
 
         signal_events = SignalEvents(STOP_SIGNALS)
@@ -518,7 +528,13 @@ class PackageInstaller:
                 current_time = time.monotonic()
                 for build_id in finished_builds:
                     self._handle_finished_build(
-                        build_id, current_time, jobserver, selector, failures, database_actions
+                        build_id,
+                        current_time,
+                        jobserver,
+                        selector,
+                        failures,
+                        database_actions,
+                        push_failures,
                     )
 
                 for signum in stop_signals:
@@ -527,7 +543,8 @@ class PackageInstaller:
                         kill_time = current_time
                     stop_signal = stop_signal or signum
 
-                if not self.stopping and (stop_signal or failures and self.fail_fast):
+                failed = failures or push_failures
+                if not self.stopping and (stop_signal or failed and self.fail_fast):
                     # Terminate the running builds on a signal, or to actually fail fast. We
                     # continue in the event loop until they have exited, which may take a little
                     # while, and write the finished builds to the database in the meantime.
@@ -677,7 +694,7 @@ class PackageInstaller:
 
         # Clean up temp log files of successful builds now that reports have consumed them.
         if not self.keep_stage:
-            failed_hashes = {s.dag_hash() for s in failures}
+            failed_hashes = {s.dag_hash() for s in failures + push_failures}
             for dag_hash, log_path in self.log_paths.items():
                 if dag_hash in failed_hashes:
                     continue
@@ -686,13 +703,19 @@ class PackageInstaller:
                 except OSError:
                     pass
 
-        self.ui.on_finished([s.dag_hash() for s in failures])
+        self.ui.on_finished([s.dag_hash() for s in failures + push_failures])
 
+        lines = []
         if failures:
-            lines = [f"{s}: {self.log_paths[s.dag_hash()]}" for s in failures]
-            raise spack.error.InstallError(
-                "The following packages failed to install:\n" + "\n".join(lines)
+            lines.append("The following packages failed to install:")
+            lines.extend(f"{s}: {self.log_paths[s.dag_hash()]}" for s in failures)
+        if push_failures:
+            lines.append(
+                "The following packages were installed, but could not be pushed to a build cache:"
             )
+            lines.extend(f"{s}: {self.log_paths[s.dag_hash()]}" for s in push_failures)
+        if lines:
+            raise spack.error.InstallError("\n".join(lines))
 
     def _handle_finished_build(
         self,
@@ -702,16 +725,26 @@ class PackageInstaller:
         selector: selectors.BaseSelector,
         failures: List[spack.spec.Spec],
         database_actions: List[DatabaseAction],
+        push_failures: List[spack.spec.Spec],
     ) -> None:
-        """Handle a build that has finished. Remove from running_builds; release jobserver token;
-        keep or remove the prefix; update UI state; defer database insertion if successful;
-        possibly reschedule if failed with cache miss; register failures."""
+        """Handle a build or push job that has finished. Remove from running_builds; keep or
+        remove the prefix; update UI state; defer database insertion if successful; start a push
+        job on the capacity and jobserver token of the build, or else release them; possibly
+        reschedule if failed with cache miss; register failures."""
         build = self.running_builds.pop(dag_hash)
-        self.capacity += 1
-        jobserver.release()
-        self.ui.on_jobs_changed(jobserver.num_jobs, jobserver.target_jobs)
         self._drain_child_output(build, selector)
         exitcode = self._finish_prefix(build, build.close(selector))
+
+        if build.push:
+            self._release_slot(jobserver)
+            if exitcode == ExitCode.SUCCESS:
+                self.ui.on_state_changed(dag_hash, "finished")
+            elif not self.stopping:
+                # As for builds, it may be a consequence of us terminating the push
+                push_failures.append(build.spec)
+                self.ui.on_state_changed(dag_hash, "failed")
+            return
+
         self.report_data.finish_record(build.spec, exitcode, build.log_path)
 
         if exitcode == ExitCode.SUCCESS:
@@ -724,8 +757,14 @@ class PackageInstaller:
             build.prefix_lock = None
             self.build_graph.enqueue_parents(dag_hash, self.pending_builds)
             self.next_database_write = current_time + DATABASE_WRITE_INTERVAL
-            self.ui.on_state_changed(dag_hash, "finished")
+            if self._is_pushed(build.spec):
+                self._start_push(build, jobserver, selector, push_failures)
+            else:
+                self._release_slot(jobserver)
+                self.ui.on_state_changed(dag_hash, "finished")
             return
+
+        self._release_slot(jobserver)
 
         # When we don't have to do a db write, we can release the lock immediately.
         build.release_prefix_lock()
@@ -749,6 +788,47 @@ class PackageInstaller:
             # us terminating the build.
             failures.append(build.spec)
             self.ui.on_state_changed(dag_hash, "failed")
+
+    def _release_slot(self, jobserver: JobServerBase) -> None:
+        """Give back the capacity and the jobserver token of a job that has exited."""
+        self.capacity += 1
+        jobserver.release()
+        self.ui.on_jobs_changed(jobserver.num_jobs, jobserver.target_jobs)
+
+    def _is_pushed(self, spec: spack.spec.Spec) -> bool:
+        """Whether a spec that was installed successfully is pushed to a build cache."""
+        return (
+            not self.stopping
+            and bool(spack.binary_distribution.autopush_mirrors(spec))
+            and not spec.package.installed_from_binary_cache
+        )
+
+    def _start_push(
+        self,
+        build: ChildInfo,
+        jobserver: JobServerBase,
+        selector: selectors.BaseSelector,
+        push_failures: List[spack.spec.Spec],
+    ) -> None:
+        """Start the push job of a build that has exited. It takes over the capacity and the
+        jobserver token of the build, and appends to its log."""
+        spec = build.spec
+        dag_hash = spec.dag_hash()
+        try:
+            push = self.launcher(PushRequest(spec, build.log_path), jobserver)
+        except OSError as e:
+            _append_to_log(build.log_path, f"Cannot start the push of {spec.name}: {e}")
+            self._release_slot(jobserver)
+            push_failures.append(spec)
+            self.ui.on_state_changed(dag_hash, "failed")
+            return
+        push.push = True
+        self.running_builds[dag_hash] = push
+        push.register_with_selector(selector, dag_hash)
+        self.ui.on_state_changed(dag_hash, "pushing")
+        # The UI does not know that this is another process
+        if build.echo:
+            self._set_echo(dag_hash, True)
 
     def _finish_prefix(self, build: ChildInfo, exitcode: int) -> int:
         """Called after a build has exited to clean up or defer cleanup of garbage directories.
@@ -1034,6 +1114,7 @@ class PackageInstaller:
         child = self.running_builds.get(build_id)
         if child is None:
             return
+        child.echo = echo
         try:
             write_connection(child.control_w_conn, b"1" if echo else b"0")
         except OSError:

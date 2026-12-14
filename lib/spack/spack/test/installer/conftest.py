@@ -10,7 +10,13 @@ from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, 
 import spack.deptypes as dt
 import spack.spec
 from spack.installer.base import BuildChannels, ExitCode, JobServerBase
-from spack.installer.build import BuildRequest, ChildInfo, create_build_channels
+from spack.installer.build import (
+    BuildRequest,
+    ChildInfo,
+    JobRequest,
+    PushRequest,
+    create_build_channels,
+)
 from spack.installer.core import PackageInstaller, write_connection
 from spack.installer.ui import InstallerUI
 from spack.spec import Spec
@@ -156,20 +162,24 @@ class FakeBuild:
 class ScriptedLauncher:
     """Build launcher that runs builds in-process with scripted state messages, output and exit
     code. A list of scripts is consumed one per launch, so retries (e.g. after a binary cache
-    miss) can behave differently per attempt."""
+    miss) can behave differently per attempt. The push job of a build takes the script after it."""
 
     def __init__(self, scripts: Dict[str, Union[Script, List[Script]]]) -> None:
         self.scripts = {
             name: [s] if isinstance(s, Script) else list(s) for name, s in scripts.items()
         }
         self.requests: List[BuildRequest] = []
+        self.pushes: List[PushRequest] = []
         #: All launched builds, in launch order, for tests to inspect.
         self.builds: List[FakeBuild] = []
         #: The subset of launched builds that hang, for tests to finish() or inspect.
         self.hanging: List[FakeBuild] = []
 
-    def __call__(self, request: BuildRequest, jobserver: JobServerBase) -> ChildInfo:
-        self.requests.append(request)
+    def __call__(self, request: JobRequest, jobserver: JobServerBase) -> ChildInfo:
+        if isinstance(request, PushRequest):
+            self.pushes.append(request)
+        else:
+            self.requests.append(request)
         script = self.scripts[request.spec.name].pop(0)
         channels = create_build_channels()
         for state in script.states:

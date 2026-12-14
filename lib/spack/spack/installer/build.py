@@ -4,7 +4,7 @@
 """Build subprocess (child) side of the new installer.
 
 This module holds everything that runs in (or directly manages) a single build's child process:
-the :func:`install_job` entry point, the install steps it drives, and the loop-side
+the :func:`install_job` and :func:`autopush_job` entry points, the install steps, and the loop-side
 :class:`ChildInfo` handle the parent uses to talk to the child. See :mod:`spack.installer`
 for the overall design."""
 
@@ -21,7 +21,7 @@ import tempfile
 import traceback
 from gzip import GzipFile
 from multiprocessing import Process
-from typing import TYPE_CHECKING, List, NamedTuple, Optional
+from typing import TYPE_CHECKING, List, NamedTuple, Optional, Union
 
 from spack.vendor.typing_extensions import Protocol
 
@@ -98,6 +98,8 @@ class ChildInfo:
         "receives_interrupt",
         "prefix_lock",
         "pivoter",
+        "push",
+        "echo",
         "state_buffer",
         "exit_code",
     )
@@ -121,8 +123,12 @@ class ChildInfo:
         #: Whether Ctrl-C in the terminal reaches the build too, so that it stops by itself
         self.receives_interrupt = receives_interrupt
         self.prefix_lock: Optional[spack.util.lock.Lock] = None
-        #: Moves and removes the prefix directory
+        #: Moves and removes the prefix directory; None for a push job
         self.pivoter: Optional[PrefixPivoter] = None
+        #: Whether this is a push job
+        self.push = False
+        #: Whether the job was told to forward its output to this process
+        self.echo = False
         # Buffer for partially received state data from this child. Kept as raw bytes and split on
         # b"\n": the newline byte cannot occur inside a multi-byte UTF-8 sequence, so framing is
         # safe without decoding partial reads.
@@ -416,6 +422,17 @@ class BuildRequest(NamedTuple):
     stop_at: Optional[str]
 
 
+class PushRequest(NamedTuple):
+    """Plain data describing a push of an installed spec to the mirrors with autopush enabled."""
+
+    spec: spack.spec.Spec
+    log_path: str
+
+
+#: The input of a job launcher
+JobRequest = Union[BuildRequest, PushRequest]
+
+
 def _enter_job(
     state: IpcChannel,
     parent: IpcChannel,
@@ -567,6 +584,33 @@ def install_job(
             fs.remove_directory_contents(spec.prefix)
         except OSError:
             pass  # the parent process moves what is left out of the way
+
+    send_exit(exit_code, state_stream)
+    sys.exit(exit_code)
+
+
+def autopush_job(
+    request: PushRequest,
+    state: IpcChannel,
+    parent: IpcChannel,
+    tee_control_r: IpcChannel,
+    tee_control_w: Optional[IpcChannel],
+    global_state: GlobalStateMarshaler,
+) -> None:
+    """Entry point of the process of a push job. Pushes an installed spec to the mirrors with
+    autopush enabled, appending its output to the log of the build. The arguments other than
+    ``request`` are those of ``_enter_job``."""
+    state_stream = make_state_stream(state)
+    tee = _enter_job(state, parent, tee_control_r, tee_control_w, request.log_path, global_state)
+    exit_code = ExitCode.SUCCESS
+
+    try:
+        spack.binary_distribution.autopush(request.spec)
+    except BaseException:
+        traceback.print_exc(limit=-4)
+        exit_code = ExitCode.BUILD_ERROR
+    finally:
+        tee.close()
 
     send_exit(exit_code, state_stream)
     sys.exit(exit_code)
@@ -844,29 +888,29 @@ def _post_install(
     _write_timer_json(pkg, timer, cache)
 
 
-def start_job(request: BuildRequest, jobserver: JobServerBase) -> ChildInfo:
-    """Start a new job in a child process."""
+def start_job(request: JobRequest, jobserver: JobServerBase) -> ChildInfo:
+    """Start a new install or push job in a child process."""
     spec = request.spec
     channels = create_build_channels()
-
-    # Obtain the MAKEFLAGS to be set in the child process, in a style the package's gmake accepts.
-    gmake = next(iter(spec.dependencies("gmake")), None)
-    makeflags = jobserver.makeflags(gmake)
+    job_channels = (
+        channels.state_w,
+        channels.output_w,
+        channels.control_r,
+        channels.tee_control_w,
+    )
 
     # As a performance optimization, we do not serialize the environment which
-    # is slow to serialize and not needed in the build job
-    proc = Process(
-        target=install_job,
-        args=(
-            request,
-            channels.state_w,
-            channels.output_w,
-            channels.control_r,
-            channels.tee_control_w,
-            makeflags,
-            GlobalStateMarshaler(serialize_env=False),
-        ),
-    )
+    # is slow to serialize and not needed in the job
+    global_state = GlobalStateMarshaler(serialize_env=False)
+
+    if isinstance(request, PushRequest):
+        proc = Process(target=autopush_job, args=(request, *job_channels, global_state))
+    else:
+        # Obtain the MAKEFLAGS to be set in the child process, in a style the package's gmake
+        # accepts.
+        gmake = next(iter(spec.dependencies("gmake")), None)
+        makeflags = jobserver.makeflags(gmake)
+        proc = Process(target=install_job, args=(request, *job_channels, makeflags, global_state))
     proc.start()
 
     # The parent process does not need the write ends of the main pipes or the read end of control.

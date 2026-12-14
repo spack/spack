@@ -15,6 +15,7 @@ import spack.error
 import spack.spec
 from spack.config import Configuration
 from spack.installer.base import STOP_SIGNALS, ExitCode
+from spack.installer.build import PushRequest
 from spack.installer.core import PackageInstaller, SignalEvents, read_connection, write_connection
 from spack.installer.ui import ChangeJobs, SetEcho
 from spack.store import Store
@@ -790,3 +791,160 @@ def test_recorded_specs(root_script, expected_error, temporary_store, mock_packa
     expected = [dep.dag_hash()] if expected_error else [dep.dag_hash(), root.dag_hash()]
     assert [s.dag_hash() for s in installer.recorded_specs] == expected
     assert [s.dag_hash() for s in (dep, root) if _record(temporary_store, s)] == expected
+
+
+@pytest.fixture
+def autopush_mirror(mutable_config: Configuration, tmp_path):
+    """Configure a mirror with autopush enabled."""
+    mirror = {"url": (tmp_path / "mirror").as_uri(), "autopush": True}
+    mutable_config.set("mirrors", {"autopush": mirror})
+
+
+def test_push_follows_successful_build(temporary_store, mock_packages, autopush_mirror):
+    """A successful build is followed by a push job that appends to its log. The build is only
+    finished for the UI when the push job has exited."""
+    spec = _make_concrete("trivial-install-test-package")
+    launcher = ScriptedLauncher({spec.name: [Script(), Script(output=b"pushed\n")]})
+    ui = _install(launcher, spec)
+
+    assert [p.log_path for p in launcher.pushes] == [r.log_path for r in launcher.requests]
+    assert [e[2] for e in ui.events if e[0] == "state_changed"] == ["pushing", "finished"]
+    assert ("log_output", spec.dag_hash(), b"pushed\n") in ui.events
+    assert _record(temporary_store, spec) is not None
+
+
+def test_no_push_after_install_from_binary_cache(temporary_store, mock_packages, autopush_mirror):
+    """A spec that was installed from a binary cache is not pushed."""
+    spec = _make_concrete("trivial-install-test-package")
+    launcher = ScriptedLauncher(
+        {spec.name: Script(raw_state=b'{"installed_from_binary_cache":true}\n')}
+    )
+    ui = _install(launcher, spec)
+
+    assert not launcher.pushes
+    assert ("state_changed", spec.dag_hash(), "finished") in ui.events
+
+
+def test_no_push_of_spec_excluded_by_mirror(
+    temporary_store, mock_packages, mutable_config, autopush_mirror
+):
+    """A spec that no autopush mirror accepts is not pushed."""
+    spec = _make_concrete("trivial-install-test-package")
+    mutable_config.set("mirrors:autopush:exclude_binary", [spec.name])
+    launcher = ScriptedLauncher({spec.name: Script()})
+    ui = _install(launcher, spec)
+
+    assert not launcher.pushes
+    assert ("state_changed", spec.dag_hash(), "finished") in ui.events
+
+
+@pytest.mark.parametrize("concurrent_packages,expected", [(1, [1, 2]), (2, [2, 2])])
+def test_push_keeps_capacity_of_build(
+    concurrent_packages, expected, temporary_store, mock_packages, autopush_mirror
+):
+    """A dependent does not wait for the push job of its dependency, unless there is no capacity:
+    the push job keeps that of its build."""
+    dep = _make_concrete("dependency-install")
+    root = _make_concrete("dependent-install", deps=[dep])
+    scripts = [Script(), Script(hang=True)]
+    launcher = ScriptedLauncher({dep.name: scripts, root.name: scripts})
+    requests_at_finish = []
+
+    def tick():
+        if launcher.hanging:
+            requests_at_finish.append(len(launcher.requests))
+            launcher.hanging.pop(0).finish()
+
+    _install(launcher, root, ui=DrivingUI(tick), concurrent_packages=concurrent_packages)
+
+    assert requests_at_finish == expected
+
+
+@pytest.mark.disable_clean_stage_check  # failed pushes keep the log file in the stage root
+def test_failed_push_keeps_installation(temporary_store, mock_packages, autopush_mirror):
+    """A failed push job fails the install, but the spec stays in the database and is not
+    reported as a failed build."""
+    spec = _make_concrete("trivial-install-test-package")
+    launcher = ScriptedLauncher(
+        {spec.name: [Script(), Script(exitcode=ExitCode.BUILD_ERROR, output=b"push error\n")]}
+    )
+    ui = RecordingUI()
+    with pytest.raises(spack.error.InstallError, match="could not be pushed") as exc_info:
+        _install(launcher, spec, ui=ui)
+
+    assert "failed to install" not in str(exc_info.value)
+    assert launcher.pushes[0].log_path in str(exc_info.value)
+    assert os.path.exists(launcher.pushes[0].log_path)
+    assert _record(temporary_store, spec) is not None
+    assert ("state_changed", spec.dag_hash(), "failed") in ui.events
+    assert ("finished", (spec.dag_hash(),)) in ui.events
+
+
+@pytest.mark.disable_clean_stage_check  # failed pushes keep the log file in the stage root
+def test_push_that_cannot_be_launched_fails(temporary_store, mock_packages, autopush_mirror):
+    """If a push job cannot be launched, the reason is in the log of the build, and the capacity
+    is free for the next build."""
+    a, b = _make_concrete("pkg-a"), _make_concrete("pkg-b")
+    launcher = ScriptedLauncher({a.name: Script(), b.name: Script()})
+
+    def launch(request, jobserver):
+        if isinstance(request, PushRequest):
+            raise OSError("cannot launch")
+        return launcher(request, jobserver)
+
+    with pytest.raises(spack.error.InstallError, match="could not be pushed"):
+        _install(launch, a, b, concurrent_packages=1)
+
+    assert len(launcher.requests) == 2
+    for request in launcher.requests:
+        with open(request.log_path, encoding="utf-8") as f:
+            assert "cannot launch" in f.read()
+        assert _record(temporary_store, request.spec) is not None
+
+
+@pytest.mark.disable_clean_stage_check  # failed pushes keep the log file in the stage root
+def test_fail_fast_stops_after_failed_push(temporary_store, mock_packages, autopush_mirror):
+    """In fail_fast mode no further build is started after a failed push."""
+    a, b = _make_concrete("pkg-a"), _make_concrete("pkg-b")
+    scripts = [Script(), Script(exitcode=ExitCode.BUILD_ERROR)]
+    launcher = ScriptedLauncher({a.name: scripts, b.name: scripts})
+    with pytest.raises(spack.error.InstallError, match="could not be pushed"):
+        _install(launcher, a, b, fail_fast=True, concurrent_packages=1)
+
+    assert len(launcher.requests) == 1
+
+
+@pytest.mark.disable_clean_stage_check  # failed builds keep their log file in the stage root
+def test_no_push_while_stopping(temporary_store, mock_packages, autopush_mirror):
+    """A build that finishes successfully while the builds are being stopped is added to the
+    database, and not pushed."""
+    bad, slow = _make_concrete("pkg-a"), _make_concrete("pkg-b")
+    launcher = ScriptedLauncher(
+        {
+            bad.name: Script(exitcode=ExitCode.BUILD_ERROR),
+            slow.name: Script(hang=True, ignore_terminate=True),
+        }
+    )
+
+    def tick():
+        if launcher.hanging and launcher.hanging[0].terminated:
+            launcher.hanging[0].finish()
+
+    ui = DrivingUI(tick)
+    with pytest.raises(spack.error.InstallError):
+        _install(launcher, bad, slow, ui=ui, fail_fast=True, concurrent_packages=2)
+
+    assert not launcher.pushes
+    assert _record(temporary_store, slow) is not None
+    assert ("state_changed", slow.dag_hash(), "finished") in ui.events
+
+
+def test_echo_carries_over_to_push(temporary_store, mock_packages, autopush_mirror):
+    """A push job forwards its output if its build was told to."""
+    spec = _make_concrete("trivial-install-test-package")
+    launcher = ScriptedLauncher({spec.name: [Script(), Script()]})
+    ui = RecordingUI()
+    ui.commands.append(SetEcho(spec.dag_hash(), True))
+    _install(launcher, spec, ui=ui)
+
+    assert read_connection(launcher.builds[1].channels.control_r, 16) == b"1"
