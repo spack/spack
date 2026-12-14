@@ -280,6 +280,9 @@ def test_hash_detection(checksum_type):
 def test_unknown_hash(checksum_type):
     with pytest.raises(ValueError):
         crypto.Checker("a")
+    # Odd-length digests must not be truncated by integer division (e.g. 65 // 2 == 32)
+    with pytest.raises(ValueError):
+        crypto.Checker("f" * 65)
 
 
 @pytest.mark.skipif(which("curl") is None, reason="Urllib does not have built-in status bar")
