@@ -221,7 +221,7 @@ def validate_env_name(name):
     return name
 
 
-def set_active_environment(env: Optional["Environment"]) -> None:
+def _set_active_environment(env: Optional["Environment"]) -> None:
     """Set or clear the active environment, keeping the "$env" config substitution in sync."""
     spack.active_environment._active_environment = env
     # Write through the singleton: setting the attribute on the wrapper would leave it unset on
@@ -229,22 +229,65 @@ def set_active_environment(env: Optional["Environment"]) -> None:
     ensure_unwrapped(spack.config.CONFIG).env_path = env.path if env is not None else None
 
 
-def activate(env, use_env_repo=False):
-    """Activate an environment.
+class Activation:
+    """Global state replaced by activating an environment, restored by :meth:`undo`."""
 
-    To activate an environment, we add its manifest's configuration scope to the
-    existing Spack configuration, and we set active to the current environment.
+    def __init__(
+        self,
+        env: "Environment",
+        *,
+        store: Optional[spack.store.Store] = None,
+        repo: Optional[spack.repo.RepoPath] = None,
+    ) -> None:
+        self.env = env
+        #: Store that was global before the activation, if the activation replaced it
+        self.store = store
+        #: Repositories that were global before the activation, if the activation replaced them
+        self.repo = repo
+
+    def undo(self) -> None:
+        """Restore the store and repositories, remove the environment's configuration scope, and
+        clear the active environment. The active environment is cleared also if a step raises."""
+        try:
+            if self.store is not None:
+                spack.store.restore(self.store)
+
+            if self.repo is not None:
+                spack.repo.PATH.disable()
+                spack.repo.enable_repo(self.repo)
+
+            # manifest.deactivate_config_scope() can validate spack.yaml again, and raise
+            spack.config.CONFIG.remove_scope(self.env.manifest.scope_name)
+        finally:
+            _set_active_environment(None)
+
+
+#: Undo record of the current activation, None if no environment is active
+_ACTIVATION: Optional[Activation] = None
+
+#: Environments active when each open ``with env:`` block was entered, innermost last
+_PREVIOUSLY_ACTIVE: List[Optional["Environment"]] = []
+
+
+def activate(env: "Environment", use_env_repo: bool = False) -> None:
+    """Activate an environment, after deactivating the active one, if any.
+
+    Pushes the manifest's configuration scope, and replaces the global store and repositories if
+    the scope changes their configuration.
 
     Arguments:
-        env (Environment): the environment to activate
-        use_env_repo (bool): use the packages exactly as they appear in the
-            environment's repository
+        env: the environment to activate
+        use_env_repo: use the packages exactly as they appear in the environment's repository
     """
-    try:
-        # Fail early to avoid ending in an invalid state
-        if not isinstance(env, Environment):
-            raise TypeError(f"`env` should be of type {Environment.__name__}")
+    global _ACTIVATION
 
+    # Fail early to avoid ending in an invalid state
+    if not isinstance(env, Environment):
+        raise TypeError(f"`env` should be of type {Environment.__name__}")
+
+    deactivate()
+
+    try:
         install_tree_before = spack.config.CONFIG.get("config:install_tree")
         upstreams_before = spack.config.CONFIG.get("upstreams")
         repos_before = spack.config.CONFIG.get("repos")
@@ -253,54 +296,57 @@ def activate(env, use_env_repo=False):
         repo_before = ensure_unwrapped(spack.repo.PATH)
 
         # Record the active env (and its path, so config "$env" substitutions work)
-        set_active_environment(env)
+        _set_active_environment(env)
         env.manifest.prepare_config_scope()
 
         install_tree_after = spack.config.CONFIG.get("config:install_tree")
         upstreams_after = spack.config.CONFIG.get("upstreams")
         repos_after = spack.config.CONFIG.get("repos")
 
-        # Check if we need to reinitialize spack.store.STORE and spack.repo.REPO
+        store: Optional[spack.store.Store] = None
+        repo: Optional[spack.repo.RepoPath] = None
+
+        # Replace the store and repositories if the env scope changed their configuration
         if install_tree_before != install_tree_after or upstreams_before != upstreams_after:
-            setattr(env, "store_token", spack.store.reinitialize())
+            store = spack.store.reinitialize()
 
         if repos_before != repos_after:
-            setattr(env, "repo_token", repo_before)
-            repo_before.disable()
+            repo = repo_before
+            repo.disable()
             new_repo = spack.repo.RepoPath.from_config(spack.config.CONFIG)
             if use_env_repo:
                 new_repo.put_first(env.repo)
             spack.repo.enable_repo(new_repo)
 
+        _ACTIVATION = Activation(env, store=store, repo=repo)
         tty.debug(f"Using environment '{env.name}'")
     except Exception:
-        set_active_environment(None)
+        _set_active_environment(None)
         raise
 
 
+def activate_at_startup(env: "Environment") -> None:
+    """Activate an environment while the global configuration is still being built.
+
+    The store and the repositories are not replaced: they must not have been created yet, so
+    that they are created lazily from the configuration that includes the environment.
+    Deactivating the environment removes its configuration scope, and leaves them in place.
+    """
+    global _ACTIVATION
+    _set_active_environment(env)
+    env.manifest.prepare_config_scope()
+    _ACTIVATION = Activation(env)
+
+
 def deactivate():
-    """Undo any configuration or repo settings modified by ``activate()``."""
-    env = active_environment()
-    if not env:
+    """Undo the current activation, if any."""
+    global _ACTIVATION
+    if _ACTIVATION is None:
         return
 
-    # If any config changes affected spack.store.STORE or spack.repo.PATH, undo them.
-    store = getattr(env, "store_token", None)
-    if store is not None:
-        spack.store.restore(store)
-        delattr(env, "store_token")
-
-    repo = getattr(env, "repo_token", None)
-
-    if repo is not None:
-        spack.repo.PATH.disable()
-        spack.repo.enable_repo(repo)
-
-    env.manifest.deactivate_config_scope()
-
-    tty.debug(f"Deactivated environment '{env.name}'")
-
-    set_active_environment(None)
+    activation, _ACTIVATION = _ACTIVATION, None
+    activation.undo()
+    tty.debug(f"Deactivated environment '{activation.env.name}'")
 
 
 def _root(name):
@@ -1269,8 +1315,6 @@ class Environment:
         #: Concrete (lockfile) environments included by this environment
         self.included_envs = IncludedEnvironments([])
 
-        #: Previously active environment
-        self._previous_active = None
         self._dev_specs = None
         #: Fingerprint of the lockfile on disk, None if there is none
         self._lockfile_fingerprint_on_disk: Optional[Tuple[Any, ...]] = None
@@ -1315,8 +1359,6 @@ class Environment:
         state["_txlock_enabled"] = self.txlock.enabled
         state.pop("txlock", None)
         state.pop("_repo", None)
-        state.pop("repo_token", None)
-        state.pop("store_token", None)
         return state
 
     def __setstate__(self, state):
@@ -1505,7 +1547,6 @@ class Environment:
         self._lockfile_fingerprint_on_disk = None
         self.included_envs = IncludedEnvironments([])
         self.invalidate_repository_cache()
-        self._previous_active = None  # previously active environment
         self.manifest.clear()
 
     @property
@@ -2853,16 +2894,16 @@ class Environment:
         self._repo = None
 
     def __enter__(self):
-        self._previous_active = active_environment()
-        if self._previous_active:
-            deactivate()
+        previous = active_environment()
         activate(self)
+        _PREVIOUSLY_ACTIVE.append(previous)
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
+        previous = _PREVIOUSLY_ACTIVE.pop()
         deactivate()
-        if self._previous_active:
-            activate(self._previous_active)
+        if previous is not None:
+            activate(previous)
 
 
 def _is_uninstalled(spec):
