@@ -4127,6 +4127,41 @@ spack:
                     assert spec.prefix in contents
 
 
+def test_modules_use_view_skips_build_only_deps(
+    environment_from_manifest, install_mockery, mock_fetch
+):
+    environment_from_manifest(
+        """
+spack:
+  specs:
+  - dttop
+  modules:
+    default:
+      enable:: [tcl]
+      use_view: true
+      roots:
+        tcl: uses_view
+"""
+    )
+    with ev.read("test") as e:
+        install("--fake")
+        modules = glob.glob(f"{e.path}/uses_view/**/*/*")
+
+        dttop_spec = e.matching_spec("dttop")
+        dttop_module = next(m for m in modules if os.path.dirname(m).endswith("dttop"))
+        with open(dttop_module, "r", encoding="utf-8") as f:
+            dttop_contents = f.read()
+        assert e.default_view.get_projection_for_spec(dttop_spec) in dttop_contents
+        assert dttop_spec.prefix not in dttop_contents
+
+        dtbuild1_spec = e.matching_spec("dtbuild1")
+        dtbuild1_module = next(m for m in modules if os.path.dirname(m).endswith("dtbuild1"))
+        with open(dtbuild1_module, "r", encoding="utf-8") as f:
+            dtbuild1_contents = f.read()
+        assert e.default_view.get_projection_for_spec(dtbuild1_spec) not in dtbuild1_contents
+        assert dtbuild1_spec.prefix in dtbuild1_contents
+
+
 @pytest.mark.disable_clean_stage_check
 def test_install_develop_keep_stage(
     environment_from_manifest, install_mockery, mock_fetch, monkeypatch, tmp_path: pathlib.Path

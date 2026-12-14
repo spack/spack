@@ -971,7 +971,8 @@ class ViewDescriptor:
 
         return self._exclude_duplicate_runtimes(result)
 
-    def regenerate(self, env: "Environment") -> None:
+    def specs_in_env(self, env: "Environment") -> List[Spec]:
+        """Returns the installed specs from ``env`` that belong to this view."""
         # Roots that are marked install: false, or depend on one, are not part of the view
         installable = env.installable_roots()
         if self.groups is None:
@@ -985,7 +986,10 @@ class ViewDescriptor:
                 if c.dag_hash() in installable_hashes
             ]
 
-        specs = self.specs_for_view(concrete_roots)
+        return self.specs_for_view(concrete_roots)
+
+    def regenerate(self, env: "Environment") -> None:
+        specs = self.specs_in_env(env)
         content_hash = self.content_hash(specs)
 
         if self._is_up_to_date(content_hash):

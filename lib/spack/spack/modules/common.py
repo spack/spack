@@ -1238,10 +1238,15 @@ class ModuleContext(tengine.Context):
         self.spec.package.setup_run_environment(env)
 
         # Project the environment variables from prefix to view if needed
-        if view and self.spec in view:
-            spack.user_environment.project_env_mods(
-                *self.spec.traverse(deptype=dt.LINK | dt.RUN), view=view, env=env
-            )
+        if view:
+            view_hashes = {s.dag_hash() for s in view.specs_in_env(spack_env)}
+            if self.spec.dag_hash() in view_hashes:
+                projected_specs = [
+                    s
+                    for s in self.spec.traverse(deptype=dt.LINK | dt.RUN)
+                    if s.dag_hash() in view_hashes
+                ]
+                spack.user_environment.project_env_mods(*projected_specs, view=view, env=env)
 
         # Modifications required from modules.yaml
         env.extend(self.conf.env)
