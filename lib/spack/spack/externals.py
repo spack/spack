@@ -422,20 +422,6 @@ class ExternalSpecsParser:
 
             self.complete_node(node, self.repo)
 
-            # Add a Python dependency to Python extensions that don't specify it
-            pkg_class = self.repo.get_pkg_class(node.name)
-            if (
-                "dependencies" not in external_dict
-                and not node.dependencies()
-                and any([c.__name__ == "PythonExtension" for c in pkg_class.__mro__])
-            ):
-                warnings.warn(
-                    f"Spack is trying attach a Python dependency to '{node}'. This feature is "
-                    f"deprecated, and will be removed in v1.2. Please make the dependency "
-                    f"explicit in your configuration."
-                )
-                external_dict.setdefault("dependencies", []).append({"spec": "python"})
-
             # Normalize internally so that each node has a unique id
             spec_and_config = ExternalSpecAndConfig(spec=node, config=external_dict)
             self.specs_by_external_id[eid] = spec_and_config
