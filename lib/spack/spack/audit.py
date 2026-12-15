@@ -21,9 +21,12 @@ that will perform each a single check:
 
 .. code-block:: python
 
-   @audit_cfgcmp
+   @audit_cfgcmp(check_id="duplicate-compilers")
    def _search_duplicate_compilers(error_cls):
        pass
+
+The ``check_id`` is the name users pass to ``spack audit --skip``, so
+renaming it breaks their scripts. It must be unique among all checks.
 
 These functions need to take as argument the keywords declared when
 creating the decorator object plus an ``error_cls`` argument at the
@@ -47,7 +50,7 @@ import pathlib
 import pickle
 import re
 import warnings
-from typing import Iterable, List, Set, Tuple
+from typing import Callable, Iterable, List, NamedTuple, Set, Tuple
 from urllib.request import urlopen
 
 import spack.builder
@@ -92,6 +95,15 @@ class Error:
         return hash(value)
 
 
+class Check(NamedTuple):
+    """A single check registered in an audit class."""
+
+    #: Name used to select the check from the command line
+    id: str
+    #: Function returning the list of errors found
+    function: Callable
+
+
 class AuditClass(collections.abc.Sequence):
     def __init__(self, group, tag, description, kwargs):
         """Return an object that acts as a decorator to register functions
@@ -113,7 +125,7 @@ class AuditClass(collections.abc.Sequence):
         self.tag = tag
         self.description = description
         self.kwargs = kwargs
-        self.callbacks = []
+        self.callbacks: List[Check] = []
 
         # Init the list of hooks
         CALLBACKS[self.tag] = self
@@ -121,8 +133,16 @@ class AuditClass(collections.abc.Sequence):
         # Update the list of tags in the group
         GROUPS[self.group].append(self.tag)
 
-    def __call__(self, func):
-        self.callbacks.append(func)
+    def __call__(self, *, check_id: str):
+        """Return a decorator that registers a function as the check ``check_id``."""
+        if any(check_id == check.id for audit in CALLBACKS.values() for check in audit.callbacks):
+            raise ValueError(f'audit check "{check_id}" already registered')
+
+        def _register(func):
+            self.callbacks.append(Check(check_id, func))
+            return func
+
+        return _register
 
     def __getitem__(self, item):
         return self.callbacks[item]
@@ -130,47 +150,56 @@ class AuditClass(collections.abc.Sequence):
     def __len__(self):
         return len(self.callbacks)
 
-    def run(self, **kwargs):
+    def run(self, *, skip: Iterable[str] = (), **kwargs):
         msg = 'please pass "{0}" as keyword arguments'
         msg = msg.format(", ".join(self.kwargs))
         assert set(self.kwargs) == set(kwargs), msg
 
         errors = []
         kwargs["error_cls"] = Error
-        for fn in self.callbacks:
-            errors.extend(fn(**kwargs))
+        for check in self.callbacks:
+            if check.id not in skip:
+                errors.extend(check.function(**kwargs))
 
         return errors
 
 
-def run_group(group, **kwargs):
+def check_ids(group: str) -> List[str]:
+    """Return the IDs of the checks that are part of the group passed as argument."""
+    return [check.id for tag in GROUPS[group] for check in CALLBACKS[tag].callbacks]
+
+
+def run_group(group, *, skip: Iterable[str] = (), **kwargs):
     """Run the checks that are part of the group passed as argument.
 
     Args:
         group (str): group of checks to be run
+        skip: IDs of the checks that are not run
         **kwargs: keyword arguments forwarded to the checks
 
     Returns:
-        List of (tag, errors) that failed.
+        List of (tag, errors, IDs of the skipped checks), one item per tag in the group.
     """
     reports = []
-    for check in GROUPS[group]:
-        errors = run_check(check, **kwargs)
-        reports.append((check, errors))
+    for tag in GROUPS[group]:
+        errors = run_check(tag, skip=skip, **kwargs)
+        skipped = [check.id for check in CALLBACKS[tag].callbacks if check.id in skip]
+        reports.append((tag, errors, skipped))
     return reports
 
 
-def run_check(tag, **kwargs):
+def run_check(tag, *, skip: Iterable[str] = (), **kwargs):
     """Run the checks associated with a single tag.
 
     Args:
         tag (str): tag of the check
+        skip: IDs of the checks that are not run
         **kwargs: keyword arguments forwarded to the checks
 
     Returns:
         Errors occurred during the checks
     """
-    return CALLBACKS[tag].run(**kwargs)
+    return CALLBACKS[tag].run(skip=skip, **kwargs)
 
 
 # TODO: For the generic check to be useful for end users,
@@ -191,7 +220,7 @@ config_compiler = AuditClass(
 )
 
 
-@config_compiler
+@config_compiler(check_id="duplicate-compilers")
 def _search_duplicate_compilers(error_cls):
     """Report compilers with the same spec and two different definitions"""
     errors = []
@@ -223,7 +252,7 @@ config_repos = AuditClass(
 )
 
 
-@config_packages
+@config_packages(check_id="duplicate-externals")
 def _search_duplicate_specs_in_externals(error_cls):
     """Search for duplicate specs declared as externals"""
     errors, externals = [], collections.defaultdict(list)
@@ -264,7 +293,7 @@ def _search_duplicate_specs_in_externals(error_cls):
     return errors
 
 
-@config_packages
+@config_packages(check_id="variant-preferences")
 def _avoid_mismatched_variants(error_cls):
     """Warns if variant preferences have mismatched types or names."""
     errors = []
@@ -305,7 +334,7 @@ def _avoid_mismatched_variants(error_cls):
     return errors
 
 
-@config_packages
+@config_packages(check_id="external-names")
 def _wrongly_named_spec(error_cls):
     """Warns if the wrong name is used for an external spec"""
     errors = []
@@ -328,7 +357,7 @@ def _wrongly_named_spec(error_cls):
     return errors
 
 
-@config_packages
+@config_packages(check_id="default-providers")
 def _ensure_all_virtual_packages_have_default_providers(error_cls):
     """All virtual packages must have a default provider explicitly set."""
     configuration = spack.config.create()
@@ -344,7 +373,7 @@ def _ensure_all_virtual_packages_have_default_providers(error_cls):
     ]
 
 
-@config_repos
+@config_repos(check_id="missing-package-py")
 def _ensure_no_folders_without_package_py(error_cls):
     """Check that we don't leave any folder without a package.py in repos"""
     errors = []
@@ -405,7 +434,7 @@ package_https_directives = AuditClass(
 )
 
 
-@package_properties
+@package_properties(check_id="build-test-callbacks")
 def _check_build_test_callbacks(pkgs, error_cls):
     """Ensure stand-alone test methods are not included in build-time callbacks.
 
@@ -427,7 +456,7 @@ def _check_build_test_callbacks(pkgs, error_cls):
     return errors
 
 
-@package_directives
+@package_directives(check_id="directive-evaluation")
 def _directives_can_be_evaluated(pkgs, error_cls):
     """Ensure that all directives in a package can be evaluated."""
     errors = []
@@ -443,7 +472,7 @@ def _directives_can_be_evaluated(pkgs, error_cls):
     return errors
 
 
-@package_directives
+@package_directives(check_id="patch-urls")
 def _check_patch_urls(pkgs, error_cls):
     """Ensure that patches fetched from GitHub and GitLab have stable sha256
     hashes."""
@@ -503,7 +532,7 @@ def _check_patch_urls(pkgs, error_cls):
     return errors
 
 
-@package_attributes
+@package_attributes(check_id="reserved-attributes")
 def _search_for_reserved_attributes_names_in_packages(pkgs, error_cls):
     """Ensure that packages don't override reserved names"""
     RESERVED_NAMES = ("name",)
@@ -535,7 +564,7 @@ def _search_for_reserved_attributes_names_in_packages(pkgs, error_cls):
     return errors
 
 
-@package_properties
+@package_properties(check_id="package-names")
 def _ensure_all_package_names_are_lowercase(pkgs, error_cls):
     """Ensure package names are lowercase and consistent"""
     reserved_names = ("all",)
@@ -551,7 +580,7 @@ def _ensure_all_package_names_are_lowercase(pkgs, error_cls):
     return errors
 
 
-@package_properties
+@package_properties(check_id="pickling")
 def _ensure_packages_are_pickeleable(pkgs, error_cls):
     """Ensure that package objects are pickleable"""
     errors = []
@@ -567,7 +596,7 @@ def _ensure_packages_are_pickeleable(pkgs, error_cls):
     return errors
 
 
-@package_properties
+@package_properties(check_id="unparsing")
 def _ensure_packages_are_unparseable(pkgs, error_cls):
     """Ensure that all packages can unparse and that unparsed code is valid Python"""
     import spack.util.package_hash as ph
@@ -592,7 +621,7 @@ def _ensure_packages_are_unparseable(pkgs, error_cls):
     return errors
 
 
-@package_properties
+@package_properties(check_id="version-fetchers")
 def _ensure_all_versions_can_produce_a_fetcher(pkgs, error_cls):
     """Ensure all versions in a package can produce a fetcher"""
     errors = []
@@ -610,7 +639,7 @@ def _ensure_all_versions_can_produce_a_fetcher(pkgs, error_cls):
     return errors
 
 
-@package_properties
+@package_properties(check_id="package-docstrings")
 def _ensure_docstring_and_no_fixme(pkgs, error_cls):
     """Ensure the package has a docstring and no fixmes"""
     errors = []
@@ -642,7 +671,7 @@ def _ensure_docstring_and_no_fixme(pkgs, error_cls):
     return errors
 
 
-@package_properties
+@package_properties(check_id="sha256-checksums")
 def _ensure_all_packages_use_sha256_checksums(pkgs, error_cls):
     """Ensure no packages use md5 checksums"""
     errors = []
@@ -679,7 +708,7 @@ def _ensure_all_packages_use_sha256_checksums(pkgs, error_cls):
     return errors
 
 
-@package_properties
+@package_properties(check_id="build-environment-methods")
 def _ensure_env_methods_are_ported_to_builders(pkgs, error_cls):
     """Ensure that methods modifying the build environment are ported to builder classes."""
     errors = []
@@ -764,7 +793,7 @@ class DeprecatedMagicGlobals(ast.NodeVisitor):
             super().generic_visit(node)
 
 
-@package_properties
+@package_properties(check_id="deprecated-globals")
 def _uses_deprecated_globals(pkgs, error_cls):
     """Ensure that packages do not use deprecated globals"""
     errors = []
@@ -793,7 +822,7 @@ def _uses_deprecated_globals(pkgs, error_cls):
     return errors
 
 
-@package_properties
+@package_properties(check_id="test-docstrings")
 def _ensure_test_docstring(pkgs, error_cls):
     """Ensure stand-alone test methods have a docstring.
 
@@ -833,7 +862,7 @@ def _ensure_test_docstring(pkgs, error_cls):
     return errors
 
 
-@package_properties
+@package_properties(check_id="test-implementations")
 def _ensure_test_implemented(pkgs, error_cls):
     """Ensure stand-alone test methods are implemented.
 
@@ -876,7 +905,7 @@ def _ensure_test_implemented(pkgs, error_cls):
     return errors
 
 
-@package_https_directives
+@package_https_directives(check_id="https-homepages")
 def _linting_package_file(pkgs, error_cls):
     """Check for correctness of links"""
     errors = []
@@ -902,7 +931,7 @@ def _linting_package_file(pkgs, error_cls):
     return spack.llnl.util.lang.dedupe(errors)
 
 
-@package_directives
+@package_directives(check_id="directive-variants")
 def _variant_issues_in_directives(pkgs, error_cls):
     """Report unknown, wrong, or propagating variants in directives for this package"""
     errors = []
@@ -994,7 +1023,7 @@ def _variant_issues_in_directives(pkgs, error_cls):
     return spack.llnl.util.lang.dedupe(errors)
 
 
-@package_directives
+@package_directives(check_id="dependencies")
 def _issues_in_depends_on_directive(pkgs, error_cls):
     """Reports issues with 'depends_on' directives.
 
@@ -1084,7 +1113,7 @@ def _issues_in_depends_on_directive(pkgs, error_cls):
     return errors
 
 
-@package_directives
+@package_directives(check_id="variant-defaults")
 def _ensure_variant_defaults_are_parsable(pkgs, error_cls):
     """Ensures that variant defaults are present and parsable from cli"""
 
@@ -1122,7 +1151,7 @@ def _ensure_variant_defaults_are_parsable(pkgs, error_cls):
     return errors
 
 
-@package_directives
+@package_directives(check_id="variant-descriptions")
 def _ensure_variants_have_descriptions(pkgs, error_cls):
     """Ensures that all variants have a description."""
     errors = []
@@ -1137,7 +1166,7 @@ def _ensure_variants_have_descriptions(pkgs, error_cls):
     return errors
 
 
-@package_directives
+@package_directives(check_id="version-constraints")
 def _version_constraints_are_satisfiable_by_some_version_in_repo(pkgs, error_cls):
     """Report if version constraints used in directives are not satisfiable"""
     errors = []
@@ -1188,7 +1217,7 @@ def _version_constraints_are_satisfiable_by_some_version_in_repo(pkgs, error_cls
     return errors
 
 
-@package_directives
+@package_directives(check_id="placeholder-maintainers")
 def _ensure_maintainers_are_not_placeholders(pkgs, error_cls):
     """Ensure placeholder maintainers are not defined in the package."""
     errors = []
@@ -1273,7 +1302,7 @@ def _analize_propagated_deps_in_directive(
     return errors
 
 
-@package_directives
+@package_directives(check_id="when-conditions")
 def _named_specs_in_when_arguments(pkgs, error_cls):
     """Reports named specs in the 'when=' attribute of a directive.
 
@@ -1362,7 +1391,7 @@ def packages_with_detection_tests():
     return to_be_tested
 
 
-@external_detection
+@external_detection(check_id="detection-tests")
 def _test_detection_by_executable(pkgs, debug_log, error_cls):
     """Test drive external detection for packages"""
     import spack.detection
