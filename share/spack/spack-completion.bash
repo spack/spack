@@ -423,7 +423,7 @@ _spack_audit() {
 }
 
 _spack_audit_configs() {
-    SPACK_COMPREPLY="-h --help"
+    SPACK_COMPREPLY="-h --help --skip"
 }
 
 _spack_audit_externals() {
@@ -447,7 +447,7 @@ _spack_audit_packages_https() {
 _spack_audit_packages() {
     if $list_options
     then
-        SPACK_COMPREPLY="-h --help"
+        SPACK_COMPREPLY="-h --help --skip"
     else
         SPACK_COMPREPLY=""
     fi
