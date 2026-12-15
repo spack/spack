@@ -264,16 +264,19 @@ def test_set_echo_commands_reach_control_channel(temporary_store, mock_packages)
     assert read_connection(launcher.builds[0].channels.control_r, 16) == b"10"
 
 
-def test_external_spec_uses_devnull_log(temporary_store, mock_packages):
-    """External specs get os.devnull as log path and are recorded in the database."""
-    spec = _make_concrete("trivial-install-test-package")
-    spec.external_path = "/usr"
-    launcher = ScriptedLauncher({spec.name: Script()})
-    _install(launcher, spec)
+def test_external_is_recorded_without_a_job(temporary_store, mock_packages):
+    """An external is added to the database without launching a job, and its dependent is built
+    in the same run."""
+    dep = _make_concrete("dependency-install")
+    dep.external_path = "/usr"
+    root = _make_concrete("dependent-install", deps=[dep])
+    launcher = ScriptedLauncher({root.name: Script()})
+    ui = _install(launcher, root)
 
-    assert launcher.requests[0].log_path == os.devnull
-    record = _record(temporary_store, spec)
+    assert [r.spec.name for r in launcher.requests] == [root.name]
+    record = _record(temporary_store, dep)
     assert record is not None and record.installed
+    assert ("state_changed", dep.dag_hash(), "finished") in ui.events
 
 
 def _add_installation(store, spec):
