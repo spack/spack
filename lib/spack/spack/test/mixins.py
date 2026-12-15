@@ -75,7 +75,7 @@ def test_filter_compiler_wrappers_replaces_wrapper_paths(
     config_path = os.path.join(spec.prefix, "bin", "config.sh")
     assert os.path.exists(config_path), f"Config file should exist at {config_path}"
 
-    with open(config_path, "r") as f:
+    with open(config_path, "r", encoding="utf-8") as f:
         content = f.read()
 
     # The fake Spack wrapper paths should have been replaced by filter_compiler_wrappers
