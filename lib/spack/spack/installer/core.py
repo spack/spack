@@ -45,7 +45,7 @@ from spack.installer.base import (
     IpcChannel,
     JobServerBase,
 )
-from spack.installer.build import BuildRequest, ChildInfo, PrefixPivoter, keeps_prefix, start_build
+from spack.installer.build import BuildRequest, ChildInfo, PrefixPivoter, keeps_prefix, start_job
 from spack.installer.schedule import (
     AddSpecAction,
     BuildGraph,
@@ -272,7 +272,7 @@ class PackageInstaller:
         dependencies_policy: InstallPolicy = "auto",
         create_reports: bool = False,
         ui: Optional[InstallerUI] = None,
-        launcher: Callable[[BuildRequest, JobServerBase], ChildInfo] = start_build,
+        launcher: Callable[[BuildRequest, JobServerBase], ChildInfo] = start_job,
         store: Optional[spack.store.Store] = None,
         terminate_timeout: float = 30.0,
     ) -> None:
