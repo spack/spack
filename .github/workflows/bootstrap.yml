@@ -58,7 +58,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
-        runner: ["macos-15-intel", "macos-latest", "ubuntu-latest"]
+        runner: ["macos-latest", "ubuntu-latest"]
     steps:
       - name: Setup macOS
         if: ${{ matrix.runner != 'ubuntu-latest' }}
@@ -84,7 +84,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
-        runner: ["macos-15-intel", "macos-latest", "ubuntu-latest"]
+        runner: ["macos-latest", "ubuntu-latest"]
     steps:
       - name: Setup macOS
         if: ${{ matrix.runner != 'ubuntu-latest' }}
@@ -112,7 +112,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
-        runner: ["macos-15-intel", "macos-latest", "ubuntu-24.04"]
+        runner: ["macos-latest", "ubuntu-24.04"]
     steps:
       - name: Setup macOS
         if: ${{ matrix.runner != 'ubuntu-24.04' }}
