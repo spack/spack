@@ -518,9 +518,11 @@ complete -c spack -n '__fish_spack_using_command audit' -s h -l help -f -a help
 complete -c spack -n '__fish_spack_using_command audit' -s h -l help -d 'show this help message and exit'
 
 # spack audit configs
-set -g __fish_spack_optspecs_spack_audit_configs h/help
+set -g __fish_spack_optspecs_spack_audit_configs h/help skip=
 complete -c spack -n '__fish_spack_using_command audit configs' -s h -l help -f -a help
 complete -c spack -n '__fish_spack_using_command audit configs' -s h -l help -d 'show this help message and exit'
+complete -c spack -n '__fish_spack_using_command audit configs' -l skip -r -f -a 'duplicate-compilers duplicate-externals variant-preferences external-names default-providers missing-package-py'
+complete -c spack -n '__fish_spack_using_command audit configs' -l skip -r -d 'do not run the check with this ID, as shown by ``spack audit list`` (can be repeated)'
 
 # spack audit externals
 set -g __fish_spack_optspecs_spack_audit_externals h/help list
@@ -539,10 +541,12 @@ complete -c spack -n '__fish_spack_using_command audit packages-https' -l all -f
 complete -c spack -n '__fish_spack_using_command audit packages-https' -l all -d 'audit all packages'
 
 # spack audit packages
-set -g __fish_spack_optspecs_spack_audit_packages h/help
+set -g __fish_spack_optspecs_spack_audit_packages h/help skip=
 complete -c spack -n '__fish_spack_using_command_pos_remainder 0 audit packages' -f -a '(__fish_spack_packages)'
 complete -c spack -n '__fish_spack_using_command audit packages' -s h -l help -f -a help
 complete -c spack -n '__fish_spack_using_command audit packages' -s h -l help -d 'show this help message and exit'
+complete -c spack -n '__fish_spack_using_command audit packages' -l skip -r -f -a 'directive-evaluation patch-urls directive-variants dependencies variant-defaults variant-descriptions version-constraints placeholder-maintainers when-conditions reserved-attributes build-test-callbacks package-names pickling unparsing version-fetchers package-docstrings sha256-checksums build-environment-methods deprecated-globals test-docstrings test-implementations'
+complete -c spack -n '__fish_spack_using_command audit packages' -l skip -r -d 'do not run the check with this ID, as shown by ``spack audit list`` (can be repeated)'
 
 # spack audit list
 set -g __fish_spack_optspecs_spack_audit_list h/help
