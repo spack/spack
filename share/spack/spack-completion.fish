@@ -1624,7 +1624,8 @@ complete -c spack -n '__fish_spack_using_command env activate' -l fresh -f -a fr
 complete -c spack -n '__fish_spack_using_command env activate' -l fresh -d 'bypass the cached script and repo and generate environment modifications'
 
 # spack env deactivate
-set -g __fish_spack_optspecs_spack_env_deactivate h/help sh csh fish bat pwsh fresh
+set -g __fish_spack_optspecs_spack_env_deactivate h/help sh csh fish bat pwsh fresh d/dir
+complete -c spack -n '__fish_spack_using_command_pos 0 env deactivate' -f -a '(__fish_spack_environments)'
 complete -c spack -n '__fish_spack_using_command env deactivate' -s h -l help -f -a help
 complete -c spack -n '__fish_spack_using_command env deactivate' -s h -l help -d 'show this help message and exit'
 complete -c spack -n '__fish_spack_using_command env deactivate' -l sh -f -a shell
@@ -1639,6 +1640,8 @@ complete -c spack -n '__fish_spack_using_command env deactivate' -l pwsh -f -a s
 complete -c spack -n '__fish_spack_using_command env deactivate' -l pwsh -d 'print pwsh commands to activate the environment'
 complete -c spack -n '__fish_spack_using_command env deactivate' -l fresh -f -a fresh
 complete -c spack -n '__fish_spack_using_command env deactivate' -l fresh -d 'bypass the cached script and repo and generate environment modifications'
+complete -c spack -n '__fish_spack_using_command env deactivate' -s d -l dir -f -a dir
+complete -c spack -n '__fish_spack_using_command env deactivate' -s d -l dir -d 'deactivate environment based on the directory supplied'
 
 # spack env create
 set -g __fish_spack_optspecs_spack_env_create h/help d/dir keep-relative without-view with-view= include-concrete=

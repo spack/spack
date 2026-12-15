@@ -1069,7 +1069,12 @@ _spack_env_activate() {
 }
 
 _spack_env_deactivate() {
-    SPACK_COMPREPLY="-h --help --sh --csh --fish --bat --pwsh --fresh"
+    if $list_options
+    then
+        SPACK_COMPREPLY="-h --help --sh --csh --fish --bat --pwsh --fresh -d --dir"
+    else
+        _environments
+    fi
 }
 
 _spack_env_create() {
