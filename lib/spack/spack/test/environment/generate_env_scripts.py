@@ -229,13 +229,8 @@ def test_copied_env_uses_correct_path(
     )
     assert original_env.path not in activate_content
 
-    deactivate_path = env_script.path_to_env_script(
-        copied_env, shell, script_type="deactivate", view="default"
-    )
-    with open(deactivate_path, "r", encoding="utf-8") as f:
-        deactivate_content = f.read()
-
-    assert original_env.path not in deactivate_content
+    deactivate_output = env("deactivate", f"--{shell}")
+    assert original_env.path not in deactivate_output
 
 
 @pytest.mark.parametrize(
@@ -264,19 +259,15 @@ def test_custom_env_vars_in_activation_script(
     with open(spack_yaml_path, "w", encoding="utf-8") as f:
         syaml.dump(yaml_content, f, default_flow_style=False)
 
-    env("activate", f"--{shell}", env_name)
+    activate_output = env("activate", f"--{shell}", env_name)
 
     test_env = ev.read(env_name)
 
-    activate_path = env_script.path_to_env_script(
-        test_env, shell, script_type="activate", view="default"
-    )
+    set_my_setting = _get_shell_cmd_invocation(shell, "_spack_env_set", "MY_SETTING", "on")
+    set_my_other_var = _get_shell_cmd_invocation(shell, "_spack_env_set", "MY_OTHER_VAR", "test_value")
 
-    with open(activate_path, "r", encoding="utf-8") as f:
-        activate_content = f.read()
-
-    assert "MY_SETTING" in activate_content and "on" in activate_content
-    assert "MY_OTHER_VAR" in activate_content
+    assert set_my_setting in activate_output
+    assert set_my_other_var in activate_output
 
 
 @pytest.mark.parametrize(

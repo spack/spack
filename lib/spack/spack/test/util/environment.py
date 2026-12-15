@@ -434,10 +434,23 @@ def test_empty_string_not_normalized_to_dot(working_env):
 
 
 @pytest.mark.parametrize(
-    "shell",
-    (["bat", "pwsh"] if sys.platform == "win32" else ["sh", "csh", "fish"]),
+    "shell, new_empty_var, var_to_empty, var_to_unset",
+    [
+        ("sh", "export NEW_EMPTY_VAR='';", "export VAR_TO_EMPTY='';", "unset VAR_TO_UNSET;"),
+        ("csh", "setenv NEW_EMPTY_VAR '';", "setenv VAR_TO_EMPTY '';", "unsetenv VAR_TO_UNSET;"),
+        ("fish", "set -gx NEW_EMPTY_VAR '';", "set -gx VAR_TO_EMPTY '';", "set -e VAR_TO_UNSET;"),
+        (
+            "pwsh",
+            "$Env:NEW_EMPTY_VAR=''",
+            "$Env:VAR_TO_EMPTY=''",
+            "Set-Item -Path Env:VAR_TO_UNSET",
+        ),
+        ("bat", 'set "NEW_EMPTY_VAR="', 'set "VAR_TO_EMPTY="', 'set "VAR_TO_UNSET="'),
+    ],
 )
-def test_empty_string_vs_unset_in_shell_modifications(shell):
+def test_empty_string_vs_unset_in_shell_modifications(
+    shell, new_empty_var, var_to_empty, var_to_unset
+):
     """When shell_modifications is called when writing file, variables set to empty
     strings should be exported as empty, not unset.
     """
@@ -453,28 +466,6 @@ def test_empty_string_vs_unset_in_shell_modifications(shell):
 
     shell_code = mods.shell_modifications(shell=shell, explicit=True, env=base_env)
 
-    if shell == "sh":
-        assert "export NEW_EMPTY_VAR='';" in shell_code
-        assert "export VAR_TO_EMPTY='';" in shell_code
-    elif shell == "csh":
-        assert "setenv NEW_EMPTY_VAR '';" in shell_code
-        assert "setenv VAR_TO_EMPTY '';" in shell_code
-    elif shell == "fish":
-        assert (
-            "set -gx NEW_EMPTY_VAR '';" in shell_code
-        )
-        assert "set -gx VAR_TO_EMPTY '';" in shell_code
-    elif shell == "bat":
-        assert 'set "NEW_EMPTY_VAR="' in shell_code
-        assert 'set "VAR_TO_EMPTY="' in shell_code
-    elif shell == "pwsh":
-        assert "$Env:NEW_EMPTY_VAR=''" in shell_code
-        assert "$Env:VAR_TO_EMPTY=''" in shell_code
-
-    assert "VAR_TO_UNSET" not in shell_code
-    if shell in ("sh", "fish"):
-        assert "unset NEW_EMPTY_VAR" not in shell_code
-        assert "unset VAR_TO_EMPTY" not in shell_code
-    elif shell == "csh":
-        assert "unsetenv NEW_EMPTY_VAR" not in shell_code
-        assert "unsetenv VAR_TO_EMPTY" not in shell_code
+    assert new_empty_var in shell_code
+    assert var_to_empty in shell_code
+    assert var_to_unset not in shell_code

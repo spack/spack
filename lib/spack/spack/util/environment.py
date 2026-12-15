@@ -1019,7 +1019,7 @@ class EnvironmentModifications:
                 new = new_env.get(name, None)
                 old = env.get(name, None)
                 if explicit or new != old:
-                    if new is None:
+                    if new is None or (new == "" and not explicit):
                         cmds += shell_cmd.unset(name)
                     else:
                         value = new_env[name]
