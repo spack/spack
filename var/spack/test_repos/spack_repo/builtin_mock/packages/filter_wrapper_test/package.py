@@ -41,16 +41,16 @@ class FilterWrapperTest(Package):
         with open(config_path, "r") as f:
             written_content = f.read()
 
-        fc_path = os.environ.get('FC', '')
+        fc_path = os.environ.get("FC", "")
 
         # The test MUST set FC to a path containing 'cce' to test the precedence rules
         # (i.e., that longer paths are replaced before shorter substring paths)
-        assert 'cce' in fc_path, (
+        assert "cce" in fc_path, (
             "Test setup error: FC path must contain 'cce' to test"
             f" substring replacement. FC={fc_path}"
         )
 
         # Verify we wrote the cce-containing path to the file
-        assert 'cce' in written_content, (
+        assert "cce" in written_content, (
             f"Expected to write cce path to config file. FC={fc_path}, content={written_content}"
         )
