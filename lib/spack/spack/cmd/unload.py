@@ -129,8 +129,10 @@ def unload(parser, args):
             else:
                 commands = spec_script.source_script(unload_script_path, shell)
 
-        env_mods = uenv.prefix_inspections_environment_modifications([spec]).reversed()
-        if env_mods:
-            commands += env_mods.shell_modifications(shell, cache=True)
-
         sys.stdout.write(commands)
+
+    all_prefix_mods = uenv.prefix_inspections_environment_modifications(specs).reversed()
+    prefix_commands = (
+        all_prefix_mods.shell_modifications(shell, cache=True) if all_prefix_mods else ""
+    )
+    sys.stdout.write(prefix_commands)

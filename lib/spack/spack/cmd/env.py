@@ -412,13 +412,23 @@ def env_activate(args):
     active_env.manifest.prepare_config_scope()
 
     if args.fresh:
-        prefix_cmds, cmds = env_script.get_activate_commands(
+        # Validate that the environment view is accessible.
+        spack.environment.shell.validate_view(active_env, view)
+
+        ev.activate(active_env, use_env_repo=True)
+
+        prefix_cmds, env_cmds = env_script.get_activate_commands(
             active_env, view=view, shell=args.shell, use_cache=False
         )
 
+        despacktivate_cmds = env_script.set_despacktivate_and_prompt_cmds(
+            active_env, args.shell, use_cache=False, prompt=args.prompt
+        ).strip("\n")
+        env_cmds += f"{despacktivate_cmds}\n"
+
         if prefix_cmds:
             sys.stdout.write(prefix_cmds)
-        sys.stdout.write(cmds)
+        sys.stdout.write(env_cmds)
         return
 
     env_activate_script = env_script.path_to_env_script(

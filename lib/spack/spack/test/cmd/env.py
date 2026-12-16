@@ -962,6 +962,42 @@ def test_env_deactivate_fresh_bypasses_cached_script(
 
 
 @pytest.mark.parametrize(
+    "shell, prompt_indicator, despacktivate_indicator",
+    (
+        [
+            ("--pwsh", "$Env:VIRTUAL_ENV_PROMPT", "function despacktivate"),
+            ("--bat", 'set "VIRTUAL_ENV_PROMPT=', "set despacktivate="),
+        ]
+        if sys.platform == "win32"
+        else [
+            ("--sh", "export VIRTUAL_ENV_PROMPT=", "alias despacktivate="),
+            ("--csh", "setenv VIRTUAL_ENV_PROMPT ", "alias despacktivate "),
+            ("--fish", "set -gx VIRTUAL_ENV_PROMPT ", "function despacktivate"),
+        ]
+    ),
+)
+def test_env_activate_fresh_with_prompt_sets_despacktivate_and_prompt(
+    shell, prompt_indicator, despacktivate_indicator
+):
+    """When activating an environment with --fresh and --prompt, the activation
+    should set up the prompt (VIRTUAL_ENV_PROMPT, PS1/prompt modification) and define
+    the despacktivate alias/function, just like normal (cached) activation does.
+    """
+    env_name = "test_bug18"
+    env("create", env_name)
+
+    activate_output = env("activate", "--fresh", "--prompt", shell, env_name)
+
+    assert prompt_indicator in activate_output
+    assert despacktivate_indicator in activate_output
+
+    if shell == "--sh":
+        assert "export PS1=" in activate_output
+    elif shell == "--csh":
+        assert "setenv prompt" in activate_output
+
+
+@pytest.mark.parametrize(
     "shell,, unset_spack_env",
     [
         ("sh", "unset SPACK_ENV;"),
