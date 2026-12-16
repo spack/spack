@@ -1,3 +1,43 @@
+# v1.1.2 (2026-12-16)
+
+## Bug fixes
+
+* Concretizer:
+  * `compiler_mixing: false` restricts mixing per language, instead of forcing one compiler for C, C++ and Fortran across all dependencies #51796
+  * `%virtual=provider` in a `when=` condition only matches when the package itself depends on the virtual #51923
+  * Fix unsatisfiable solves when one package depends on a virtual through one provider and another package through a different provider #52003
+  * Allow multiple `py-setuptools-scm` specs in a dependency graph #52595
+* Environments:
+  * Record namespaces of abstract roots when concretizing, so namespaced specs are not re-concretized every time #52896
+  * `spack undevelop --all`: fix a TypeError #51848
+  * Fix a stale `concretizer:unify` hint in an error message #52639
+* Shell environment and modules:
+  * `spack load` adds the `bin` directory to `PATH` only once #53398
+  * Quote the file and its arguments when sourcing files into an environment #52829
+  * Suppress output from sourcing the module system's init file #52740
+* Mirrors:
+  * Fix expansion of variables in mirror URLs #53467
+  * Accept mirror configurations that only set `push` #52490
+  * Report an unset `access_token_variable` instead of crashing #53035
+* Externals: parse single-valued variants such as `build_system=...` correctly #52250
+* Bootstrap:
+  * Verify the sha256 of downloaded binaries #53232
+  * Install only the clingo binary matching the Python interpreter #52922
+* `spack audit`: fail when a configured repository cannot be constructed, instead of auditing nothing and passing #53099
+* git: fix a locking issue when updating package repositories #51854
+* Error on unrecognized top-level flags, such as `spack -o mirror list`, instead of ignoring them #52283
+* reporters: fix a hard failure on logs that are not valid UTF-8 #52235
+* repo.py: fix a TypeError when raising InvalidNamespaceError #52689
+* Reject empty version ranges such as `2:1` and `1.21:1.20` #53201
+* `spack test run`: find specs installed in upstream databases #53204
+* `spack clean --python-cache`: skip symlinked `__pycache__` directories, so environment views are left alone #53258
+
+## Enhancements
+
+* Support macOS 27 (Golden Gate) #52514
+* Update vendored archspec to v0.2.9, which adds Intel Alder Lake and Arrow Lake, AMD Zen 6, Neoverse V3 and Apple M5, among others (#52381, #52855, #52919, #53261, #53402, #53433)
+
+
 # v1.1.1 (2026-01-14)
 
 ## Usability and performance enhancements
