@@ -26,6 +26,15 @@ class FilterWrapperTest(Package):
     def install(self, spec, prefix):
         mkdirp(prefix.bin)
 
+        fc_path = os.environ.get("FC", "")
+
+        # The test MUST set FC to a path containing 'cce' to test the precedence rules
+        # (i.e., that longer paths are replaced before shorter substring paths)
+        assert "cce" in fc_path, (
+            "Test setup error: FC path must contain 'cce' to test"
+            f" substring replacement. FC={fc_path}"
+        )
+
         # Create a config file that records the compiler wrapper paths
         # from the environment (CC, CXX, FC) that Spack sets up
         config_path = join_path(prefix.bin, "config.sh")
@@ -35,17 +44,3 @@ class FilterWrapperTest(Package):
             f.write(f"CC={os.environ.get('CC', 'unset')}\n")
             f.write(f"CXX={os.environ.get('CXX', 'unset')}\n")
             f.write(f"FC={os.environ.get('FC', 'unset')}\n")
-
-        # Verify that we actually wrote the wrapper paths (including the cce path)
-        # This proves that filter_compiler_wrappers has work to do
-        with open(config_path, "r") as f:
-            written_content = f.read()
-
-        fc_path = os.environ.get("FC", "")
-
-        # The test MUST set FC to a path containing 'cce' to test the precedence rules
-        # (i.e., that longer paths are replaced before shorter substring paths)
-        assert "cce" in fc_path, (
-            "Test setup error: FC path must contain 'cce' to test"
-            f" substring replacement. FC={fc_path}"
-        )
