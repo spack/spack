@@ -49,8 +49,3 @@ class FilterWrapperTest(Package):
             "Test setup error: FC path must contain 'cce' to test"
             f" substring replacement. FC={fc_path}"
         )
-
-        # Verify we wrote the cce-containing path to the file
-        assert "cce" in written_content, (
-            f"Expected to write cce path to config file. FC={fc_path}, content={written_content}"
-        )

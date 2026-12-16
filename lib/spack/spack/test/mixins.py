@@ -94,11 +94,6 @@ def test_filter_compiler_wrappers_replaces_wrapper_paths(
     assert cxx_real in content, f"Expected real CXX path {cxx_real} in config. Content:\n{content}"
     assert fc_real in content, f"Expected real FC path {fc_real} in config. Content:\n{content}"
 
-    # Verify that the substring replacement worked correctly - the "cce" from the wrapper
-    # path should be completely gone (if replacement order were wrong, we'd see mangled
-    # paths with "cce" still present)
-    assert "cce" not in content, "Should not see the cce directory name in output"
-
     # Check that all real compiler paths are present and correct
     # To properly test substring handling, verify the exact assignments (not just that
     # the strings appear somewhere in the file)
@@ -108,6 +103,15 @@ def test_filter_compiler_wrappers_replaces_wrapper_paths(
     assert f"CXX={cxx_real}" in content, (
         f"Expected exact assignment CXX={cxx_real}. Content:\n{content}"
     )
+    # Wrappers:
+    # c:       /fake_spack_wrappers/cc
+    # c++:     /fake_spack_wrappers/c++
+    # fortran: /fake_spack_wrappers/cce/fortran
+    # Underlying compiler:
+    # c:       /real/c-compiler
+    # c++:     /real/c++-compiler
+    # fortran: /real/fortran-compiler
+    # If we do the replacements in the wrong order, we will get a mangled "FC=..."
     assert f"FC={fc_real}" in content, (
         f"Expected exact assignment FC={fc_real}. If this contains mangled paths like "
         f"'/real/gcc' embedded where 'cc' was substring-replaced, that proves the "
