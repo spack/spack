@@ -23,3 +23,6 @@ wrapper_vars = {
     "F77": WrapperAttributes("fortran", "fortran"),
     "HIPCXX": WrapperAttributes("hip-lang", "hip"),
 }
+
+
+LEGACY_COMPILER_WRAPPER_ATTRIBUTES = ["cc", "cxx", "fortran"]

@@ -68,6 +68,7 @@ from spack import tengine
 from spack.active_environment import active_environment
 from spack.aliases import BUILTIN_TO_LEGACY_COMPILER
 from spack.enums import Context, InstallRecordStatus
+from spack.languages import LEGACY_COMPILER_WRAPPER_ATTRIBUTES, LEGACY_COMPILER_WRAPPER_LANGUAGES
 from spack.util import tty
 from spack.util.lang import Singleton, dedupe
 
@@ -221,7 +222,7 @@ def dependencies(spec: spack.spec.Spec, request: str = "all") -> List[spack.spec
 
 def _has_system_driver(compiler: spack.spec.Spec) -> bool:
     """Returns True if any of the compiler's C, C++, or Fortran drivers lives in a system dir."""
-    for attr in ("cc", "cxx", "fc"):
+    for attr in LEGACY_COMPILER_WRAPPER_ATTRIBUTES:
         try:
             path = getattr(compiler.package, attr)
         except (KeyError, TypeError, AttributeError):
