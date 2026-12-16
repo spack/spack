@@ -260,6 +260,27 @@ def test_load_external_spec(
     assert not os.path.exists(spec_cache_dir) or not os.path.exists(load_script_file)
 
 
+def test_load_includes_run_dependencies(install_mockery, mock_fetch, mock_packages):
+    """Test that loading a spec also loads its run dependencies."""
+    shell = "--sh" if sys.platform != "win32" else "--bat"
+
+    install("--fake", "mpileaks")
+
+    mpileaks_spec = spack.concretize.concretize_one("mpileaks")
+
+    output = load(shell, "mpileaks")
+
+    deps = list(mpileaks_spec.traverse(root=False, deptype=("link", "run")))
+
+    dep_prefixes_in_path = []
+    for dep in deps:
+        dep_path_str = str(dep.prefix)
+        if dep_path_str in output:
+            dep_prefixes_in_path.append(dep)
+
+    assert len(dep_prefixes_in_path) > 0
+
+
 @pytest.mark.parametrize(
     "shell", (["--bat", "--pwsh"] if sys.platform == "win32" else ["--sh", "--csh", "--fish"])
 )
