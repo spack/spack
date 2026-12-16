@@ -455,10 +455,7 @@ def test_empty_string_vs_unset_in_shell_modifications(
     strings should be exported as empty, not unset.
     """
 
-    base_env = {
-        "VAR_TO_UNSET": "will_be_removed",
-        "VAR_TO_EMPTY": "will_be_emptied",
-    }
+    base_env = {"VAR_TO_UNSET": "will_be_removed","VAR_TO_EMPTY": "will_be_emptied"}
 
     mods = envutil.EnvironmentModifications()
     mods.set("NEW_EMPTY_VAR", "")

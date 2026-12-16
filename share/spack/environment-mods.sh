@@ -2,10 +2,10 @@
 #
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 
-# _separator_exists sep
+# _spack_env_separator_exists sep
 #
 # Fails if separator argument was not supplied
-_separator_exists() {
+_spack_env_separator_exists() {
     if [ -z "$1" ]; then
         echo "Missing argument: separator"
         exit 1
@@ -16,28 +16,28 @@ _separator_exists() {
 #
 # Return whether the variable varname is unset or set to the empty string.
 _spack_env_varname_is_empty() {
-    varname="$1"
+    _spack_env_varname="$1"
 
-    eval "test -z \"\${${varname}:-}\""
+    eval "test -z \"\${${_spack_env_varname}:-}\""
 }
 
 # _spack_env_set varname value
 #
 # Set the varname variable to value.
 _spack_env_set() {
-    varname="$1"
-    value="$2"
+    _spack_env_varname="$1"
+    _spack_env_value="$2"
 
-    export $varname="$value"
+    export $_spack_env_varname="$_spack_env_value"
 }
 
 # _spack_env_unset varname
 #
 # Unset varname in the environment.
 _spack_env_unset() {
-    varname="$1"
+    _spack_env_varname="$1"
 
-    unset "$varname"
+    unset "$_spack_env_varname"
 }
 
 # _spack_env_append varname value sep
@@ -45,17 +45,17 @@ _spack_env_unset() {
 # Append value to the flag list in variable varname.
 # The list in varname is separated by the sep character.
 _spack_env_append() {
-    varname="$1"
-    value="$2"
-    sep="$3"
+    _spack_env_varname="$1"
+    _spack_env_value="$2"
+    _spack_env_sep="$3"
 
-   _separator_exists "$sep" || return
+   _spack_env_separator_exists "$_spack_env_sep" || return
 
-    if _spack_env_varname_is_empty "$varname"; then
-        export $varname="$value"
+    if _spack_env_varname_is_empty "$_spack_env_varname"; then
+        export $_spack_env_varname="$_spack_env_value"
     else
-        eval "current=\"\${${varname}}\""
-        export $varname="$current$sep$value"
+        eval "_spack_env_current=\"\${${_spack_env_varname}}\""
+        export $_spack_env_varname="$_spack_env_current$_spack_env_sep$_spack_env_value"
     fi
 }
 
@@ -64,17 +64,17 @@ _spack_env_append() {
 # Prepend value to the flag list in variable varname.
 # The list in varname is separated by the sep character.
 _spack_env_prepend() { # if not exporting then use lowercase
-    varname="$1"
-    value="$2"
-    sep="$3"
+    _spack_env_varname="$1"
+    _spack_env_value="$2"
+    _spack_env_sep="$3"
 
-   _separator_exists "$sep" || return
+   _spack_env_separator_exists "$_spack_env_sep" || return
 
-   if _spack_env_varname_is_empty "$varname"; then
-        export $varname="$value"
+   if _spack_env_varname_is_empty "$_spack_env_varname"; then
+        export $_spack_env_varname="$_spack_env_value"
     else
-        eval "current=\"\${${varname}}\""
-        export $varname="$value$sep$current"
+        eval "_spack_env_current=\"\${${_spack_env_varname}}\""
+        export $_spack_env_varname="$_spack_env_value$_spack_env_sep$_spack_env_current"
     fi
 }
 
@@ -83,34 +83,34 @@ _spack_env_prepend() { # if not exporting then use lowercase
 # Remove value from the flag list in variable varname.
 # The list in varname is separated by the sep character.
 _spack_env_remove_value() {
-    varname="$1"
-    value="$2"
-    sep="$3"
+    _spack_env_varname="$1"
+    _spack_env_value="$2"
+    _spack_env_sep="$3"
 
-    _separator_exists "$sep" || return
+    _spack_env_separator_exists "$_spack_env_sep" || return
 
-    eval "remaining=\"\${${varname}}\""
-    accumulator=""
+    eval "_spack_env_remaining=\"\${${_spack_env_varname}}\""
+    _spack_env_accumulator=""
 
-    while [ -n "$remaining" ]; do
-        if [ "$remaining" = "${remaining#*$sep}" ]; then
-            val="$remaining"
-            remaining=""
+    while [ -n "$_spack_env_remaining" ]; do
+        if [ "$_spack_env_remaining" = "${_spack_env_remaining#*$_spack_env_sep}" ]; then
+            _spack_env_val="$_spack_env_remaining"
+            _spack_env_remaining=""
         else
-            val="${remaining%%$sep*}"
-            remaining="${remaining#*$sep}"
+            _spack_env_val="${_spack_env_remaining%%$_spack_env_sep*}"
+            _spack_env_remaining="${_spack_env_remaining#*$_spack_env_sep}"
         fi
 
-        if [ "$val" != "$value" ]; then
-            if [ -z "$accumulator" ]; then
-                accumulator="$val"
+        if [ "$_spack_env_val" != "$_spack_env_value" ]; then
+            if [ -z "$_spack_env_accumulator" ]; then
+                _spack_env_accumulator="$_spack_env_val"
             else
-                accumulator="$accumulator$sep$val"
+                _spack_env_accumulator="$_spack_env_accumulator$_spack_env_sep$_spack_env_val"
             fi
         fi
     done
 
-    export $varname="$accumulator"
+    export $_spack_env_varname="$_spack_env_accumulator"
 }
 
 # _spack_env_remove_first varname value sep
@@ -118,43 +118,43 @@ _spack_env_remove_value() {
 # Remove the first value from the flag list in variable varname.
 # The list in varname is separated by the sep character.
 _spack_env_remove_first() {
-    varname="$1"
-    value="$2"
-    sep="$3"
+    _spack_env_varname="$1"
+    _spack_env_value="$2"
+    _spack_env_sep="$3"
 
-    _separator_exists "$sep" || return
+    _spack_env_separator_exists "$_spack_env_sep" || return
 
-    eval "remaining=\"\${${varname}}\""
-    accumulator=""
+    eval "_spack_env_remaining=\"\${${_spack_env_varname}}\""
+    _spack_env_accumulator=""
 
-    while [ -n "$remaining" ]; do
-        if [ "$remaining" = "${remaining#*$sep}" ]; then
-            val="$remaining"
-            remaining=""
+    while [ -n "$_spack_env_remaining" ]; do
+        if [ "$_spack_env_remaining" = "${_spack_env_remaining#*$_spack_env_sep}" ]; then
+            _spack_env_val="$_spack_env_remaining"
+            _spack_env_remaining=""
         else
-            val="${remaining%%$sep*}"
-            remaining="${remaining#*$sep}"
+            _spack_env_val="${_spack_env_remaining%%$_spack_env_sep*}"
+            _spack_env_remaining="${_spack_env_remaining#*$_spack_env_sep}"
         fi
 
-        if [ "$val" = "$value" ]; then
-            if [ -n "$remaining" ]; then
-                if [ -z "$accumulator" ]; then
-                    accumulator="$remaining"
+        if [ "$_spack_env_val" = "$_spack_env_value" ]; then
+            if [ -n "$_spack_env_remaining" ]; then
+                if [ -z "$_spack_env_accumulator" ]; then
+                    _spack_env_accumulator="$_spack_env_remaining"
                 else
-                    accumulator="$accumulator$sep$remaining"
+                    _spack_env_accumulator="$_spack_env_accumulator$_spack_env_sep$_spack_env_remaining"
                 fi
             fi
             break
         else
-            if [ -z "$accumulator" ]; then
-                accumulator="$val"
+            if [ -z "$_spack_env_accumulator" ]; then
+                _spack_env_accumulator="$_spack_env_val"
             else
-                accumulator="$accumulator$sep$val"
+                _spack_env_accumulator="$_spack_env_accumulator$_spack_env_sep$_spack_env_val"
             fi
         fi
     done
 
-    export $varname="$accumulator"
+    export $_spack_env_varname="$_spack_env_accumulator"
 }
 
 # _spack_env_remove_last varname value sep
@@ -162,50 +162,50 @@ _spack_env_remove_first() {
 # Remove the last value from the flag list in variable varname.
 # The list in varname is separated by the sep character.
 _spack_env_remove_last() {
-    varname="$1"
-    value="$2"
-    sep="$3"
+    _spack_env_varname="$1"
+    _spack_env_value="$2"
+    _spack_env_sep="$3"
 
-    _separator_exists "$sep" || return
+    _spack_env_separator_exists "$_spack_env_sep" || return
 
-    eval "remaining=\"\${${varname}}\""
+    eval "_spack_env_remaining=\"\${${_spack_env_varname}}\""
 
-    omit_last_match=""
-    accumulator=""
+    _spack_env_omit_last_match=""
+    _spack_env_accumulator=""
 
-    while [ -n "$remaining" ]; do
+    while [ -n "$_spack_env_remaining" ]; do
         # Extract first element
-        if [ "$remaining" = "${remaining#*$sep}" ]; then
-            val="$remaining"
-            remaining=""
+        if [ "$_spack_env_remaining" = "${_spack_env_remaining#*$_spack_env_sep}" ]; then
+            _spack_env_val="$_spack_env_remaining"
+            _spack_env_remaining=""
         else
-            val="${remaining%%$sep*}"
-            remaining="${remaining#*$sep}"
+            _spack_env_val="${_spack_env_remaining%%$_spack_env_sep*}"
+            _spack_env_remaining="${_spack_env_remaining#*$_spack_env_sep}"
         fi
 
-        if [ "$val" = "$value" ]; then
-            if [ -z "$accumulator" ]; then
-                accumulator="$val"
+        if [ "$_spack_env_val" = "$_spack_env_value" ]; then
+            if [ -z "$_spack_env_accumulator" ]; then
+                _spack_env_accumulator="$_spack_env_val"
             else
-                omit_last_match="$accumulator"
-                accumulator="$accumulator$sep$val"
+                _spack_env_omit_last_match="$_spack_env_accumulator"
+                _spack_env_accumulator="$_spack_env_accumulator$_spack_env_sep$_spack_env_val"
             fi
         else
-            if [ -z "$omit_last_match" ]; then
-                omit_last_match="$val"
+            if [ -z "$_spack_env_omit_last_match" ]; then
+                _spack_env_omit_last_match="$_spack_env_val"
             else
-                omit_last_match="$omit_last_match$sep$val"
+                _spack_env_omit_last_match="$_spack_env_omit_last_match$_spack_env_sep$_spack_env_val"
             fi
 
-            if [ -z "$accumulator" ]; then
-                accumulator="$val"
+            if [ -z "$_spack_env_accumulator" ]; then
+                _spack_env_accumulator="$_spack_env_val"
             else
-                accumulator="$accumulator$sep$val"
+                _spack_env_accumulator="$_spack_env_accumulator$_spack_env_sep$_spack_env_val"
             fi
         fi
     done
 
-    export $varname="$omit_last_match"
+    export $_spack_env_varname="$_spack_env_omit_last_match"
 }
 
 # _spack_env_prune_duplicate varname sep
@@ -215,41 +215,41 @@ _spack_env_remove_last() {
 #
 # The list in varname is separated by the sep character.
 _spack_env_prune_duplicates() {
-    varname="$1"
-    sep="$2"
+    _spack_env_varname="$1"
+    _spack_env_sep="$2"
 
-    _separator_exists "$sep" || return
+    _spack_env_separator_exists "$_spack_env_sep" || return
 
-    eval "remaining=\"\${${varname}:-}\""
-    accumulator=""
-    seen="$sep"
+    eval "_spack_env_remaining=\"\${${_spack_env_varname}:-}\""
+    _spack_env_accumulator=""
+    _spack_env_seen="$_spack_env_sep"
 
-    while [ -n "$remaining" ]; do
+    while [ -n "$_spack_env_remaining" ]; do
         # Extract first element
-        if [ "$remaining" = "${remaining#*$sep}" ]; then
-            val="$remaining"
-            remaining=""
+        if [ "$_spack_env_remaining" = "${_spack_env_remaining#*$_spack_env_sep}" ]; then
+            _spack_env_val="$_spack_env_remaining"
+            _spack_env_remaining=""
         else
-            val="${remaining%%$sep*}"
-            remaining="${remaining#*$sep}"
+            _spack_env_val="${_spack_env_remaining%%$_spack_env_sep*}"
+            _spack_env_remaining="${_spack_env_remaining#*$_spack_env_sep}"
         fi
 
         # Check if we've seen this value before
-        case "$seen" in
-            *"$sep$val$sep"*)
+        case "$_spack_env_seen" in
+            *"$_spack_env_sep$_spack_env_val$_spack_env_sep"*)
                 # Already seen, skip it
                 ;;
             *)
                 # New value, add it
-                seen="$seen$val$sep"
-                if [ -z "$accumulator" ]; then
-                    accumulator="$val"
+                _spack_env_seen="$_spack_env_seen$_spack_env_val$_spack_env_sep"
+                if [ -z "$_spack_env_accumulator" ]; then
+                    _spack_env_accumulator="$_spack_env_val"
                 else
-                    accumulator="$accumulator$sep$val"
+                    _spack_env_accumulator="$_spack_env_accumulator$_spack_env_sep$_spack_env_val"
                 fi
                 ;;
         esac
     done
 
-    export $varname="$accumulator"
+    export $_spack_env_varname="$_spack_env_accumulator"
 }

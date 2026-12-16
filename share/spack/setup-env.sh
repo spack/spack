@@ -336,7 +336,7 @@ if [ "$_sp_shell" = bash ]; then
     export -f _spack_shell_wrapper
 
     # Export environment modificaiton helper functions
-    export -f _separator_exists
+    export -f _spack_env_separator_exists
     export -f _spack_env_varname_is_empty
     export -f _spack_env_set
     export -f _spack_env_unset

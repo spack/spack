@@ -8,124 +8,124 @@ if ( $#argv < 2 || $#argv > 4 ) then
     exit 1
 endif
 
-set command = $argv[1]
-set varname = $argv[2]
+set _spack_env_command = $argv[1]
+set _spack_env_varname = $argv[2]
 
 if ( $#argv > 2 ) then
-    set value = "$argv[3]"
+    set _spack_env_value = "$argv[3]"
 endif
 if ( $#argv == 4 ) then
-    set sep = "$argv[4]"
+    set _spack_env_sep = "$argv[4]"
 endif
 
-switch ($command)
+switch ($_spack_env_command)
 case _spack_env_set:
-    setenv $varname "$value"
+    setenv $_spack_env_varname "$_spack_env_value"
     breaksw
 case _spack_env_unset:
-    unsetenv $varname
+    unsetenv $_spack_env_varname
     breaksw
 case _spack_env_append:
     # set varname to value if varname is not set
-    if ( ! `eval echo '$?'$varname` ) then
-        setenv $varname "$value"
+    if ( ! `eval echo '$?'$_spack_env_varname` ) then
+        setenv $_spack_env_varname "$_spack_env_value"
     else
         # set varname to value if varname is set but empty
-        set var = `printenv $varname`
-        if ( "$var" == "" ) then
-            setenv $varname "$value"
+        set _spack_env_var = `printenv $_spack_env_varname`
+        if ( "$_spack_env_var" == "" ) then
+            setenv $_spack_env_varname "$_spack_env_value"
         else
-            setenv $varname "$var$sep$value"
+            setenv $_spack_env_varname "$_spack_env_var$_spack_env_sep$_spack_env_value"
         endif
     endif
     breaksw
 case _spack_env_prepend:
     # Check if varname is not set
-    if ( ! `eval echo '$?'$varname` ) then
-        setenv $varname "$value"
+    if ( ! `eval echo '$?'$_spack_env_varname` ) then
+        setenv $_spack_env_varname "$_spack_env_value"
     else
         # Check if varname is set but empty
-        set var = `printenv $varname`
-        if ( "$var" == "" ) then
-            setenv $varname "$value"
+        set _spack_env_var = `printenv $_spack_env_varname`
+        if ( "$_spack_env_var" == "" ) then
+            setenv $_spack_env_varname "$_spack_env_value"
         else
-            setenv $varname "$value$sep$var"
+            setenv $_spack_env_varname "$_spack_env_value$_spack_env_sep$_spack_env_var"
         endif
     endif
     breaksw
 case _spack_env_remove_value:
     # Check if varname is not set
-    if ( ! `eval echo '$?'$varname` ) then
-        set result = ""
+    if ( ! `eval echo '$?'$_spack_env_varname` ) then
+        set _spack_env_result = ""
     else
         # Check if varname is set but empty
-        set var = `printenv $varname`
-        if ( "$var" == "" ) then
-            set result = ""
+        set _spack_env_var = `printenv $_spack_env_varname`
+        if ( "$_spack_env_var" == "" ) then
+            set _spack_env_result = ""
         else
-            set var = $sep`printenv $varname`$sep
+            set _spack_env_var = $_spack_env_sep`printenv $_spack_env_varname`$_spack_env_sep
 
-            if ( "$sep" == "/") then
+            if ( "$_spack_env_sep" == "/") then
                 # add delimiter escape for sed if sep is a forward slash
-                set sep = "\/"
+                set _spack_env_sep = "\/"
             endif
 
-            set result = `echo $var | sed "s/$sep$value$sep/$sep/g" | rev | cut -c 2- | rev | cut -c 2-`
+            set _spack_env_result = `echo $_spack_env_var | sed "s/$_spack_env_sep$_spack_env_value$_spack_env_sep/$_spack_env_sep/g" | rev | cut -c 2- | rev | cut -c 2-`
         endif
     endif
 
-    setenv $varname "$result"
+    setenv $_spack_env_varname "$_spack_env_result"
     breaksw
 case _spack_env_remove_first:
-    if ( ! `eval echo '$?'$varname` ) then
-        set result = ""
+    if ( ! `eval echo '$?'$_spack_env_varname` ) then
+        set _spack_env_result = ""
     else
         # Check if varname is set but empty
-        set var = `printenv $varname`
-        if ( "$var" == "" ) then
-            set result = ""
+        set _spack_env_var = `printenv $_spack_env_varname`
+        if ( "$_spack_env_var" == "" ) then
+            set _spack_env_result = ""
         else
-            set var = $sep`printenv $varname`$sep
+            set _spack_env_var = $_spack_env_sep`printenv $_spack_env_varname`$_spack_env_sep
 
-            if ( "$sep" == "/") then
+            if ( "$_spack_env_sep" == "/") then
                 # add delimiter escape for sed if sep is a forward slash
-                set sep = "\/"
+                set _spack_env_sep = "\/"
             endif
 
-            set result = `echo $var | sed "s/$sep$value$sep/$sep/" | rev | cut -c 2- | rev | cut -c 2-`
+            set _spack_env_result = `echo $_spack_env_var | sed "s/$_spack_env_sep$_spack_env_value$_spack_env_sep/$_spack_env_sep/" | rev | cut -c 2- | rev | cut -c 2-`
         endif
     endif
 
-    setenv $varname "$result"
+    setenv $_spack_env_varname "$_spack_env_result"
     breaksw
 case _spack_env_remove_last:
-    if ( ! `eval echo '$?'$varname` ) then
-        set result = ""
+    if ( ! `eval echo '$?'$_spack_env_varname` ) then
+        set _spack_env_result = ""
     else
         # Check if varname is set but empty
-        set var = `printenv $varname`
-        if ( "$var" == "" ) then
-            set result = ""
+        set _spack_env_var = `printenv $_spack_env_varname`
+        if ( "$_spack_env_var" == "" ) then
+            set _spack_env_result = ""
         else
-            set var = $sep`printenv $varname`$sep
+            set _spack_env_var = $_spack_env_sep`printenv $_spack_env_varname`$_spack_env_sep
 
-            if ( "$sep" == "/") then
+            if ( "$_spack_env_sep" == "/") then
                 # add delimiter escape for sed if sep is a forward slash
-                set sep = "\/"
+                set _spack_env_sep = "\/"
             endif
 
-            set result = `echo $var | sed "s/\(.*\)$sep$value$sep/\1$sep/" | rev | cut -c 2- | rev | cut -c 2-`
+            set _spack_env_result = `echo $_spack_env_var | sed "s/\(.*\)$_spack_env_sep$_spack_env_value$_spack_env_sep/\1$_spack_env_sep/" | rev | cut -c 2- | rev | cut -c 2-`
         endif
     endif
 
-    setenv $varname "$result"
+    setenv $_spack_env_varname "$_spack_env_result"
     breaksw
 case _spack_env_prune_duplicates:
     # Only command that takes sep at position 3
-    set sep = $value
+    set _spack_env_sep = $_spack_env_value
 
     # This is heinous awk magic and I hate it...     for each field       print         if new       sep if not 1st field to print else ""
-    set result = `printenv $varname | awk -F"$sep" '{for(i=1; i<=NF; i++) printf "%s", (\\!seen[$i]++? (i==1?"":FS) $i: "")}'`
-    setenv $varname "$result"
+    set _spack_env_result = `printenv $_spack_env_varname | awk -F"$_spack_env_sep" '{for(i=1; i<=NF; i++) printf "%s", (\\!seen[$i]++? (i==1?"":FS) $i: "")}'`
+    setenv $_spack_env_varname "$_spack_env_result"
     breaksw
 endsw

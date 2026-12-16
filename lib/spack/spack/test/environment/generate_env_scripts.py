@@ -264,7 +264,9 @@ def test_custom_env_vars_in_activation_script(
     test_env = ev.read(env_name)
 
     set_my_setting = _get_shell_cmd_invocation(shell, "_spack_env_set", "MY_SETTING", "on")
-    set_my_other_var = _get_shell_cmd_invocation(shell, "_spack_env_set", "MY_OTHER_VAR", "test_value")
+    set_my_other_var = _get_shell_cmd_invocation(
+        shell, "_spack_env_set", "MY_OTHER_VAR", "test_value"
+    )
 
     assert set_my_setting in activate_output
     assert set_my_other_var in activate_output

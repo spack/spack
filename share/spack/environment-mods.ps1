@@ -2,13 +2,13 @@
 #
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 
-# _separator_exists sep
+# _spack_env_separator_exists sep
 #
 # False if separator argument was not supplied
-function _separator_exists {
-    param([string]$sep)
+function _spack_env_separator_exists {
+    param([string]$_spack_env_sep)
 
-    if ([string]::IsNullOrEmpty($sep)) {
+    if ([string]::IsNullOrEmpty($_spack_env_sep)) {
         Write-Host "Missing argument: separator"
         return $false
     }
@@ -19,10 +19,10 @@ function _separator_exists {
 #
 # Return whether the variable varname is unset or set to the empty string.
 function _spack_env_varname_is_empty {
-    param([string]$varname)
+    param([string]$_spack_env_varname)
 
-    $val = [Environment]::GetEnvironmentVariable($varname)
-    return [string]::IsNullOrEmpty($val)
+    $_spack_env_val = [Environment]::GetEnvironmentVariable($_spack_env_varname)
+    return [string]::IsNullOrEmpty($_spack_env_val)
 }
 
 # _spack_env_set varname value
@@ -30,20 +30,20 @@ function _spack_env_varname_is_empty {
 # Set the varname variable to value.
 function _spack_env_set {
     param(
-        [string]$varname,
-        [string]$value
+        [string]$_spack_env_varname,
+        [string]$_spack_env_value
     )
 
-    [Environment]::SetEnvironmentVariable($varname, $value)
+    [Environment]::SetEnvironmentVariable($_spack_env_varname, $_spack_env_value)
 }
 
 # _spack_env_unset varname
 #
 # Unset varname in the environment.
 function _spack_env_unset {
-    param([string]$varname)
+    param([string]$_spack_env_varname)
 
-    [Environment]::SetEnvironmentVariable($varname, $null)
+    [Environment]::SetEnvironmentVariable($_spack_env_varname, $null)
 }
 
 # _spack_env_append varname value sep
@@ -52,18 +52,18 @@ function _spack_env_unset {
 # The list in varname is separated by the sep character.
 function _spack_env_append {
     param(
-        [string]$varname,
-        [string]$value,
-        [string]$sep
+        [string]$_spack_env_varname,
+        [string]$_spack_env_value,
+        [string]$_spack_env_sep
     )
 
-    if (-not (_separator_exists $sep)) { return }
+    if (-not (_spack_env_separator_exists $_spack_env_sep)) { return }
 
-    if (_spack_env_varname_is_empty $varname) {
-        _spack_env_set $varname $value
+    if (_spack_env_varname_is_empty $_spack_env_varname) {
+        _spack_env_set $_spack_env_varname $_spack_env_value
     } else {
-        $current = [Environment]::GetEnvironmentVariable($varname)
-        _spack_env_set $varname "$current$sep$value"
+        $_spack_env_current = [Environment]::GetEnvironmentVariable($_spack_env_varname)
+        _spack_env_set $_spack_env_varname "$_spack_env_current$_spack_env_sep$_spack_env_value"
     }
 }
 
@@ -73,18 +73,18 @@ function _spack_env_append {
 # The list in varname is separated by the sep character.
 function _spack_env_prepend {
     param(
-        [string]$varname,
-        [string]$value,
-        [string]$sep
+        [string]$_spack_env_varname,
+        [string]$_spack_env_value,
+        [string]$_spack_env_sep
     )
 
-    if (-not (_separator_exists $sep)) { return }
+    if (-not (_spack_env_separator_exists $_spack_env_sep)) { return }
 
-    if (_spack_env_varname_is_empty $varname) {
-        _spack_env_set $varname $value
+    if (_spack_env_varname_is_empty $_spack_env_varname) {
+        _spack_env_set $_spack_env_varname $_spack_env_value
     } else {
-        $current = [Environment]::GetEnvironmentVariable($varname)
-        _spack_env_set $varname "$value$sep$current"
+        $_spack_env_current = [Environment]::GetEnvironmentVariable($_spack_env_varname)
+        _spack_env_set $_spack_env_varname "$_spack_env_value_spack_env_sep$_spack_env_current"
     }
 }
 
@@ -94,23 +94,23 @@ function _spack_env_prepend {
 # The list in varname is separated by the sep character.
 function _spack_env_remove_value {
     param(
-        [string]$varname,
-        [string]$value,
-        [string]$sep
+        [string]$_spack_env_varname,
+        [string]$_spack_env_value,
+        [string]$_spack_env_sep
     )
 
-    if (-not (_separator_exists $sep)) { return }
+    if (-not (_spack_env_separator_exists $_spack_env_sep)) { return }
 
-    $current = [Environment]::GetEnvironmentVariable($varname)
-    if ([string]::IsNullOrEmpty($current)) { return }
+    $_spack_env_current = [Environment]::GetEnvironmentVariable($_spack_env_varname)
+    if ([string]::IsNullOrEmpty($_spack_env_current)) { return }
 
-    $parts = $current.Split([string[]]$sep, [System.StringSplitOptions]::None)
+    $_spack_env_parts = $current.Split([string[]]$_spack_env_sep, [System.StringSplitOptions]::None)
     
     # -cne is used for case-sensitive strict inequality to match bash
-    $filtered = $parts | Where-Object { $_ -cne $value }
-    $new_value = $filtered -join $sep
+    $_spack_env_filtered = $parts | Where-Object { $_ -cne $_spack_env_value }
+    $_spack_env_new_value = $_spack_env_filtered -join $_spack_env_sep
 
-    _spack_env_set $varname $new_value
+    _spack_env_set $_spack_env_varname $_spack_env_new_value
 }
 
 # _spack_env_remove_first varname value sep
@@ -119,29 +119,29 @@ function _spack_env_remove_value {
 # The list in varname is separated by the sep character.
 function _spack_env_remove_first {
     param(
-        [string]$varname,
-        [string]$value,
-        [string]$sep
+        [string]$_spack_env_varname,
+        [string]$_spack_env_value,
+        [string]$_spack_env_sep
     )
 
-    if (-not (_separator_exists $sep)) { return }
+    if (-not (_spack_env_separator_exists $_spack_env_sep)) { return }
 
-    $current = [Environment]::GetEnvironmentVariable($varname)
-    if ([string]::IsNullOrEmpty($current)) { return }
+    $_spack_env_current = [Environment]::GetEnvironmentVariable($_spack_env_varname)
+    if ([string]::IsNullOrEmpty($_spack_env_current)) { return }
 
-    $parts = $current.Split([string[]]$sep, [System.StringSplitOptions]::None)
-    $done = $false
+    $_spack_env_parts = $current.Split([string[]]$_spack_env_sep, [System.StringSplitOptions]::None)
+    $_spack_env_done = $false
     
-    $filtered = foreach ($val in $parts) {
-        if ($val -cne $value -or $done) {
+    $_spack_env_filtered = foreach ($_spack_env_val in $_spack_env_parts) {
+        if ($_spack_env_val -cne $_spack_env_value -or $_spack_env_done) {
             $val
         } else {
-            $done = $true
+            $_spack_env_done = $true
         }
     }
 
-    $new_value = $filtered -join $sep
-    _spack_env_set $varname $new_value
+    $_spack_env_new_value = $_spack_env_filtered -join $_spack_env_sep
+    _spack_env_set $_spack_env_varname $_spack_env_new_value
 }
 
 # _spack_env_remove_last varname value sep
@@ -150,24 +150,24 @@ function _spack_env_remove_first {
 # The list in varname is separated by the sep character.
 function _spack_env_remove_last {
     param(
-        [string]$varname,
-        [string]$value,
-        [string]$sep
+        [string]$_spack_env_varname,
+        [string]$_spack_env_value,
+        [string]$_spack_env_sep
     )
 
-    if (-not (_separator_exists $sep)) { return }
+    if (-not (_spack_env_separator_exists $_spack_env_sep)) { return }
 
-    $current = [Environment]::GetEnvironmentVariable($varname)
-    if ([string]::IsNullOrEmpty($current)) { return }
+    $_spack_env_current = [Environment]::GetEnvironmentVariable($_spack_env_varname)
+    if ([string]::IsNullOrEmpty($_spack_env_current)) { return }
 
-    $parts = $current.Split([string[]]$sep, [System.StringSplitOptions]::None)
-    $lastIndex = [Array]::LastIndexOf($parts, $value)
+    $_spack_env_parts = $current.Split([string[]]$_spack_env_sep, [System.StringSplitOptions]::None)
+    $_spack_env_lastIndex = [Array]::LastIndexOf($_spack_env_parts, $_spack_env_value)
 
-    if ($lastIndex -ge 0) {
-        $list = [System.Collections.Generic.List[string]]::new([string[]]$parts)
-        $list.RemoveAt($lastIndex)
-        $new_value = $list -join $sep
-        _spack_env_set $varname $new_value
+    if ($_spack_env_lastIndex -ge 0) {
+        $_spack_env_list = [System.Collections.Generic.List[string]]::new([string[]]$_spack_env_parts)
+        $list.RemoveAt($_spack_env_lastIndex)
+        $_spack_env_new_value = $_spack_env_list -join $_spack_env_sep
+        _spack_env_set $_spack_env_varname $_spack_env_new_value
     }
 }
 
@@ -179,25 +179,25 @@ function _spack_env_remove_last {
 # The list in varname is separated by the sep character.
 function _spack_env_prune_duplicates {
     param(
-        [string]$varname,
-        [string]$sep
+        [string]$_spack_env_varname,
+        [string]$_spack_env_sep
     )
 
-    if (-not (_separator_exists $sep)) { return }
+    if (-not (_spack_env_separator_exists $_spack_env_sep)) { return }
 
-    $current = [Environment]::GetEnvironmentVariable($varname)
-    if ([string]::IsNullOrEmpty($current)) { return }
+    $_spack_env_current = [Environment]::GetEnvironmentVariable($_spack_env_varname)
+    if ([string]::IsNullOrEmpty($_spack_env_current)) { return }
 
-    $parts = $current.Split([string[]]$sep, [System.StringSplitOptions]::None)
+    $_spack_env_parts = $current.Split([string[]]$_spack_env_sep, [System.StringSplitOptions]::None)
     
-    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    $_spack_env_seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     
-    $filtered = foreach ($val in $parts) {
-        if ($seen.Add($val)) {
+    $_spack_env_filtered = foreach ($_spack_env_val in $_spack_env_parts) {
+        if ($_spack_env_seen.Add($_spack_env_val)) {
             $val
         }
     }
 
-    $new_value = $filtered -join $sep
-    _spack_env_set $varname $new_value
+    $_spack_env_new_value = $_spack_env_filtered -join $_spack_env_sep
+    _spack_env_set $_spack_env_varname $_spack_env_new_value
 }

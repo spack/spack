@@ -1025,7 +1025,6 @@ def test_env_deactivate_with_dir_flag(
             test_env.write()
             install("--fake")
 
-
     with fs.working_dir(str(env_dir)):
         deactivate_output = env("deactivate", f"--{shell}", "--fresh", "-d", ".")
 
