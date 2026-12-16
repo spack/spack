@@ -517,20 +517,6 @@ def env_deactivate_setup_parser(subparser):
         default=False,
         help="bypass the cached script and repo and generate environment modifications",
     )
-    subparser.add_argument(
-        "-d",
-        "--dir",
-        default=False,
-        action="store_true",
-        help="deactivate environment based on the directory supplied",
-    )
-    subparser.add_argument(
-        metavar="env",
-        dest="env_name",
-        nargs="?",
-        default=None,
-        help=("name or directory of the environment being deactivated"),
-    )
 
 
 def env_deactivate(args):
@@ -544,22 +530,11 @@ def env_deactivate(args):
     if args.env or args.no_env or args.env_dir:
         tty.die("Calling spack env deactivate with --env, --env-dir and --no-env is ambiguous")
 
-    if args.env_name:
-        if ev.exists(args.env_name) and not args.dir:
-            env_path = ev.root(args.env_name)
-        elif ev.is_env_dir(args.env_name):
-            env_path = os.path.abspath(args.env_name)
-        else:
-            tty.die("No such environment: '%s'" % args.env_name)
+    if active_environment() is None:
+        tty.die("No environment is currently active.")
 
-        current_env = ev.Environment(env_path)
-        view = ev.default_view_name if current_env.has_view(ev.default_view_name) else None
-    else:
-        if active_environment() is None:
-            tty.die("No environment is currently active.")
-
-        current_env = active_environment()
-        view = os.environ.get("SPACK_ENV_VIEW", None)
+    current_env = active_environment()
+    view = os.environ.get("SPACK_ENV_VIEW", None)
 
     if args.fresh:
         prefix_cmds, cmds = env_script.get_deactivate_commands(
@@ -590,11 +565,11 @@ def env_deactivate(args):
         )
 
     ev.deactivate()
-    if not args.env_name:
-        despacktivate_cmds = env_script.remove_despacktivate_and_prompt_cmds(
-            args.shell, use_cache=True
-        ).strip("\n")
-        env_cmds += f"{despacktivate_cmds}\n"
+
+    despacktivate_cmds = env_script.remove_despacktivate_and_prompt_cmds(
+        args.shell, use_cache=True
+    ).strip("\n")
+    env_cmds += f"{despacktivate_cmds}\n"
 
     if not prefix_env_cmds:
         prefix_env_cmds = env_script.get_deactivate_prefix_commands(

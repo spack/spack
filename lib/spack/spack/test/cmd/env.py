@@ -997,41 +997,6 @@ def test_env_activate_fresh_with_prompt_sets_despacktivate_and_prompt(
         assert "setenv prompt" in activate_output
 
 
-@pytest.mark.parametrize(
-    "shell,, unset_spack_env",
-    [
-        ("sh", "unset SPACK_ENV;"),
-        ("csh", "unsetenv SPACK_ENV;"),
-        ("fish", "set -e SPACK_ENV;"),
-        ("pwsh", "Set-Item -Path Env:SPACK_ENV"),
-        ("bat", 'set "SPACK_ENV="'),
-    ],
-)
-def test_env_deactivate_with_dir_flag(
-    shell, unset_spack_env, tmp_path: pathlib.Path, install_mockery, mock_fetch, monkeypatch
-):
-    """Test that 'spack env deactivate -d .' works without an active environment."""
-
-    env_dir = tmp_path / "test-env"
-    env_dir.mkdir()
-
-    with fs.working_dir(str(env_dir)):
-        env("create", "-d", ".")
-        test_env = ev.Environment(str(env_dir))
-
-        with test_env:
-            add("libelf")
-            test_env.concretize()
-            test_env.write()
-            install("--fake")
-
-    with fs.working_dir(str(env_dir)):
-        deactivate_output = env("deactivate", f"--{shell}", "--fresh", "-d", ".")
-
-    assert unset_spack_env in deactivate_output
-    assert "despacktivate" not in deactivate_output.lower()
-
-
 def test_add():
     e = ev.create("test")
     e.add("mpileaks")
