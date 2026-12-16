@@ -402,12 +402,12 @@ class ForbiddenBackend:
 
 
 class Lock:
-    """This is an implementation of a filesystem lock using Python's lockf.
+    """This is an implementation of a filesystem lock using Python's lockf, or ``LockFileEx`` on
+    Windows (see ``spack.util.lock_windows``).
 
     In Python, ``lockf`` actually calls ``fcntl``, so this should work with any filesystem
     implementation that supports locking through the fcntl calls. This includes distributed
-    filesystems like Lustre (when flock is enabled) and recent NFS versions. On Windows,
-    ``LockFileEx`` is used instead (see ``spack.util.lock_windows``).
+    filesystems like Lustre (when flock is enabled) and recent NFS versions.
 
     Note that this is for managing contention over resources *between* processes and not for
     managing contention between threads in a process: the functions of this object are not
@@ -541,9 +541,7 @@ class Lock:
         self._writes = 0
 
     def _lock(self, op: int, timeout: Optional[float] = None) -> Tuple[float, int]:
-        """This takes a lock using POSIX locks (``fcntl.lockf``).
-
-        The lock is implemented as a spin lock using a nonblocking call to ``lockf()``.
+        """Take the lock by polling the backend, which makes one nonblocking attempt per poll.
 
         If the lock times out, it raises a ``LockError``. If the lock is successfully acquired, the
         total wait time and the number of attempts is returned.
@@ -580,10 +578,10 @@ class Lock:
     def acquire_read(self, timeout: Optional[float] = None) -> bool:
         """Acquires a recursive, shared lock for reading.
 
-        Read and write locks can be acquired and released in arbitrary order, but the POSIX lock is
+        Read and write locks can be acquired and released in arbitrary order, but the OS lock is
         held until all local read and write locks are released.
 
-        Returns True if it is the first acquire and actually acquires the POSIX lock, False if it
+        Returns True if it is the first acquire and actually acquires the OS lock, False if it
         is a nested transaction.
         """
         timeout = timeout or self.default_timeout
@@ -604,10 +602,10 @@ class Lock:
     def acquire_write(self, timeout: Optional[float] = None) -> bool:
         """Acquires a recursive, exclusive lock for writing.
 
-        Read and write locks can be acquired and released in arbitrary order, but the POSIX lock
+        Read and write locks can be acquired and released in arbitrary order, but the OS lock
         is held until all local read and write locks are released.
 
-        Returns True if it is the first acquire and actually acquires the POSIX lock, False if it
+        Returns True if it is the first acquire and actually acquires the OS lock, False if it
         is a nested transaction.
         """
         timeout = timeout or self.default_timeout
@@ -632,8 +630,8 @@ class Lock:
 
     def _reaffirm_lock(self) -> None:
         """Fork-safety: always re-affirm the lock with one non-blocking attempt. In the same
-        process, re-locking an already-held byte range succeeds instantly (POSIX). In a forked
-        child that doesn't own the POSIX lock, the call fails immediately and we raise. Use WRITE
+        process, re-locking an already-held byte range succeeds instantly. In a forked
+        child that doesn't own the OS lock, the call fails immediately and we raise. Use WRITE
         if we hold an exclusive lock so we don't accidentally downgrade it."""
         if self._writes > 0:
             op = LockType.WRITE

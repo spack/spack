@@ -6,7 +6,7 @@
 
 Run with pytest::
 
-    pytest lib/spack/spack/test/util/lock.py
+    pytest lib/spack/spack/test/util/lock_backend.py
 
 You can use this to test whether your shared filesystem properly supports
 POSIX reader-writer locking with byte ranges through fcntl.

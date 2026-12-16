@@ -7,7 +7,8 @@
 import sys
 
 if sys.platform != "win32":
-    raise ImportError("spack.util.lock_windows is only available on Windows")
+    # Also lets mypy skip this module when run on other platforms.
+    raise ImportError("spack.util.lock_windows can only be imported on Windows")
 
 import ctypes
 import msvcrt
@@ -163,7 +164,7 @@ class WindowsBackend(FileBackend):
         assert held is not None and self._file_ref is not None, "cannot release an unheld lock"
         if held.refs == 1:
             self._unlock_range()
-            del _held_locks[(self._file_ref, self._start, self._length)]
+            del _held_locks[self._key()]
         elif self._writer and held.writers == 1:
             self._downgrade()
 
@@ -174,10 +175,14 @@ class WindowsBackend(FileBackend):
         self._writer = False
         self._close()
 
+    def _key(self) -> Tuple[OpenFile, int, int]:
+        """Key of this backend's range in ``_held_locks``."""
+        assert self._file_ref is not None
+        return self._file_ref, self._start, self._length
+
     def _acquire(self, write: bool) -> bool:
         """Join the lock this process holds on the range, or take a new one."""
-        assert self._file_ref is not None
-        key = (self._file_ref, self._start, self._length)
+        key = self._key()
         held = _held_locks.get(key)
         if held is None:
             if not self._lock_new(write):

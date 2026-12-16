@@ -263,7 +263,6 @@ def test_migrate_cleanup_old_reports_removal_failures(mock_spack_instance, monke
         locked.chmod(0o755)
 
 
-@pytest.mark.not_on_windows("Spack has no cross-process locks on Windows")
 def test_migrate_use_new_layout_holds_the_migration_lock(mock_spack_instance, monkeypatch):
     """The layout scope and marker are removed and re-created under the migration lock, so a
     command started meanwhile waits rather than finding no decision and making its own."""
@@ -283,15 +282,12 @@ def test_migrate_use_new_layout_holds_the_migration_lock(mock_spack_instance, mo
             [
                 sys.executable,
                 "-c",
-                "import sys, fcntl\n"
-                "try:\n"
-                "    fcntl.lockf(open(sys.argv[1], 'r+'), fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
-                "    print('free')\n"
-                "except FileNotFoundError:\n"
-                "    print('free')\n"
-                "except OSError:\n"
-                "    print('held')\n",
+                "import sys\n"
+                "sys.path.insert(0, sys.argv[2])\n"
+                "from spack.util.lock import Lock\n"
+                "print('free' if Lock(sys.argv[1]).try_acquire_write() else 'held')\n",
                 lock_path,
+                os.path.dirname(os.path.dirname(spack.paths.__file__)),
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

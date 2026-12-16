@@ -11,6 +11,8 @@ file, opened with ``os.open``, stands in for another process.
 import ctypes
 import os
 import pathlib
+import pickle
+import stat
 from contextlib import contextmanager
 
 import pytest
@@ -40,22 +42,8 @@ def gate(start, length):
     return lkw.GATE_OFFSET + start, length
 
 
-def test_lock_conflict(lock_path, monkeypatch):
-    """ERROR_LOCK_VIOLATION means another handle holds the lock: the attempt fails, and the file
-    is closed."""
-
-    def lock_file_ex(*args):
-        ctypes.set_last_error(33)
-        return 0
-
-    lock = lk.Lock(lock_path)
-    monkeypatch.setattr(lkw._kernel32, "LockFileEx", lock_file_ex)
-    assert not lock.try_acquire_read()
-    assert lock.backend._file_ref is None
-
-
 def test_lock_error(lock_path, monkeypatch):
-    """Any other LockFileEx failure is an error, and the file is closed."""
+    """A LockFileEx failure other than a conflicting lock is an error, and the file is closed."""
 
     def lock_file_ex(*args):
         ctypes.set_last_error(5)  # ERROR_ACCESS_DENIED
@@ -63,9 +51,10 @@ def test_lock_error(lock_path, monkeypatch):
 
     lock = lk.Lock(lock_path)
     monkeypatch.setattr(lkw._kernel32, "LockFileEx", lock_file_ex)
-    with pytest.raises(OSError):
+    with pytest.raises(OSError) as exc_info:
         lock.try_acquire_read()
-    assert lock.backend._file_ref is None
+    assert exc_info.value.winerror == 5
+    os.unlink(lock_path)
 
 
 def test_lock_range():
@@ -98,6 +87,16 @@ def test_file_is_closed_unless_locked(lock_path):
 
     with lk.WriteTransaction(lock):
         pass
+    os.unlink(lock_path)
+
+
+def test_file_is_closed_after_write_lock_on_read_only_file(lock_path):
+    pathlib.Path(lock_path).touch()
+    os.chmod(lock_path, stat.S_IREAD)
+    lock = lk.Lock(lock_path)
+    with pytest.raises(lk.LockROFileError):
+        lock.try_acquire_write()
+    os.chmod(lock_path, stat.S_IWRITE)
     os.unlink(lock_path)
 
 
@@ -188,6 +187,24 @@ def test_locks_in_one_process_share_a_range(lock_path):
         lkw._unlock_file(fd, *WHOLE)
 
 
+def test_write_lock_upgrades_read_lock_of_other_lock(lock_path):
+    """A write lock on a range that another lock in this process is reading must exclude other
+    processes."""
+    reader = lk.Lock(lock_path)
+    writer = lk.Lock(lock_path)
+    reader.acquire_read()
+
+    with other_process(lock_path) as fd:
+        assert lkw._lock_file(fd, False, *WHOLE)
+        assert not writer.try_acquire_write()
+        lkw._unlock_file(fd, *WHOLE)
+
+        assert writer.try_acquire_write()
+        assert not lkw._lock_file(fd, False, *WHOLE)
+        writer.release_write()
+    reader.release_read()
+
+
 def test_shared_range_stays_exclusive_until_last_writer(lock_path):
     a = lk.Lock(lock_path)
     b = lk.Lock(lock_path)
@@ -205,14 +222,30 @@ def test_shared_range_stays_exclusive_until_last_writer(lock_path):
     b.release_read()
 
 
-def test_locks_on_other_ranges_are_separate(lock_path):
-    whole = lk.Lock(lock_path)
-    byte = lk.Lock(lock_path, start=5, length=1)
-    whole.acquire_read()
-    byte.acquire_read()
-    assert whole.backend._held is not byte.backend._held
-    whole.release_read()
-    byte.release_read()
+def test_releasing_a_range_keeps_other_ranges_locked(lock_path):
+    a = lk.Lock(lock_path, start=5, length=1)
+    b = lk.Lock(lock_path, start=6, length=1)
+    a.acquire_write()
+    b.acquire_write()
+    a.release_write()
+
+    with other_process(lock_path) as fd:
+        assert lkw._lock_file(fd, True, 5, 1)
+        assert not lkw._lock_file(fd, True, 6, 1)
+    b.release_write()
+
+
+def test_pickled_lock_is_not_held(lock_path):
+    """Using a copy of a held lock, e.g. one sent to a build process, leaves the original held."""
+    lock = lk.Lock(lock_path)
+    lock.acquire_read()
+    copy = pickle.loads(pickle.dumps(lock))
+    copy.acquire_read()
+    copy.release_read()
+
+    with other_process(lock_path) as fd:
+        assert not lkw._lock_file(fd, True, *WHOLE)
+    lock.release_read()
 
 
 def test_closed_files_lose_their_locks(lock_path):
