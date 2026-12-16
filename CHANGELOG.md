@@ -1,3 +1,43 @@
+# v1.2.3 (2026-12-16)
+
+## Bug fixes
+
+* Environments:
+  * Record namespaces of abstract roots when concretizing, so namespaced specs are not re-concretized every time (#52896)
+  * `spack env list`: don't descend into directories inside environments (#52933)
+  * Fix a stale `concretizer:unify` hint in an error message (#52639)
+* Externals:
+  * Complete external specs with variant values that the external's version allows (#52988)
+  * Cut detected prefixes at the last `bin` or `lib` directory, so an executable in `/home/user/bin/gcc/bin` gets the prefix `/home/user/bin/gcc` rather than `/home/user` (#52282)
+* Shell environment and modules:
+  * `spack load` adds the `bin` directory to `PATH` only once (#53398)
+  * Quote the file and its arguments when sourcing files into an environment (#52829)
+  * Allow loading a module that is already loaded (#52752)
+  * Suppress output from sourcing the module system's init file (#52740)
+* SBOMs:
+  * Make `spdxElementId` and checksums compliant with SPDX 2.3 (#53181)
+  * Don't call `url_for_version()` for versions resolved from git (#52902)
+* Mirrors:
+  * Fix expansion of variables in mirror URLs (#53467)
+  * Report an unset `access_token_variable` instead of crashing (#53035)
+* Fix escaping of config values in solver input, which broke e.g. `-c concretizer:duplicates:max_dupes:cmake:2` (#52898)
+* Bootstrap:
+  * Verify the sha256 of downloaded binaries (#53232)
+  * Install only the clingo binary matching the Python interpreter (#52922)
+* `spack audit`: fail when a configured repository cannot be constructed, instead of auditing nothing and passing (#53099)
+* `spack buildcache push`: show key fingerprints when several signing keys are available (#52884)
+* `spack log-parse`: fix reading a log from stdin (#52809)
+* Fix loading extension commands whose names end in `p` or `y` (#53483)
+* Reject empty version ranges such as `2:1` and `1.21:1.20` (#53201)
+* `spack test run`: find specs installed in upstream databases (#53204)
+* `spack clean --python-cache`: skip symlinked `__pycache__` directories, so environment views are left alone (#53258)
+
+## Enhancements
+
+* `spack audit`: add `--skip` to skip a single check; `spack audit list` shows the check IDs (#53480)
+* Update vendored archspec to v0.2.9, which adds Intel Alder Lake and Arrow Lake, AMD Zen 6, Neoverse V3 and Apple M5, among others (#52855, #52919, #53261, #53402, #53433)
+
+
 # v1.2.2 (2026-07-20)
 
 ## Bug fixes
