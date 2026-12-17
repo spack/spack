@@ -7,10 +7,15 @@
 #: Language virtuals wrapped by the compiler wrapper (same ones for which a flag exists)
 COMPILER_WRAPPER_LANGUAGES = ("c", "cxx", "fortran", "hip-lang")
 
+#: Some parts of the code base (like modules) only work with
+#: a more-traditional view of what a language is. Also useful
+#: when inferring language dependencies for some ad-hoc constructions
+#: of older Spec versions that would not use newer languages.
 LEGACY_COMPILER_WRAPPER_LANGUAGES = ("c", "cxx", "fortran")
 
 #: The attributes for accessing the underlying C, C++, and Fortran compilers on
-#: a compiler package
+#: a compiler package (the compiler attribute associated with
+#: ``LEGACY_COMPILER_WRAPPER_LANGUAGES``)
 LEGACY_COMPILER_WRAPPER_ATTRIBUTES = ["cc", "cxx", "fortran"]
 
 
