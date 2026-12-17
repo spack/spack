@@ -13,10 +13,12 @@ LEGACY_COMPILER_WRAPPER_LANGUAGES = ("c", "cxx", "fortran")
 #: a compiler package
 LEGACY_COMPILER_WRAPPER_ATTRIBUTES = ["cc", "cxx", "fortran"]
 
+
 class WrapperAttributes:
     def __init__(self, lang, compiler_attr):
         self.lang = lang
         self.compiler_attr = compiler_attr
+
 
 #: For env variables that are broadly understood outside of Spack as referring
 #: to compilers (e.g. Autotools), the language virtual and compiler package
