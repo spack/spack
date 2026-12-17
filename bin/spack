@@ -49,6 +49,6 @@ from spack.main import main  # noqa: E402
 # Once we've set up the system path, run the spack main method
 if __name__ == "__main__":
     # Skip the costly garbage collection of all objects at interpreter shutdown
-    if hasattr(gc, "freeze"):  # Python 3.7+
-        atexit.register(gc.freeze)
+    if sys.version_info >= (3, 7):
+        atexit.register(gc.freeze)  # novermin
     sys.exit(main())
