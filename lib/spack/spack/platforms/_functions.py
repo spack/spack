@@ -16,7 +16,7 @@ platforms = [Darwin, Linux, Windows, FreeBSD, Test]
 @spack.util.lang.memoized
 def _host():
     """Detect and return the platform for this machine or None if detection fails."""
-    for platform_cls in sorted(platforms, key=lambda plt: plt.priority):
+    for platform_cls in sorted(platforms, key=lambda plt: plt.priority):  # ty: ignore[no-matching-overload]
         if platform_cls.detect():
             return platform_cls()
     assert False, "No platform detected. Spack cannot run without a platform."
@@ -37,7 +37,7 @@ def cls_by_name(name):
     Args:
         name (str): name of the platform
     """
-    for platform_cls in sorted(platforms, key=lambda plt: plt.priority):
+    for platform_cls in sorted(platforms, key=lambda plt: plt.priority):  # ty: ignore[no-matching-overload]
         if name.replace("_", "").lower() == platform_cls.__name__.lower():
             return platform_cls
     return None

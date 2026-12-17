@@ -7,7 +7,7 @@ be used to iterate over tokens in a string."""
 
 import enum
 import re
-from typing import Generator, Mapping, Match, Optional, Type
+from typing import Any, Generator, List, Mapping, Match, Optional, Type
 
 from spack.util.lang import PatternStr
 
@@ -44,7 +44,7 @@ class Token:
         return str(self)
 
     def __str__(self):
-        parts = [self.kind, self.value]
+        parts: List[Any] = [self.kind, self.value]
         if self.subvalues:
             parts += [self.subvalues]
         return f"({', '.join(f'`{p}`' for p in parts)})"
@@ -115,7 +115,7 @@ class Tokenizer:
         if not text:
             return
 
-        scanner = self.regex.scanner(text)  # type: ignore[attr-defined]
+        scanner = self.regex.scanner(text)  # ty: ignore[unresolved-attribute]
         m: Optional[Match] = None
         for m in iter(scanner.match, None):
             # The following two assertions are to help mypy

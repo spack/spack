@@ -180,7 +180,7 @@ def _reset(args):
             continue
 
         # If we are outside of an env scope delete the bootstrap.yaml file
-        bootstrap_yaml = os.path.join(scope.path, "bootstrap.yaml")
+        bootstrap_yaml = os.path.join(scope.path, "bootstrap.yaml")  # ty: ignore[unresolved-attribute]
         backup_file = bootstrap_yaml + ".bkp"
         if os.path.exists(bootstrap_yaml):
             shutil.move(bootstrap_yaml, backup_file)

@@ -159,7 +159,7 @@ class ChildInfo:
         self.control_w_conn.close()
         self.proc.join()
         if hasattr(self.proc, "close"):  # No known equivalent in Python 3.6
-            self.proc.close()
+            self.proc.close()  # ty: ignore[call-non-callable]
         return self.exit_code
 
 

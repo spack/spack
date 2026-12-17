@@ -105,9 +105,9 @@ def compare_specs(a, b, to_string=False, color=None, ignore_packages=None):
     }
 
     # We want to present them to the user as simple key: values
-    intersect = sorted(a_facts.intersection(b_facts))
-    spec1_not_spec2 = sorted(a_facts.difference(b_facts))
-    spec2_not_spec1 = sorted(b_facts.difference(a_facts))
+    intersect = sorted(a_facts.intersection(b_facts))  # ty: ignore[invalid-argument-type]
+    spec1_not_spec2 = sorted(a_facts.difference(b_facts))  # ty: ignore[invalid-argument-type]
+    spec2_not_spec1 = sorted(b_facts.difference(a_facts))  # ty: ignore[invalid-argument-type]
 
     # Format the spec names to be colored
     fmt = "{name}{@version}{/hash}"

@@ -158,7 +158,7 @@ def loads(module_type, specs, args, out=None):
                 [
                     item
                     for item in spec.traverse(order="post", cover="nodes")
-                    if not (item in seen or seen_add(item))
+                    if not (item in seen or seen_add(item))  # ty: ignore[redundant-condition]
                 ]
             )
 

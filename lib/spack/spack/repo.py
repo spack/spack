@@ -524,6 +524,8 @@ class Indexer(metaclass=abc.ABCMeta):
 class TagIndexer(Indexer):
     """Lifecycle methods for a TagIndex on a Repo."""
 
+    index: spack.tag.TagIndex
+
     def _create(self) -> spack.tag.TagIndex:
         return spack.tag.TagIndex()
 
@@ -539,6 +541,8 @@ class TagIndexer(Indexer):
 
 class ProviderIndexer(Indexer):
     """Lifecycle methods for virtual package providers."""
+
+    index: "spack.provider_index.ProviderIndex"
 
     def _create(self) -> "spack.provider_index.ProviderIndex":
         return spack.provider_index.ProviderIndex(repository=self.repository)
@@ -562,10 +566,12 @@ class ProviderIndexer(Indexer):
 class PatchIndexer(Indexer):
     """Lifecycle methods for patch cache."""
 
+    index: spack.patch.PatchCache
+
     def _create(self) -> spack.patch.PatchCache:
         return spack.patch.PatchCache(repository=self.repository)
 
-    def needs_update(self):
+    def needs_update(self):  # ty: ignore[invalid-method-override]
         # TODO: patches can change under a package and we should handle
         # TODO: it, but we currently punt. This should be refactored to
         # TODO: check whether patches changed each time a package loads,

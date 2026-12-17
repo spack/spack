@@ -933,6 +933,8 @@ def reproduce_ci_job(url, work_dir, autostart, gpg_url, runtime, use_local_head)
     if pipeline_yaml:
         tty.debug(f"\n{yf} is likely your pipeline file")
 
+    if pipeline_yaml is None:
+        tty.die(f"Could not find the generated pipeline file in {work_dir}")
     relative_concrete_env_dir = pipeline_yaml["variables"]["SPACK_CONCRETE_ENV_DIR"]
     tty.debug(f"Relative environment path used by cloud job: {relative_concrete_env_dir}")
 
@@ -987,6 +989,8 @@ def reproduce_ci_job(url, work_dir, autostart, gpg_url, runtime, use_local_head)
 
     job_image = None
     setup_result = False
+    if job_yaml is None:
+        tty.die(f"Could not find the job {job_name} in the generated pipeline file")
     if "image" in job_yaml:
         job_image_elt = job_yaml["image"]
         if "name" in job_image_elt:
