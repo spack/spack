@@ -1506,7 +1506,7 @@ class ForwardQueryToPackage:
         callbacks_chain.append(lambda: getattr(pkg, self.attribute_name))
         # Final resort : default callback
         if self.default is not None:
-            _default = self.default  # make mypy happy
+            _default = self.default  # narrowing does not carry into the lambda
             callbacks_chain.append(lambda: _default(instance))
 
         # Trigger the callbacks in order, the first one producing a
@@ -2156,7 +2156,7 @@ class Spec:
                 raise ValueError(f"invalid value {value!r} for {name}")
 
         if name == "arch" or name == "architecture":
-            assert isinstance(value, str)  # checked above, for mypy
+            assert isinstance(value, str)  # checked above, for type checkers
             parts = tuple(value.split("-"))
             plat, os, tgt = parts if len(parts) == 3 else (None, None, value)
             self._set_architecture(platform=plat, os=os, target=tgt)
@@ -2167,7 +2167,7 @@ class Spec:
         elif name == "target":
             self._set_architecture(target=value)
         elif name == "namespace":
-            assert isinstance(value, str)  # checked above, for mypy
+            assert isinstance(value, str)  # checked above, for type checkers
             self.namespace = value
         elif name in _valid_compiler_flags:
             assert self.compiler_flags is not None

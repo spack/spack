@@ -118,7 +118,7 @@ class Tokenizer:
         scanner = self.regex.scanner(text)  # ty: ignore[unresolved-attribute]
         m: Optional[Match] = None
         for m in iter(scanner.match, None):
-            # The following two assertions are to help mypy
+            # The following two assertions are to help type checkers
             msg = (
                 "unexpected value encountered during parsing. Please submit a bug report "
                 "at https://github.com/spack/spack/issues/new/choose"

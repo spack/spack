@@ -211,7 +211,7 @@ def print_configuration(args, *, blame: bool) -> None:
         env = active_environment()
         if env is None:
             args.subparser.error("the argument --group requires an active environment")
-            return  # parser.error exits, but help mypy understand this is unreachable
+            return  # parser.error exits, but type checkers cannot see it through args
         try:
             with env.config_override_for_group(group=group):
                 _print_configuration_helper(args, blame=blame)

@@ -211,7 +211,6 @@ def parse_program_headers(f: BinaryIO, elf: ElfFile) -> None:
     ProgramHeader = ProgramHeader64 if elf.is_64_bit else ProgramHeader32
 
     for i in range(ph_num):
-        # mypy currently does not understand the union of two named tuples with equal fields
         ph = ProgramHeader(*unpack_from(ph_fmt, data, i * ph_size))
 
         # Skip segments of size 0; we don't distinguish between missing segment and

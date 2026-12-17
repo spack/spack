@@ -7,7 +7,7 @@
 import sys
 
 if sys.platform != "win32":
-    # Also lets mypy skip this module when run on other platforms.
+    # Also lets type checkers skip this module when checking for other platforms.
     raise ImportError("spack.installer.windows can only be imported on Windows")
 
 import ctypes
