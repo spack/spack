@@ -41,4 +41,6 @@ def remove(parser, args):
                 was_removed = env.remove(spec, args.list_name, force=args.force)
                 if was_removed:
                     tty.msg(f"{spec} has been removed from {env.manifest}")
+                else:
+                    tty.msg(f"{spec} not found in {env.manifest}")
         env.write()
