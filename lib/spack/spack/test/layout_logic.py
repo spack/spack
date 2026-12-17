@@ -1272,6 +1272,7 @@ def test_env_migration_drops_old_layout_view_links(tmp_path, nested):
         env.mkdir(parents=True)
         (env / "spack.yaml").write_text("spack:\n  specs: [zlib]\n", encoding="utf-8")
         if link_name:
+            assert target is not None
             relative_target = pathlib.Path(*target)
             target_path = env / relative_target
             if make_target:

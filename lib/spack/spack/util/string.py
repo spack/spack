@@ -5,10 +5,10 @@
 standard library
 """
 
-from typing import List, Optional, Sequence
+from typing import Iterable, List, Optional
 
 
-def comma_list(sequence: Sequence[str], article: str = "") -> str:
+def comma_list(sequence: Iterable[str], article: str = "") -> str:
     if type(sequence) is not list:
         sequence = list(sequence)
 
@@ -27,7 +27,7 @@ def comma_list(sequence: Sequence[str], article: str = "") -> str:
     return out
 
 
-def comma_or(sequence: Sequence[str]) -> str:
+def comma_or(sequence: Iterable[str]) -> str:
     """Return a string with all the elements of the input joined by comma, but the last
     one (which is joined by ``"or"``).
     """
@@ -55,7 +55,7 @@ def ordinal(number: int) -> str:
     return f"{number}{suffix}"
 
 
-def quote(sequence: List[str], q: str = "'") -> List[str]:
+def quote(sequence: Iterable[str], q: str = "'") -> List[str]:
     """Quotes each item in the input list with the quote character passed as second argument."""
     return [f"{q}{e}{q}" for e in sequence]
 

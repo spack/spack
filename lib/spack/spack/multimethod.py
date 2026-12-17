@@ -83,6 +83,8 @@ class SpecMultiMethod:
     See the docs for decorators below for more details.
     """
 
+    __name__: str
+
     def __init__(self, default=None):
         self.method_list = []
         self.default = default

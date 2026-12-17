@@ -14,7 +14,6 @@ import spack.package_base
 import spack.spec
 import spack.stage
 import spack.util.filesystem as fs
-import spack.util.git
 from spack.config import Configuration
 from spack.error import SpackError
 from spack.fetch_strategy import URLFetchStrategy
@@ -273,14 +272,14 @@ class TestDevelop:
             assert spec.satisfies("dev_path=%s" % abspath)
 
 
-def _git_commit_list(git_repo_dir):
-    git = spack.util.git.git()
+def _git_commit_list(git, git_repo_dir):
     with fs.working_dir(git_repo_dir):
         output = git("log", "--pretty=format:%h", "-n", "20", output=str)
     return output.strip().split()
 
 
 def test_develop_full_git_repo(
+    git,
     mutable_mock_env_path,
     mock_git_version_info,
     install_mockery,
@@ -297,7 +296,7 @@ def test_develop_full_git_repo(
     spec = spack.concretize.concretize_one("git-test-commit@1.2")
     try:
         spec.package.do_stage()
-        commits = _git_commit_list(spec.package.stage[0].source_path)
+        commits = _git_commit_list(git, spec.package.stage[0].source_path)
         # Outside of "spack develop" Spack will only pull exactly the commit it
         # needs, with no additional history
         assert len(commits) == 1
@@ -318,7 +317,7 @@ def test_develop_full_git_repo(
 
         spec = e.all_specs()[0]
         develop_dir = spec.variants["dev_path"].value
-        commits = _git_commit_list(develop_dir)
+        commits = _git_commit_list(git, develop_dir)
         assert len(commits) > 1
 
 

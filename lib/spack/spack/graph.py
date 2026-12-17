@@ -40,7 +40,7 @@ kind of like the graph git shows with ``git log --graph``, e.g.
 
 import enum
 import sys
-from typing import List, Optional, Set, TextIO, Tuple
+from typing import Dict, List, Optional, Set, TextIO, Tuple
 
 import spack.context
 import spack.deptypes as dt
@@ -89,12 +89,12 @@ class AsciiGraph:
         self.colors = "rgbmcyRGBMCY"
 
         # Internal vars are used in the graph() function and are initialized there
-        self._name_to_color = None  # Node name to color
-        self._out = None  # Output stream
-        self._frontier = None  # frontier
-        self._prev_state = None  # State of previous line
-        self._prev_index = None  # Index of expansion point of prev line
-        self._pos = None
+        self._name_to_color: Dict[str, str]  # Node name to color
+        self._out: spack.util.tty.color.ColorStream  # Output stream
+        self._frontier: List[List[str]]  # frontier
+        self._prev_state: Optional[_GraphLineState] = None  # State of previous line
+        self._prev_index: Optional[int] = None  # Index of expansion point of prev line
+        self._pos: int
 
     def _indent(self):
         self._out.write(self.indent * " ")
@@ -108,7 +108,7 @@ class AsciiGraph:
         edge = f"@{self._name_to_color[name]}{{{string}}}"
         self._out.write(edge)
 
-    def _connect_deps(self, i, deps, label=None):
+    def _connect_deps(self, i, deps, label=""):
         """Connect dependencies to existing edges in the frontier.
 
         ``deps`` are to be inserted at position i in the
@@ -174,7 +174,7 @@ class AsciiGraph:
             self._out.write(f"{str(label) if label else '':<20}")
             self._out.write(f"{self._frontier}")
 
-    def _back_edge_line(self, prev_ends, end, start, collapse, label=None):
+    def _back_edge_line(self, prev_ends, end, start, collapse, label=""):
         """Write part of a backwards edge in the graph.
 
         Writes single- or multi-line backward edges in an ascii graph.

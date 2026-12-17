@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 
-import collections
 import os
 from pathlib import Path
 
@@ -10,10 +9,11 @@ import pytest
 
 import spack.cmd.blame
 import spack.paths
+import spack.util.lock
 import spack.util.spack_json as sjson
 from spack.cmd.blame import ensure_full_history, git_prefix, package_repo_root
 from spack.main import SpackCommand, SpackCommandError
-from spack.repo import RepoDescriptors
+from spack.repo import LocalRepoDescriptor, RemoteRepoDescriptor, RepoDescriptors
 from spack.util.executable import ProcessError
 from spack.util.filesystem import mkdirp, working_dir
 
@@ -114,14 +114,13 @@ def test_blame_by_git(mock_packages):
 def test_repo_root_local_descriptor(mock_git_version_info, monkeypatch):
     """Sanity check blame's package repository root using a local repo descriptor."""
 
-    # create a mock descriptor for the mock local repository
-    MockLocalDescriptor = collections.namedtuple("MockLocalDescriptor", ["path"])
+    # create a descriptor for the mock local repository
     repo_path, filename, _ = mock_git_version_info
     git_repo_path = Path(repo_path)
     spack_repo_path = git_repo_path / "spack_repo"
     spack_repo_path.mkdir()
 
-    repo_descriptor = MockLocalDescriptor(spack_repo_path)
+    repo_descriptor = LocalRepoDescriptor("mock", str(spack_repo_path))
 
     def _from_config(*args, **kwargs):
         return {"mock": repo_descriptor}
@@ -142,15 +141,23 @@ def test_repo_root_local_descriptor(mock_git_version_info, monkeypatch):
     assert prefix == git_repo_path
 
 
-def test_repo_root_remote_descriptor(mock_git_version_info, monkeypatch):
+def test_repo_root_remote_descriptor(mock_git_version_info, monkeypatch, tmp_path: Path):
     """Sanity check blame's package repository root using a remote repo descriptor."""
 
-    # create a mock descriptor for the mock local repository
-    MockRemoteDescriptor = collections.namedtuple("MockRemoteDescriptor", ["destination"])
+    # create a descriptor for the mock remote repository
     repo_path, filename, _ = mock_git_version_info
     git_repo_path = Path(repo_path)
 
-    repo_descriptor = MockRemoteDescriptor(git_repo_path)
+    repo_descriptor = RemoteRepoDescriptor(
+        name="mock",
+        repository="https://example.com/mock.git",
+        branch=None,
+        commit=None,
+        tag=None,
+        destination=str(git_repo_path),
+        relative_paths=None,
+        lock=spack.util.lock.Lock(str(tmp_path / "repo.lock"), enable=False),
+    )
 
     def _from_config(*args, **kwargs):
         return {"mock": repo_descriptor}

@@ -148,11 +148,11 @@ def format_deptype(depflag: int) -> str:
 
 
 class DependencyFormatter(Formatter):
-    def format_name(self, dep: spack.dependency.Dependency) -> str:
-        return dep.spec.clong_spec
+    def format_name(self, element: spack.dependency.Dependency) -> str:
+        return element.spec.clong_spec
 
-    def format_values(self, dep: spack.dependency.Dependency) -> str:
-        return str(format_deptype(dep.depflag))
+    def format_values(self, element: spack.dependency.Dependency) -> str:
+        return str(format_deptype(element.depflag))
 
 
 def count_bool_variant_conditions(
@@ -480,7 +480,7 @@ def print_by_name(
         if spec:
             return (spec != spack.spec.Spec(spec.name), spec)
         else:
-            return getattr(definition, "name", None)  # type: ignore[return-value]
+            return getattr(definition, "name", "")
 
     for subkey in spack.package_base._subkeys(when_indexed_dictionary):
         for when, definition in sorted(
@@ -525,16 +525,16 @@ def print_definitions(
 
 
 class VariantFormatter(Formatter):
-    def format_name(self, variant: spack.variant.Variant) -> str:
+    def format_name(self, element: spack.variant.Variant) -> str:
         return color.colorize(
-            f"@c{{{variant.name}}} @C{{[{_fmt_variant_value(variant.default)}]}}"
+            f"@c{{{element.name}}} @C{{[{_fmt_variant_value(element.default)}]}}"
         )
 
-    def format_values(self, variant: spack.variant.Variant) -> str:
+    def format_values(self, element: spack.variant.Variant) -> str:
         values = (
-            [variant.values]
-            if not isinstance(variant.values, (tuple, list, spack.variant.DisjointSetsOfValues))
-            else variant.values
+            [element.values]
+            if not isinstance(element.values, (tuple, list, spack.variant.DisjointSetsOfValues))
+            else element.values
         )
 
         # put 'none' first, sort the rest by value
@@ -542,8 +542,8 @@ class VariantFormatter(Formatter):
 
         return color.colorize(f"@c{{{', '.join(_fmt_variant_value(v) for v in sorted_values)}}}")
 
-    def format_description(self, variant: spack.variant.Variant) -> str:
-        return variant.description
+    def format_description(self, element: spack.variant.Variant) -> str:
+        return element.description
 
 
 def print_variants(pkg: PackageBase, args: Namespace) -> None:

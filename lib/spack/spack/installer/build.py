@@ -158,8 +158,9 @@ class ChildInfo:
         self.state_r_conn.close()
         self.control_w_conn.close()
         self.proc.join()
-        if hasattr(self.proc, "close"):  # No known equivalent in Python 3.6
-            self.proc.close()
+        close_proc = getattr(self.proc, "close", None)  # No known equivalent in Python 3.6
+        if close_proc is not None:
+            close_proc()
         return self.exit_code
 
 

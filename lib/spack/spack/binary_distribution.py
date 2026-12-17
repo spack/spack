@@ -31,8 +31,8 @@ from typing import (
     Callable,
     Container,
     Dict,
+    Generator,
     Iterable,
-    Iterator,
     List,
     Mapping,
     NamedTuple,
@@ -602,7 +602,9 @@ class BinaryIndexCache:
         return True
 
     @contextlib.contextmanager
-    def read_index(self, mirror_metadata: MirrorMetadata) -> Iterator[Optional[IO[str]]]:
+    def read_index(
+        self, mirror_metadata: MirrorMetadata
+    ) -> Generator[Optional[IO[str]], None, None]:
         self._init_local_index_cache()
         cache_entry = self._local_index_cache.get(str(mirror_metadata), {})
         try:
@@ -1160,7 +1162,7 @@ def _exists_in_buildcache(
 
 
 def prefixes_to_relocate(spec):
-    prefixes = [s.prefix for s in specs_to_relocate(spec)]
+    prefixes: List[str] = [s.prefix for s in specs_to_relocate(spec)]
     prefixes.append(spack.hooks.sbang.sbang_install_path())
     prefixes.append(str(spack.store.STORE.layout.root))
     return prefixes
@@ -3017,7 +3019,7 @@ class EtagIndexHandlerV2(IndexHandler):
         try:
             response = self.urlopen(urllib.request.Request(url, headers=headers))
         except urllib.error.HTTPError as e:
-            if e.getcode() == 304:
+            if e.code == 304:
                 # Not modified; that means fresh.
                 return FetchIndexResult(etag=None, hash=None, data=None, fresh=True)
             raise FetchIndexError(f"Could not fetch index {url}", e) from e
@@ -3184,7 +3186,7 @@ class EtagIndexHandler(IndexHandler):
         try:
             response = self.urlopen(urllib.request.Request(manifest_url, headers=headers))
         except urllib.error.HTTPError as e:
-            if e.getcode() == 304:
+            if e.code == 304:
                 # The remote manifest has not been modified, i.e. the index we
                 # already have is the freshest there is.
                 return FetchIndexResult(etag=None, hash=None, data=None, fresh=True)

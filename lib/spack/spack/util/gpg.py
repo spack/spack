@@ -211,7 +211,7 @@ class GpgKeyAlgorithm(enum.Enum):
         name = name.replace("_eo", " (Encryption only)")
         return name
 
-    def __format__(cls, fspec):
+    def __format__(cls, format_spec):
         """Format type with length
         ex.
             gpg_algo = GpgKeyAlgorithm.RSA
@@ -222,9 +222,9 @@ class GpgKeyAlgorithm(enum.Enum):
         """
         # Only allow integer sizes
         name = cls.name.lower()
-        if fspec:
-            fspec = int(fspec)
-            name += f" {fspec}"
+        if format_spec:
+            fmt_size = int(format_spec)
+            name += f" {fmt_size}"
 
         name = name.replace("_so", " (Signing only)")
         name = name.replace("_eo", " (Encryption only)")
@@ -521,16 +521,16 @@ class Gpg:
     @staticmethod
     def _init_gnupghome_permissions(gnupghome: Optional[str] = None) -> pathlib.Path:
         """Init gnupg home and check permissions."""
-        gnupghome = Gpg._init_gnupghome_dir(gnupghome)
+        gnupghome_path = Gpg._init_gnupghome_dir(gnupghome)
         if sys.platform == "win32":
-            wacl.set_exclusive_owner_control(str(gnupghome))
+            wacl.set_exclusive_owner_control(str(gnupghome_path))
         else:
             # Ensure safe permissions on posix systems
-            st = gnupghome.stat()
+            st = gnupghome_path.stat()
             if st.st_mode != (st.st_mode & 0o040700):
-                os.chmod(gnupghome, 0o700)
+                os.chmod(gnupghome_path, 0o700)
 
-        return gnupghome
+        return gnupghome_path
 
     def _create_gpgfn(
         self, finder: Callable[..., Optional[Tuple[Executable, spack.version.VersionType]]]
@@ -955,6 +955,7 @@ class SpackGPGError(spack.error.SpackError):
 @_autoinit
 def create(**kwargs):
     """Create a new key pair."""
+    assert GPG
     r, w = os.pipe()
     with contextlib.closing(os.fdopen(r, "r")) as r:
         with contextlib.closing(os.fdopen(w, "w")) as w:

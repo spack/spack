@@ -62,6 +62,7 @@ from typing import (
     Any,
     Callable,
     ClassVar,
+    DefaultDict,
     Deque,
     Dict,
     Iterable,
@@ -75,6 +76,7 @@ from typing import (
     Set,
     Tuple,
     Type,
+    TypeVar,
     Union,
     overload,
 )
@@ -1577,7 +1579,7 @@ def tree(
     show_types: bool = False,
     depth_first: bool = False,
     recurse_dependencies: bool = True,
-    status_fn: Optional[Callable[["Spec"], InstallStatus]] = None,
+    status_fn: Optional[Callable[["Spec"], Union[InstallStatus, bool]]] = None,
     prefix: Optional[Callable[["Spec"], str]] = None,
     key: Callable[["Spec"], Any] = id,
     version_style_fn: Optional[Callable[["Spec"], spack.enums.PartStyle]] = None,
@@ -1906,6 +1908,9 @@ def _edge_is_redundant(edge: DependencySpec, given: DependencySpec) -> bool:
 
 @lang.lazy_lexicographic_ordering(set_hash=False)
 class Spec:
+    #: Only set on specs read from an external database, such as a Cray manifest
+    origin: str
+
     compiler = DeprecatedCompilerSpec()
 
     if TYPE_CHECKING:
@@ -2000,6 +2005,8 @@ class Spec:
 
     @property
     def external_path(self):
+        if self._external_path is None:
+            return None
         return spack.util.path.path_to_os_path(self._external_path)[0]
 
     @external_path.setter
@@ -2736,12 +2743,12 @@ class Spec:
                         },
                     }
                     if dspec.direct:
-                        dep_attrs["parameters"]["direct"] = True
+                        dep_attrs["parameters"]["direct"] = True  # ty: ignore[invalid-assignment]
                     if not self._concrete:
                         if dspec.when != EMPTY_SPEC:
-                            dep_attrs["parameters"]["when"] = str(dspec.when)
+                            dep_attrs["parameters"]["when"] = str(dspec.when)  # ty: ignore[invalid-assignment]
                         if dspec.propagation != PropagationPolicy.NONE:
-                            dep_attrs["parameters"]["propagation"] = dspec.propagation.name
+                            dep_attrs["parameters"]["propagation"] = dspec.propagation.name  # ty: ignore[invalid-assignment]
                     dependencies.append(dep_attrs)
 
             d["dependencies"] = dependencies
@@ -2753,7 +2760,7 @@ class Spec:
         # Annotations
         d["annotations"] = {"original_specfile_version": self.annotations.original_spec_format}
         if self.annotations.original_spec_format < 5:
-            d["annotations"]["compiler"] = str(self.annotations.compiler_node_attribute)
+            d["annotations"]["compiler"] = str(self.annotations.compiler_node_attribute)  # ty: ignore[invalid-assignment]
 
         return d
 
@@ -3614,7 +3621,7 @@ class Spec:
         changed |= self.propagated_variants.constrain(other.propagated_variants)
         return changed
 
-    @property  # type: ignore[misc] # decorated prop not supported in mypy
+    @property
     def patches(self):
         """Return patch objects for any patch sha256 sums on this Spec.
 
@@ -3982,9 +3989,9 @@ class Spec:
         # need for the complexity here. It was not clear at the time of writing that how
         # much optimization was possible in `spack.traverse`.
 
-        sorted_l1_edges = None
-        edge_list = None
-        node_ids = None
+        sorted_l1_edges: List[DependencySpec]
+        edge_list: Optional[List[Tuple[Any, ...]]] = None
+        node_ids: DefaultDict[int, int]
 
         def nodes():
             nonlocal sorted_l1_edges
@@ -4665,15 +4672,15 @@ class Spec:
 
     @property
     def platform(self):
-        return self.architecture.platform
+        return self.architecture.platform  # ty: ignore[unresolved-attribute]
 
     @property
     def os(self):
-        return self.architecture.os
+        return self.architecture.os  # ty: ignore[unresolved-attribute]
 
     @property
     def target(self):
-        return self.architecture.target
+        return self.architecture.target  # ty: ignore[unresolved-attribute]
 
     @property
     def build_spec(self):
@@ -5357,7 +5364,10 @@ class DepSpecComponents(NamedTuple):
 _SPECFILE_READERS: Dict[int, Type["SpecfileReaderBase"]] = {}
 
 
-def register_reader(cls: Type["SpecfileReaderBase"]) -> Type["SpecfileReaderBase"]:
+SpecfileReaderT = TypeVar("SpecfileReaderT", bound=Type["SpecfileReaderBase"])
+
+
+def register_reader(cls: SpecfileReaderT) -> SpecfileReaderT:
     """Register a SpecfileReaderBase subclass under its SPEC_VERSION."""
     if "SPEC_VERSION" not in cls.__dict__:
         raise TypeError(f"{cls.__name__} must define SPEC_VERSION to be registered")
@@ -5381,6 +5391,10 @@ class SpecfileReaderBase(abc.ABC):
     def extract_build_spec_info_from_node_dict(
         cls, node, hash_type="hash"
     ) -> Tuple[str, str, str]: ...
+
+    @classmethod
+    @abc.abstractmethod
+    def name_and_data(cls, node) -> Tuple[Any, Dict[str, Any]]: ...
 
     @classmethod
     def from_node_dict(cls, node):
@@ -5824,7 +5838,7 @@ class LazySpecCache(collections.defaultdict):
         super().__init__(Spec)
 
     def __missing__(self, key):
-        value = self.default_factory(key)
+        value = Spec(key)
         self[key] = value
         return value
 
@@ -5970,7 +5984,7 @@ def _inject_patches_variant(root: Spec, *, repo: spack.repo.RepoPath) -> None:
         )
         variant.set(*(p.sha256 for p in patches))
         # FIXME: Monkey patches variant to store patches order
-        ordered_hashes = [(*p.ordering_key, p.sha256) for p in patches if p.ordering_key]
+        ordered_hashes = [(*p.ordering_key, p.sha256) for p in patches]
         ordered_hashes.sort()
         tty.debug(
             f"Ordered hashes [{spec.name}]: "

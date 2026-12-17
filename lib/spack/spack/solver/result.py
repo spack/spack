@@ -48,7 +48,7 @@ class OptimizationCriteria(NamedTuple):
     value: int
     name: str
     band: str
-    kind: OptimizationKind
+    kind: int
 
 
 def build_criteria_names(costs, arg_tuples):

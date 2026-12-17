@@ -179,6 +179,10 @@ def _reset(args):
             spack.config.CONFIG.set("bootstrap", {}, scope=scope.name)
             continue
 
+        # Only directory scopes have a bootstrap.yaml file
+        if not isinstance(scope, spack.config.DirectoryConfigScope):
+            continue
+
         # If we are outside of an env scope delete the bootstrap.yaml file
         bootstrap_yaml = os.path.join(scope.path, "bootstrap.yaml")
         backup_file = bootstrap_yaml + ".bkp"

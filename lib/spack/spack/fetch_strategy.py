@@ -39,7 +39,7 @@ import time
 import urllib.parse
 import urllib.request
 from pathlib import PurePath
-from typing import Callable, List, Mapping, Optional, Type
+from typing import TYPE_CHECKING, Callable, List, Mapping, Optional, Type
 
 import spack.config
 import spack.error
@@ -56,6 +56,10 @@ from spack.util import crypto, tty
 from spack.util.compression import decompressor_for
 from spack.util.executable import CommandNotFoundError, Executable, which
 from spack.util.filesystem import get_single_file, mkdirp, symlink, temp_cwd, working_dir
+
+if TYPE_CHECKING:
+    import spack.package_base
+    import spack.stage
 
 #: List of all fetch strategies, created by FetchStrategy metaclass.
 all_strategies: List[Type["FetchStrategy"]] = []
@@ -86,7 +90,7 @@ class FetchStrategy:
     #: The URL attribute must be specified either at the package class
     #: level, or as a keyword argument to ``version()``.  It is used to
     #: distinguish fetchers for different versions in the package DSL.
-    url_attr: Optional[str] = None
+    url_attr: str
 
     #: Optional attributes can be used to distinguish fetchers when :
     #: classes have multiple ``url_attrs`` at the top-level.
@@ -96,15 +100,16 @@ class FetchStrategy:
     def __init__(self, **kwargs):
         # The stage is initialized late, so that fetch strategies can be
         # constructed at package construction time.  This is where things
-        # will be fetched.
-        self.stage = None
+        # will be fetched. It is typed as always set, since methods that use it are guarded by
+        # ``_needs_stage`` or run after ``Stage`` sets it, hence the ignore for the initial None.
+        self.stage: "spack.stage.Stage" = None  # ty: ignore[invalid-assignment]
         # Enable or disable caching for this strategy based on
         # 'no_cache' option from version directive.
         self.cache_enabled = not kwargs.pop("no_cache", False)
 
-        self.package = None
+        self.package: Optional["spack.package_base.PackageBase"] = None
 
-    def set_package(self, package):
+    def set_package(self, package: "spack.package_base.PackageBase") -> None:
         self.package = package
 
     # Subclasses need to implement these methods
@@ -523,7 +528,7 @@ class URLFetchStrategy(FetchStrategy):
         if save_file and (partial_file is not None):
             fs.rename(partial_file, save_file)
 
-    @property  # type: ignore # decorated properties unsupported in mypy
+    @property
     @_needs_stage
     def archive_file(self):
         """Path to the source archive within this stage directory."""
@@ -691,9 +696,10 @@ class VCSFetchStrategy(FetchStrategy):
         super().__init__(**kwargs)
 
         # Set a URL based on the type of fetch strategy.
-        self.url = kwargs.get(self.url_attr, None)
-        if not self.url:
+        url = kwargs.get(self.url_attr, None)
+        if not url:
             raise ValueError(f"{self.__class__} requires {self.url_attr} argument.")
+        self.url = url
 
         for attr in self.optional_attrs:
             setattr(self, attr, kwargs.get(attr, None))
@@ -1215,6 +1221,8 @@ class HgFetchStrategy(VCSFetchStrategy):
 
     url_attr = "hg"
     optional_attrs = ["revision"]
+
+    revision: Optional[str]
 
     def __init__(self, **kwargs):
         # Discards the keywords in kwargs that may conflict with the next call

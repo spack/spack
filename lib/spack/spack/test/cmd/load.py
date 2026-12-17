@@ -206,6 +206,8 @@ def test_load_adds_bin_once(install_mockery, mock_fetch, mock_archive, mock_pack
     install("--fake", "mpileaks")
     bin_dir = os.path.join(spack.concretize.concretize_one("mpileaks").prefix, "bin")
 
-    path = re.search(set_command, load(shell, "mpileaks"), flags=re.MULTILINE).group(1)
+    match = re.search(set_command, load(shell, "mpileaks"), flags=re.MULTILINE)
+    assert match, "PATH is not set in the output"
+    path = match.group(1)
 
     assert path.split(os.pathsep).count(bin_dir) == 1

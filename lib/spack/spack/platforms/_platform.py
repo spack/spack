@@ -1,8 +1,6 @@
 # Copyright Spack Project Developers. See COPYRIGHT file for details.
 #
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
-from typing import Optional
-
 import spack.vendor.archspec.cpu
 
 import spack.util.lang
@@ -19,7 +17,7 @@ class Platform:
     """
 
     # Subclass sets number. Controls detection order
-    priority: Optional[int] = None
+    priority: int
 
     #: binary formats used on this platform; used by relocation logic
     binary_formats = ["elf"]

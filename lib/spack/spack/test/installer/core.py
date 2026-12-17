@@ -673,7 +673,7 @@ def test_third_interrupt_raises_keyboard_interrupt():
 
 @pytest.mark.not_on_windows("Windows has no termination signals to handle")
 @pytest.mark.disable_clean_stage_check  # interrupted installs keep their log files
-def test_termination_signal_during_cleanup(temporary_store, mock_packages):
+def test_termination_signal_during_cleanup(temporary_store, mock_packages, monkeypatch):
     """A termination signal during the cleanup after another exception does not interrupt the
     cleanup, and is raised after it."""
     _skip_if_handled_by_test_runner()
@@ -690,7 +690,7 @@ def test_termination_signal_during_cleanup(temporary_store, mock_packages):
                 _send(signal.SIGTERM)
                 terminate()
 
-            build.terminate = signal_and_terminate
+            monkeypatch.setattr(build, "terminate", signal_and_terminate)
             raise KeyboardInterrupt
 
     with pytest.raises(spack.error.TerminatedBySignal) as e:
