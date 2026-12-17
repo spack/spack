@@ -1086,7 +1086,8 @@ def get_repository(args: argparse.Namespace, name: str) -> spack.repo.Repo:
             repo = spack.repo.PATH.get_repo(spec.namespace)
         else:
             _repo = spack.repo.PATH.first_repo()
-            assert _repo is not None, "No package repository found"
+            if _repo is None:
+                tty.die("no package repositories are configured")
             repo = _repo
 
     # Set the namespace on the spec if it's not there already
