@@ -9,13 +9,18 @@ COMPILER_WRAPPER_LANGUAGES = ("c", "cxx", "fortran", "hip-lang")
 
 LEGACY_COMPILER_WRAPPER_LANGUAGES = ("c", "cxx", "fortran")
 
+#: The attributes for accessing the underlying C, C++, and Fortran compilers on
+#: a compiler package
+LEGACY_COMPILER_WRAPPER_ATTRIBUTES = ["cc", "cxx", "fortran"]
 
 class WrapperAttributes:
     def __init__(self, lang, compiler_attr):
         self.lang = lang
         self.compiler_attr = compiler_attr
 
-
+#: For env variables that are broadly understood outside of Spack as referring
+#: to compilers (e.g. Autotools), the language virtual and compiler package
+#: attribute associated with it.
 wrapper_vars = {
     "CC": WrapperAttributes("c", "cc"),
     "CXX": WrapperAttributes("cxx", "cxx"),
@@ -24,9 +29,8 @@ wrapper_vars = {
     "HIPCXX": WrapperAttributes("hip-lang", "hip"),
 }
 
-
-LEGACY_COMPILER_WRAPPER_ATTRIBUTES = ["cc", "cxx", "fortran"]
-
+#: For each virtual language dependency, the compiler-wrapper dependency
+#: which provides support for it
 lang_wrapper_deps = {
     "c": "compiler-wrapper",
     "cxx": "compiler-wrapper",
