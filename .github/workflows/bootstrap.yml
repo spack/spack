@@ -48,6 +48,7 @@ jobs:
       - name: Bootstrap clingo
         run: |
           . share/spack/setup-env.sh
+          spack bootstrap disable github-actions-v3
           spack bootstrap disable github-actions-v2
           spack bootstrap disable github-actions-v0.6
           spack solve zlib
@@ -73,6 +74,7 @@ jobs:
       - name: Bootstrap clingo
         run: |
           . share/spack/setup-env.sh
+          spack bootstrap disable github-actions-v3
           spack bootstrap disable github-actions-v2
           spack bootstrap disable github-actions-v0.6
           export PATH="$(brew --prefix bison)/bin:$(brew --prefix cmake)/bin:$PATH"
@@ -102,6 +104,7 @@ jobs:
         run: |
           . share/spack/setup-env.sh
           spack solve zlib
+          spack bootstrap disable github-actions-v3
           spack bootstrap disable github-actions-v2
           spack bootstrap disable github-actions-v0.6
           spack gpg list
@@ -178,6 +181,7 @@ jobs:
       - name: Bootstrap clingo
         run: |
           ./share/spack/setup-env.ps1
+          spack bootstrap disable github-actions-v3
           spack bootstrap disable github-actions-v2
           spack bootstrap disable github-actions-v0.6
           spack -d solve zlib
