@@ -1703,7 +1703,8 @@ class Environment:
 
     def remove(self, query_spec, list_name=USER_SPECS_KEY, force=False) -> List[Spec]:
         """Remove specs from an environment that match a query_spec, and return the specs whose
-        entries were removed from the manifest
+        entries were removed from the manifest. If ``force=True``, no matching specs is not an
+        error and an empty list is returned.
         """
         err_msg_header = (
             f"Cannot remove '{query_spec}' from '{list_name}' definition "
@@ -1723,8 +1724,10 @@ class Environment:
             # concrete specs match against concrete specs in the env by dag hash.
             matches = [x.root for x in self.concretized_roots if query_spec.dag_hash() == x.hash]
 
-        if not matches:
+        if not matches and not force:
             raise SpackEnvironmentError(f"{err_msg_header}, no spec matches")
+        elif not matches:
+            return []
 
         old_specs = set(self.user_specs)
 
