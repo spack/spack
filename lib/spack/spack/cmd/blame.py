@@ -247,6 +247,9 @@ def blame(parser, args):
         # repository.
         prefix = path_prefix
 
+    if prefix is None:
+        tty.die(f"'{args.package_or_file}' is not within a git repository")
+
     # Make sure we can get the full/known blame even when the repository
     # is remote.
     ensure_full_history(prefix, args.package_or_file)
