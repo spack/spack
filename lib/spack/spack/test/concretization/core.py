@@ -2654,6 +2654,19 @@ spack:
 
         assert with_reuse.dag_hash() == without_reuse.dag_hash()
 
+    def test_build_dependency_from_cli_hash(self, install_mockery, mutable_config: Configuration):
+        """Tests that we can request an installed build dependency by hash, when it has link and
+        run dependencies that the root doesn't have.
+        """
+        dtbuild1 = spack.concretize.concretize_one("dtbuild1")
+        PackageInstaller([dtbuild1.package], fake=True, explicit=True).install()
+
+        mutable_config.set("concretizer:unify", True)
+        for other_roots in ([], ["dtlink2", "dtrun2"]):
+            roots = [f"dttop ^/{dtbuild1.dag_hash()}", *other_roots]
+            dttop, *_ = spack.concretize.concretize_spec_pairs([(Spec(x), None) for x in roots])
+            assert dttop["dtbuild1"].dag_hash() == dtbuild1.dag_hash()
+
     @pytest.mark.regression("35536")
     @pytest.mark.parametrize(
         "spec_str,expected_namespaces",
