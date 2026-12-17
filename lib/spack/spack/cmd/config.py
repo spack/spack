@@ -386,7 +386,7 @@ def config_add(args):
     This is a stateful operation that edits the config files."""
     if not (args.file or args.path):
         tty.error("No changes requested. Specify a file or value.")
-        setup_parser.add_parser.print_help()
+        args.subparser.print_help()
         exit(1)
 
     scope, section = _get_scope_and_section(args)
