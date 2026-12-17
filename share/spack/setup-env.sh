@@ -304,6 +304,7 @@ else
         echo "==> Error: SPACK_ROOT must point to spack's prefix when using $_sp_shell"
         echo "Run this with the correct prefix before sourcing setup-env.sh:"
         echo "    export SPACK_ROOT=</path/to/spack>"
+        unset _sp_initializing
         return 1
     fi
 fi
@@ -333,7 +334,11 @@ for cmd in "${SPACK_PYTHON:-}" python3 python python2; do
 done
 
 if [ -z "${SPACK_SKIP_MODULES+x}" ] && { type module > /dev/null 2>&1 || type use > /dev/null 2>&1; }; then
-    stdout="$(command spack --print-shell-vars sh)" || return
+    stdout="$(command spack --print-shell-vars sh)" || {
+        _sp_rc=$?
+        unset _sp_initializing
+        return $_sp_rc
+    }
     eval "$stdout"
 
     #
