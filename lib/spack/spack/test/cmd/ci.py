@@ -580,6 +580,7 @@ def activate_rebuild_env(tmp_path: pathlib.Path, pkg_name: str, rebuild_env: Reb
             "SPACK_JOB_TEST_DIR": str(rebuild_env.test_dir),
             "SPACK_LOCAL_MIRROR_DIR": str(rebuild_env.mirror_dir),
             "SPACK_CONCRETE_ENV_DIR": str(rebuild_env.env_dir),
+            "CI_JOB_NAME": "mock",
             "CI_PIPELINE_ID": "7192",
             "SPACK_SIGNING_KEY": _signing_key(),
             "SPACK_JOB_SPEC_DAG_HASH": rebuild_env.root_spec_dag_hash,
