@@ -107,6 +107,42 @@ jobs:
         path: coverage
         include-hidden-files: true
 
+  # Test a Spack installed with pip
+  pip-install:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+    - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+      with:
+        persist-credentials: false
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+      with:
+        python-version: '3.14'
+    - name: Install shells
+      if: ${{ runner.os == 'Linux' }}
+      run: |
+          sudo apt-get -y update
+          sudo apt-get install -y zsh tcsh fish
+    - name: Install shells
+      if: ${{ runner.os == 'macOS' }}
+      run: brew install fish
+    # Build the sdist and wheel like the PyPI workflow does
+    - name: Install Spack
+      shell: bash
+      run: |
+          python3 -m pip install --require-hashes -r .github/workflows/requirements/pypi/requirements.txt
+          python3 -m hatchling build
+          python3 -m pip install dist/*.whl
+    - name: Run tests
+      if: ${{ runner.os != 'Windows' }}
+      run: share/spack/qa/run-pip-install-tests
+    - name: Run tests
+      if: ${{ runner.os == 'Windows' }}
+      run: ./share/spack/qa/run-pip-install-tests.ps1
+
   # Test RHEL8 UBI with platform Python. This job is run
   # only on PRs modifying core Spack
   rhel8-platform-python:
