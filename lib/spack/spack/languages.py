@@ -26,3 +26,10 @@ wrapper_vars = {
 
 
 LEGACY_COMPILER_WRAPPER_ATTRIBUTES = ["cc", "cxx", "fortran"]
+
+lang_wrapper_deps = {
+    "c": "compiler-wrapper",
+    "cxx": "compiler-wrapper",
+    "fortran": "compiler-wrapper",
+    "hip-lang": "compiler-wrapper@1.2.0:",
+}
