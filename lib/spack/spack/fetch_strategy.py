@@ -1369,7 +1369,7 @@ class FetchAndVerifyExpandedFile(URLFetchStrategy):
         files = os.listdir(src_dir)
 
         if len(files) != 1:
-            raise ChecksumError(self, f"Expected a single file in {src_dir}.")
+            raise ChecksumError(f"Expected a single file in {src_dir}.")
 
         verify_checksum(
             os.path.join(src_dir, files[0]), self.expanded_sha256, self.url, self._effective_url
