@@ -514,9 +514,9 @@ def style(parser, args):
     # save initial working directory for relativizing paths later
     args.initial_working_dir = Path.cwd()
 
-    # ensure that the config files we need actually exist in the spack prefix.
-    # assertions b/c users should not ever see these errors -- they're checked in CI.
-    assert (Path(spack.paths.prefix) / "pyproject.toml").is_file()
+    # the config files we need are in a source checkout, and not in an installed Spack
+    if not (Path(spack.paths.prefix) / "pyproject.toml").is_file():
+        tty.die("spack style requires a source checkout of Spack")
 
     # validate spack root if the user provided one
     args.root = Path(args.root).resolve() if args.root else Path(spack.paths.prefix)
