@@ -14,7 +14,6 @@ import inspect
 import multiprocessing
 import operator
 import os
-import pstats
 import re
 import shlex
 import signal
@@ -35,9 +34,7 @@ import spack.environment
 import spack.environment as ev
 import spack.environment.environment
 import spack.error
-import spack.llnl.util.tty as tty
-import spack.llnl.util.tty.colify
-import spack.llnl.util.tty.color as color
+import spack.migrate
 import spack.paths
 import spack.platforms
 import spack.solver.asp
@@ -45,11 +42,11 @@ import spack.spec
 import spack.util.environment
 import spack.util.lang
 import spack.util.lock
+import spack.util.tty.colify
+from spack.util import tty
+from spack.util.tty import color
 
 from .enums import ConfigScopePriority
-
-#: names of profile statistics
-stat_names = pstats.Stats.sort_arg_dict_default
 
 #: help levels in order of detail (i.e., number of commands shown)
 levels = ["short", "long"]
@@ -225,10 +222,10 @@ class SpackArgumentParser(argparse.ArgumentParser):
 
         def add_subcommand_group(title, commands):
             """Add informational help group for a specific subcommand set."""
-            cmd_set = set(c for c in commands)
+            cmd_set = set(commands)
 
             # make a dict of commands of interest
-            cmds = dict((a.dest, a) for a in self.actions if a.dest in cmd_set)
+            cmds = {a.dest: a for a in self.actions if a.dest in cmd_set}
 
             # add commands to a group in order, and add the group
             group = argparse._ArgumentGroup(self, title=title)
@@ -359,7 +356,7 @@ class SpackArgumentParser(argparse.ArgumentParser):
 
             # build a list of aliases
             alias_list = []
-            aliases = spack.config.get("config:aliases")
+            aliases = spack.config.CONFIG.get("config:aliases")
             if aliases:
                 alias_list = [k for k, v in aliases.items() if shlex.split(v)[0] == cmd_name]
 
@@ -387,7 +384,7 @@ class SpackArgumentParser(argparse.ArgumentParser):
     def _check_value(self, action, value):
         # converted value must be one of the choices (if specified)
         if action.choices is not None and value not in action.choices:
-            cols = spack.llnl.util.tty.colify.colified(sorted(action.choices), indent=4, tty=True)
+            cols = spack.util.tty.colify.colified(sorted(action.choices), indent=4, tty=True)
             msg = "invalid choice: %r choose from:\n%s" % (value, cols)
             raise argparse.ArgumentError(action, msg)
 
@@ -505,7 +502,6 @@ def make_argument_parser(**kwargs):
         default="SPACK_BACKTRACE" in os.environ,
         help="always show backtraces for exceptions",
     )
-    debug.add_argument("--pdb", action="store_true", help=argparse.SUPPRESS)
     debug.add_argument("--timestamp", action="store_true", help="add a timestamp to tty output")
     debug.add_argument(
         "-m", "--mock", action="store_true", help="use mock packages instead of real ones"
@@ -538,13 +534,6 @@ def make_argument_parser(**kwargs):
         help="do not use filesystem locking (unsafe)",
     )
 
-    debug.add_argument(
-        "-p", "--profile", action="store_true", dest="spack_profile", help=argparse.SUPPRESS
-    )
-    debug.add_argument("--profile-file", default=None, help=argparse.SUPPRESS)
-    debug.add_argument("--sorted-profile", default=None, metavar="STAT", help=argparse.SUPPRESS)
-    debug.add_argument("--lines", default=20, action="store", help=argparse.SUPPRESS)
-
     return parser
 
 
@@ -571,7 +560,7 @@ def setup_main_options(args):
         spack.error.SHOW_BACKTRACE = True
 
     if args.debug:
-        spack.config.set("config:debug", True, scope="command_line")
+        spack.config.CONFIG.set("config:debug", True, scope="command_line")
         spack.util.environment.TRACING_ENABLED = True
 
     if args.timestamp:
@@ -581,7 +570,7 @@ def setup_main_options(args):
     if args.locks is not None:
         if args.locks is False:
             spack.util.lock.check_lock_safety(spack.paths.prefix)
-        spack.config.set("config:locks", args.locks, scope="command_line")
+        spack.config.CONFIG.set("config:locks", args.locks, scope="command_line")
 
     if args.mock:
         import spack.util.spack_yaml as syaml
@@ -595,11 +584,11 @@ def setup_main_options(args):
     # If the user asked for it, don't check ssl certs.
     if args.insecure:
         tty.warn("You asked for --insecure. Will NOT check SSL certificates.")
-        spack.config.set("config:verify_ssl", False, scope="command_line")
+        spack.config.CONFIG.set("config:verify_ssl", False, scope="command_line")
 
     # Use the spack config command to handle parsing the config strings
     for config_var in args.config_vars or []:
-        spack.config.add(fullpath=config_var, scope="command_line")
+        spack.config.CONFIG.add(fullpath=config_var, scope="command_line")
 
     # On Windows10 console handling for ASCI/VT100 sequences is not
     # on by default. Turn on before we try to write to console
@@ -719,6 +708,7 @@ class SpackCommand:
             sys.stderr.flush()
             for fd in fds:
                 os.dup2(tmp_file.fileno(), fd)
+            tty.clear_isatty_cache()
             try:
                 yield self
             finally:
@@ -727,44 +717,9 @@ class SpackCommand:
                 for fd, saved_fd in saved_fds.items():
                     os.dup2(saved_fd, fd)
                     os.close(saved_fd)
+                tty.clear_isatty_cache()
                 tmp_file.seek(0)
                 self.binary_output = tmp_file.read()
-
-
-def _profile_wrapper(command, main_args, parser, args, unknown_args):
-    import cProfile
-
-    try:
-        nlines = int(main_args.lines)
-    except ValueError:
-        if main_args.lines != "all":
-            tty.die("Invalid number for --lines: %s" % main_args.lines)
-        nlines = -1
-
-    # allow comma-separated list of fields
-    sortby = ["time"]
-    if main_args.sorted_profile:
-        sortby = main_args.sorted_profile.split(",")
-        for stat in sortby:
-            if stat not in stat_names:
-                tty.die("Invalid sort field: %s" % stat)
-
-    try:
-        # make a profiler and run the code.
-        pr = cProfile.Profile()
-        pr.enable()
-        return _invoke_command(command, parser, args, unknown_args)
-
-    finally:
-        pr.disable()
-
-        if main_args.profile_file:
-            pr.dump_stats(main_args.profile_file)
-
-        # print out profile stats.
-        stats = pstats.Stats(pr, stream=sys.stderr)
-        stats.sort_stats(*sortby)
-        stats.print_stats(nlines)
 
 
 @spack.util.lang.memoized
@@ -794,7 +749,7 @@ def print_setup_info(*info):
     This is in ``main.py`` to make it fast; the setup scripts need to
     invoke spack in login scripts, and it needs to be quick.
     """
-    from spack.modules.common import root_path
+    from spack.modules.common import ModulesError, root_path
 
     shell = "csh" if "csh" in info else "sh"
 
@@ -812,15 +767,18 @@ def print_setup_info(*info):
     # print roots for all module systems
     module_to_roots = {"tcl": list(), "lmod": list()}
     for name in module_to_roots.keys():
-        path = root_path(name, "default")
-        module_to_roots[name].append(path)
+        try:
+            path = root_path(name, "default")
+            module_to_roots[name].append(path)
+        except ModulesError:
+            pass
 
-    other_spack_instances = spack.config.get("upstreams") or {}
+    other_spack_instances = spack.config.CONFIG.get("upstreams") or {}
     for install_properties in other_spack_instances.values():
         upstream_module_roots = install_properties.get("modules", {})
-        upstream_module_roots = dict(
-            (k, v) for k, v in upstream_module_roots.items() if k in module_to_roots
-        )
+        upstream_module_roots = {
+            k: v for k, v in upstream_module_roots.items() if k in module_to_roots
+        }
         for module_type, root in upstream_module_roots.items():
             module_to_roots[module_type].append(root)
 
@@ -860,7 +818,7 @@ def resolve_alias(cmd_name: str, cmd: List[str]) -> Tuple[str, List[str]]:
         new command name and arguments.
     """
     all_commands = spack.cmd.all_commands()
-    aliases = spack.config.get("config:aliases")
+    aliases = spack.config.CONFIG.get("config:aliases")
 
     if aliases:
         for key, value in aliases.items():
@@ -964,6 +922,34 @@ def _main(argv=None):
         print(spack.get_version())
         return 0
 
+    # -------------------------------------------------------------------------
+    # The next two sections after this one set up config properly.
+    # Nothing can touch config before here
+    # -------------------------------------------------------------------------
+    # If a test or script overrides with a non-singleton, allow that
+    assert (
+        not isinstance(spack.config.CONFIG, spack.util.lang.Singleton)
+        or spack.config.CONFIG._instance is None
+    )
+
+    # ------------------------------------------------------------------------------------
+    # This part of `main()` handles migration from the old configs (Spack 1.2 and earlier)
+    # ------------------------------------------------------------------------------------
+
+    # We do not fully parse, we only have the spack args parsed at this point
+    # Do not perform migration for non-commands (e.g. --help).
+    cmd_array = args.command or []
+    if cmd_array and cmd_array[0] not in ("isolate", "migrate"):
+        # Configuration is not loaded yet, but the config-free output options can already be
+        # honored so that `spack -d` shows what migration is doing and `--color` applies to
+        # the migration prompt
+        tty.set_verbose(args.verbose)
+        tty.set_debug(args.debug)
+        tty.set_stacktrace(args.stacktrace)
+        if args.color is not None:
+            color.set_color_when(args.color)
+        spack.migrate.perform_migration()
+
     # ------------------------------------------------------------------------
     # This part of the `main()` sets up Spack's configuration.
     #
@@ -997,7 +983,7 @@ def _main(argv=None):
         # do not call activate here, as it has a lot of expensive function calls to deal
         # with mutation of spack.config.CONFIG -- but we are still building the config.
         env.manifest.prepare_config_scope()
-        spack.environment.environment._active_environment = env
+        spack.environment.environment.set_active_environment(env)
 
     # add the environment
     if env:
@@ -1014,6 +1000,18 @@ def _main(argv=None):
     # ------------------------------------------------------------------------
     # Things that require configuration should go below here
     # ------------------------------------------------------------------------
+    if (
+        sys.platform == "darwin"
+        and multiprocessing.get_start_method(allow_none=True) is None
+        and spack.config.CONFIG.get("config:installer") == "new"
+    ):
+        # Forkserver is significantly faster than spawn. This has to be configured once and early
+        # in the process.
+        multiprocessing.set_start_method("forkserver")
+    # When using the forkserver start method, preload the following modules to improve startup
+    # time of child processes.
+    multiprocessing.set_forkserver_preload(["spack.main", "spack.package", "spack.installer"])
+
     if args.print_shell_vars:
         print_setup_info(*args.print_shell_vars.split(","))
         return 0
@@ -1039,7 +1037,7 @@ def _main(argv=None):
     # like `ConstraintAction` and `ConfigSetAction` happen at parse time.
     bootstrap_context = spack.util.lang.nullcontext()
     if args.bootstrap:
-        import spack.bootstrap as bootstrap  # avoid circular imports
+        from spack import bootstrap  # avoid circular imports
 
         bootstrap_context = bootstrap.ensure_bootstrap_configuration()
 
@@ -1054,7 +1052,6 @@ def finish_parse_and_run(parser, cmd_name, main_args, env_format_error):
     args, unknown = parser.parse_known_args(main_args.command)
     # we need to inherit verbose since the install command checks for it
     args.verbose = main_args.verbose
-    args.lines = main_args.lines
 
     # Now that we know what command this is and what its args are, determine
     # whether we can continue with a bad environment and raise if not.
@@ -1067,46 +1064,22 @@ def finish_parse_and_run(parser, cmd_name, main_args, env_format_error):
     spack.paths.set_working_dir()
 
     # now we can actually execute the command.
-    if main_args.spack_profile or main_args.sorted_profile or main_args.profile_file:
-        new_args = [sys.executable, "-m", "cProfile"]
-        if main_args.sorted_profile:
-            new_args.extend(["-s", main_args.sorted_profile])
-        if main_args.profile_file:
-            new_args.extend(["-o", main_args.profile_file])
-        new_args.append(spack.paths.spack_script)
-        skip_next = False
-        for arg in sys.argv[1:]:
-            if skip_next:
-                skip_next = False
-                continue
-            if arg in ("--sorted-profile", "--profile-file", "--lines"):
-                skip_next = True
-                continue
-            if arg.startswith(("--sorted-profile=", "--profile-file=", "--lines=")):
-                continue
-            if arg in ("--profile", "-p"):
-                continue
-            new_args.append(arg)
-        formatted_args = " ".join(shlex.quote(a) for a in new_args)
-        tty.warn(
-            "The --profile flag is deprecated and will be removed in Spack v1.3. "
-            f"Use `{formatted_args}` instead."
-        )
-        _profile_wrapper(command, main_args, parser, args, unknown)
-    elif main_args.pdb:
-        new_args = [sys.executable, "-m", "pdb", spack.paths.spack_script]
-        new_args.extend(arg for arg in sys.argv[1:] if arg != "--pdb")
-        formatted_args = " ".join(shlex.quote(arg) for arg in new_args)
-        tty.warn(
-            "The --pdb flag is deprecated and will be removed in Spack v1.3. "
-            f"Use `{formatted_args}` instead."
-        )
-        import pdb
+    return _invoke_command(command, parser, args, unknown)
 
-        pdb.runctx("_invoke_command(command, parser, args, unknown)", globals(), locals())
-        return 0
-    else:
-        return _invoke_command(command, parser, args, unknown)
+
+def _exit_by_signal(signum: int) -> int:
+    """Exit by the given signal, so that the parent process sees why spack stopped."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except Exception:
+            pass
+    if sys.platform == "win32":
+        # There are no signals to exit by: os.kill() would terminate the process with this code
+        return signum
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
+    return 128 + signum
 
 
 def main(argv=None):
@@ -1122,17 +1095,6 @@ def main(argv=None):
             the executable name. If None, parses from sys.argv.
 
     """
-    if (
-        sys.platform == "darwin"
-        and multiprocessing.get_start_method(allow_none=True) is None
-        and spack.config.get("config:installer") == "new"
-    ):
-        # Forkserver is significantly faster than spawn. This has to be configured once and early
-        # in the process.
-        multiprocessing.set_start_method("forkserver")
-    # When using the forkserver start method, preload the following modules to improve startup
-    # time of child processes.
-    multiprocessing.set_forkserver_preload(["spack.main", "spack.package", "spack.new_installer"])
     try:
         g0, g1, g2 = gc.get_threshold()
         gc.set_threshold(50 * g0, g1, g2)
@@ -1147,22 +1109,43 @@ def main(argv=None):
         e.die()  # gracefully die on any SpackErrors
 
     except KeyboardInterrupt:
-        if spack.config.get("config:debug") or spack.error.SHOW_BACKTRACE:
-            raise
-        sys.stderr.write("\n")
-        tty.error("Keyboard interrupt.")
-        return signal.SIGINT.value
+        if _show_backtrace(argv):
+            traceback.print_exc()
+        else:
+            sys.stderr.write("\n")
+            tty.error("Keyboard interrupt.")
+        return _exit_by_signal(signal.SIGINT)
+
+    except spack.error.TerminatedBySignal as e:
+        if _show_backtrace(argv):
+            traceback.print_exc()
+        return _exit_by_signal(e.signum)
 
     except SystemExit as e:
-        if spack.config.get("config:debug") or spack.error.SHOW_BACKTRACE:
+        if _show_backtrace(argv):
             traceback.print_exc()
         return e.code
 
     except Exception as e:
-        if spack.config.get("config:debug") or spack.error.SHOW_BACKTRACE:
+        if _show_backtrace(argv):
             raise
         tty.error(e)
         return 3
+
+
+def _show_backtrace(argv) -> bool:
+    """Whether an error escaping ``_main`` should be shown with its backtrace.
+
+    Reading ``config:debug`` loads the configuration, which may itself be what failed
+    (e.g. a user scope path that is not a directory); then only the command line can say.
+    """
+    if spack.error.SHOW_BACKTRACE:
+        return True
+    try:
+        return bool(spack.config.CONFIG.get("config:debug"))
+    except Exception:
+        args, _ = make_argument_parser().parse_known_args(argv)
+        return bool(args.debug)
 
 
 def _handle_solver_bug(

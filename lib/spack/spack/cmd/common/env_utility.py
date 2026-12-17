@@ -3,17 +3,19 @@
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 import argparse
 import os
+import subprocess
+import sys
 
 import spack.cmd
 import spack.deptypes as dt
 import spack.error
-import spack.llnl.util.tty as tty
-import spack.spec
 import spack.store
 from spack import build_environment, traverse
 from spack.cmd.common import arguments
 from spack.enums import Context
+from spack.util import tty
 from spack.util.environment import dump_environment, pickle_environment
+from spack.util.executable import which_string
 
 
 def setup_parser(subparser: argparse.ArgumentParser) -> None:
@@ -60,7 +62,7 @@ class AreDepsInstalledVisitor:
             return False
 
         spec = item.edge.spec
-        if not spec.external and not spec.installed:
+        if not spec.external and not spack.store.STORE.db.installed(spec):
             self.has_uninstalled_deps = True
             return False
 
@@ -112,7 +114,7 @@ def emulate_env_utility(cmd_name, context: Context, args):
             f"Not all dependencies of {spec.name} are installed. "
             f"Cannot setup {context} environment:",
             spec.tree(
-                status_fn=spack.spec.Spec.install_status,
+                status_fn=spack.store.STORE.db.install_status,
                 hashlen=7,
                 hashes=True,
                 # This shows more than necessary, but we cannot dynamically change deptypes
@@ -135,6 +137,18 @@ def emulate_env_utility(cmd_name, context: Context, args):
 
     if cmd:
         # Execute the command with the new environment
+        if sys.platform == "win32":
+            # execvp handles Windows paths with spaces poorly by joining strings by space
+            # without adding any quoting, leaving windows args with spaces interpreted
+            # as multiple arguments.
+            # subprocess does not do this, it leaves the arguments as specfied by the caller.
+
+            # execvp looks up the command on the path while subprocess needs the path to the
+            # command specified explicitly
+            exe = which_string(cmd[0])
+            if not exe:
+                tty.die(f"{cmd[0]}: command not found")
+            sys.exit(subprocess.call([exe, *cmd[1:]]))
         os.execvp(cmd[0], cmd)
 
     elif not bool(args.pickle or args.dump):

@@ -9,7 +9,7 @@ import pathlib
 import shutil
 import urllib.parse
 from datetime import datetime, timedelta
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import pytest
 
@@ -18,20 +18,25 @@ import spack.buildcache_migrate as migrate
 import spack.buildcache_prune
 import spack.cmd.buildcache
 import spack.concretize
+import spack.config
 import spack.environment as ev
 import spack.error
 import spack.main
 import spack.mirrors.mirror
 import spack.spec
+import spack.store
 import spack.util.url as url_util
 import spack.util.web as web_util
-from spack.installer import PackageInstaller
+from spack.active_environment import active_environment
+from spack.old_installer import PackageInstaller
 from spack.paths import test_path
+from spack.test.installer.conftest import create_dag
 from spack.url_buildcache import (
     BuildcacheComponent,
     URLBuildcacheEntry,
     URLBuildcacheEntryV2,
     check_mirror_for_layout,
+    get_entries_from_cache,
     get_url_buildcache_class,
 )
 from spack.util.filesystem import copy_tree, find, getuid
@@ -51,7 +56,9 @@ pytestmark = pytest.mark.not_on_windows("does not run on windows")
 @pytest.fixture()
 def mock_get_specs(database, monkeypatch):
     specs = database.query_local()
-    monkeypatch.setattr(spack.binary_distribution, "update_cache_and_get_specs", lambda: specs)
+    monkeypatch.setattr(
+        spack.binary_distribution, "update_cache_and_get_specs", lambda *args, **kwargs: specs
+    )
 
 
 @pytest.fixture()
@@ -64,7 +71,9 @@ def mock_get_specs_multiarch(database, monkeypatch):
             spec.architecture = spack.spec.ArchSpec("linux-rhel7-x86_64")
             break
 
-    monkeypatch.setattr(spack.binary_distribution, "update_cache_and_get_specs", lambda: specs)
+    monkeypatch.setattr(
+        spack.binary_distribution, "update_cache_and_get_specs", lambda *args, **kwargs: specs
+    )
 
 
 @pytest.mark.db
@@ -197,6 +206,69 @@ def test_buildcache_autopush(tmp_path: pathlib.Path, install_mockery, mock_fetch
     assert (mirror_autopush_dir / specs_dirs / manifest_file).exists()
 
 
+@pytest.fixture(
+    params=[
+        # A regular file where the mirror directory should be makes the upload fail
+        ("not_a_dir", [], spack.binary_distribution.PushToBuildCacheError),
+        # An unset access token variable makes resolving the credentials fail
+        (
+            "mirror",
+            ["--s3-access-token-variable", "SPACK_TEST_UNSET_TOKEN"],
+            spack.error.MirrorError,
+        ),
+    ],
+    ids=["upload", "credentials"],
+)
+def failing_autopush_mirror(request, tmp_path: pathlib.Path, monkeypatch, install_mockery):
+    """Add an autopush mirror that fails to push, and return the expected push error"""
+    mirror_name, extra_args, push_error = request.param
+    (tmp_path / "not_a_dir").write_text("not a directory")
+    monkeypatch.delenv("SPACK_TEST_UNSET_TOKEN", raising=False)
+    mirror(
+        "add",
+        "--autopush",
+        "--unsigned",
+        *extra_args,
+        "mirror-autopush",
+        (tmp_path / mirror_name).as_uri(),
+    )
+    return push_error
+
+
+@pytest.mark.disable_clean_stage_check
+def test_buildcache_autopush_failure_is_fatal(
+    failing_autopush_mirror, install_mockery, mock_fetch, installer_variant
+):
+    """Test that autopush failures fail the install with autopush:fail_on_error:true"""
+    push_error = failing_autopush_mirror
+    spack.config.CONFIG.set(
+        "mirrors:mirror-autopush:autopush", {"enable": True, "fail_on_error": True}
+    )
+    s = spack.concretize.concretize_one("trivial-install-test-package")
+
+    # The old installer propagates the push error, the new one reports a failed build
+    with pytest.raises((push_error, spack.error.InstallError)):
+        install("--fake", "trivial-install-test-package")
+    assert f"{push_error.__name__}: " in install.output
+    assert not s.installed
+
+
+@pytest.mark.disable_clean_stage_check
+def test_buildcache_autopush_failure_is_not_fatal(
+    failing_autopush_mirror, install_mockery, mock_fetch, installer_variant
+):
+    """Test that autopush failures only warn with autopush:fail_on_error:false"""
+    spack.config.CONFIG.set(
+        "mirrors:mirror-autopush:autopush", {"enable": True, "fail_on_error": False}
+    )
+    s = spack.concretize.concretize_one("trivial-install-test-package")
+
+    # The new installer only shows build output on stdout with --verbose
+    out = install("--verbose", "--fake", "trivial-install-test-package")
+    assert s.installed
+    assert "Failed to push to build cache 'mirror-autopush'" in out
+
+
 def test_buildcache_sync(
     mutable_mock_env_path,
     install_mockery,
@@ -285,7 +357,7 @@ def test_buildcache_sync(
 
         manifest_file = str(tmp_path / "manifest_dest.json")
         with open(manifest_file, "w", encoding="utf-8") as fd:
-            test_env = ev.active_environment()
+            test_env = active_environment()
             assert test_env is not None
 
             manifest: Dict[str, Dict[str, str]] = {}
@@ -368,7 +440,7 @@ def _mock_uploader(tmp_path: pathlib.Path):
             )
             self.pushed = []
 
-        def push(self, specs: List[spack.spec.Spec]):
+        def push(self, specs: List[spack.spec.Spec], *, config):
             self.pushed.extend(s.name for s in specs)
             return [], []
 
@@ -419,10 +491,11 @@ def test_correct_specs_are_pushed(
     expected,
     tmp_path: pathlib.Path,
     monkeypatch,
-    default_mock_concretization,
+    config,
+    mock_packages,
     temporary_store,
 ):
-    spec = default_mock_concretization("dttop")
+    spec = spack.concretize.concretize_one("dttop")
     PackageInstaller([spec.package], explicit=True, fake=True).install()
     slash_hash = f"/{spec.dag_hash()}"
 
@@ -446,6 +519,17 @@ def test_correct_specs_are_pushed(
 
     # Ensure no duplicates
     assert len(set(uploader.pushed)) == len(uploader.pushed)
+
+
+@pytest.mark.parametrize("build_deps,expected", [(True, {"b", "c"}), (False, {"c"})])
+def test_specs_to_be_packaged_only_dependencies_keeps_requested_dependencies(build_deps, expected):
+    """a --build--> b, a --link--> c, where a and b are requested. b is a dependency of a, so it is
+    packaged with --only dependencies, as long as build dependencies are."""
+    specs = create_dag(nodes=["a", "b", "c"], edges=[("a", "b", "build"), ("a", "c", "link")])
+    packaged = spack.cmd.buildcache._specs_to_be_packaged(
+        [specs["a"], specs["b"]], "dependencies", build_deps
+    )
+    assert {s.name for s in packaged} == expected
 
 
 @pytest.mark.parametrize("signed", [True, False])
@@ -480,9 +564,11 @@ def test_push_and_install_with_mirror_marked_unsigned_does_not_require_extra_fla
     ).install()
 
 
-def test_skip_no_redistribute(mock_packages, config):
+def test_skip_no_redistribute(mock_packages, config, capfd):
     specs = list(spack.concretize.concretize_one("no-redistribute-dependent").traverse())
     filtered = spack.cmd.buildcache._skip_no_redistribute_for_public(specs)
+    # the user must be told without --debug that specs were skipped
+    assert "cannot be redistributed" in capfd.readouterr().err
     assert not any(s.name == "no-redistribute" for s in filtered)
     assert any(s.name == "no-redistribute-dependent" for s in filtered)
 
@@ -532,12 +618,12 @@ def test_best_effort_vs_fail_fast_when_dep_not_installed(tmp_path: pathlib.Path,
 
     # nothing should be pushed due to --fail-fast.
     assert not os.listdir(tmp_path)
-    assert not spack.binary_distribution.update_cache_and_get_specs()
+    assert not spack.binary_distribution.update_cache_and_get_specs(config=spack.config.CONFIG)
 
     with pytest.raises(spack.cmd.buildcache.PackageNotInstalledError):
         buildcache("push", "--update-index", "my-mirror", "mpileaks^mpich")
 
-    specs = spack.binary_distribution.update_cache_and_get_specs()
+    specs = spack.binary_distribution.update_cache_and_get_specs(config=spack.config.CONFIG)
 
     # everything but mpich should be pushed
     mpileaks = mutable_database.query_local("mpileaks^mpich")[0]
@@ -557,7 +643,7 @@ def test_allow_missing_when_dep_not_installed(tmp_path: pathlib.Path, mutable_da
     # There should be warnings but no errors
     buildcache("push", "--update-index", "--allow-missing", "my-mirror", "mpileaks^mpich")
 
-    specs = spack.binary_distribution.update_cache_and_get_specs()
+    specs = spack.binary_distribution.update_cache_and_get_specs(config=spack.config.CONFIG)
 
     # Everything but mpich should be pushed
     mpileaks = mutable_database.query_local("mpileaks^mpich")[0]
@@ -586,7 +672,7 @@ def test_push_without_build_deps(
     buildcache(
         "push", "--update-index", "--without-build-dependencies", "my-mirror", f"/{s.dag_hash()}"
     )
-    assert spack.binary_distribution.update_cache_and_get_specs() == [s]
+    assert spack.binary_distribution.update_cache_and_get_specs(config=spack.config.CONFIG) == [s]
 
 
 @pytest.fixture(scope="function")
@@ -678,7 +764,7 @@ def test_install_v2_layout(
     assert "deprecated" in output
 
 
-def test_basic_migrate_unsigned(v2_buildcache_layout, mutable_config):
+def test_basic_migrate_unsigned(v2_buildcache_layout, mutable_config, mock_packages):
     """Make sure first unsigned migration results in usable buildcache,
     leaving the previous layout in place. Also test that a subsequent one
     doesn't need to migrate anything, and that using --delete-existing
@@ -704,6 +790,13 @@ def test_basic_migrate_unsigned(v2_buildcache_layout, mutable_config):
 
     assert "libdwarf" in output and "libelf" in output
 
+    # Migrated spec files are not labeled as the current format
+    manifests = list(test_mirror_path.glob("v3/manifests/spec/**/*.manifest.json"))
+    assert manifests
+    for manifest in manifests:
+        media_types = {b["mediaType"] for b in json.loads(manifest.read_text())["data"]}
+        assert "application/vnd.spack.spec.v5+json" in media_types
+
     output = buildcache("migrate", "--unsigned", "--delete-existing", "--yes-to-all", "my-mirror")
 
     # A second migration of the same mirror indicates neither spec
@@ -715,7 +808,7 @@ def test_basic_migrate_unsigned(v2_buildcache_layout, mutable_config):
     assert not os.path.exists(build_cache_path)
 
 
-def test_basic_migrate_signed(v2_buildcache_layout, mock_gnupghome, mutable_config):
+def test_basic_migrate_signed(v2_buildcache_layout, mock_gnupghome, mutable_config, mock_packages):
     """Test a signed migration requires a signing key, requires the public
     key originally used to sign the pkgs, fails and prints reasonable messages
     if those requirements are unmet, and eventually succeeds when they are met."""
@@ -754,7 +847,7 @@ def test_basic_migrate_signed(v2_buildcache_layout, mock_gnupghome, mutable_conf
     assert "libdwarf" in output and "libelf" in output
 
 
-def test_unsigned_migrate_of_signed_mirror(v2_buildcache_layout, mutable_config):
+def test_unsigned_migrate_of_signed_mirror(v2_buildcache_layout, mutable_config, mock_packages):
     """Test spack can do an unsigned migration of a signed buildcache by
     ignoring signatures and skipping re-signing."""
 
@@ -887,6 +980,100 @@ def test_buildcache_prune_orphaned_manifest(tmp_path, mutable_database, mock_gnu
     assert "Found 1 manifest(s) that are missing blobs" in output
 
     cache_entry.destroy()
+
+
+def test_buildcache_prune_unreadable_manifest_aborts(tmp_path, mutable_database, mock_gnupghome):
+    """If a manifest cannot be read, orphan pruning must not delete the blobs it references."""
+    mirror_url = f"file://{tmp_path}"
+    mirror("add", "--unsigned", "my-mirror", str(tmp_path))
+    spec = mutable_database.query_local("libelf", installed=True)[0]
+    buildcache("push", "--update-index", "my-mirror", f"/{spec.dag_hash()}")
+
+    cache_entry = URLBuildcacheEntry(mirror_url=mirror_url, spec=spec, allow_unsigned=True)
+    blob_urls = [
+        URLBuildcacheEntry.get_blob_url(mirror_url=mirror_url, record=blob)
+        for blob in cache_entry.read_manifest().data
+    ]
+    cache_entry.destroy()
+
+    # Truncate the spec manifest in the mirror. It is still listed, but reading it fails,
+    # so the prune cannot tell which blobs it references.
+    manifest_url = URLBuildcacheEntry.get_manifest_url(spec, mirror_url=mirror_url)
+    pathlib.Path(url_util.local_file_path(manifest_url)).write_text("", encoding="utf-8")
+
+    with pytest.raises(spack.buildcache_prune.BuildcachePruningException) as error:
+        buildcache("prune", "my-mirror")
+
+    assert manifest_url.split("/")[-1] in str(error.value)
+    assert all(web_util.url_exists(blob_url) for blob_url in blob_urls)
+
+
+@pytest.mark.skipif(getuid() == 0, reason="user is root")
+def test_buildcache_prune_unreadable_manifest_reports_cause(
+    tmp_path, mutable_database, mock_gnupghome
+):
+    """The abort error shows why the manifest could not be read."""
+    mirror_url = f"file://{tmp_path}"
+    mirror("add", "--unsigned", "my-mirror", str(tmp_path))
+    spec = mutable_database.query_local("libelf", installed=True)[0]
+    buildcache("push", "--update-index", "my-mirror", f"/{spec.dag_hash()}")
+
+    manifest_path = pathlib.Path(
+        url_util.local_file_path(URLBuildcacheEntry.get_manifest_url(spec, mirror_url=mirror_url))
+    )
+    manifest_path.chmod(0)
+    try:
+        with pytest.raises(spack.buildcache_prune.BuildcachePruningException) as error:
+            buildcache("prune", "my-mirror", "--dry-run")
+    finally:
+        manifest_path.chmod(0o644)
+
+    assert "SpackWebError:" in str(error.value)
+    assert "Permission denied" in str(error.value)
+
+
+def test_buildcache_prune_no_blobs_listed_aborts(tmp_path, mutable_database, mock_gnupghome):
+    """If no blobs are listed, orphan pruning must not delete every manifest."""
+    mirror_url = f"file://{tmp_path}"
+    mirror("add", "--unsigned", "my-mirror", str(tmp_path))
+    spec = mutable_database.query_local("libelf", installed=True)[0]
+    buildcache("push", "--update-index", "my-mirror", f"/{spec.dag_hash()}")
+
+    shutil.rmtree(tmp_path / spack.binary_distribution.buildcache_relative_blobs_path())
+
+    with pytest.raises(spack.buildcache_prune.BuildcachePruningException, match="No blobs"):
+        buildcache("prune", "my-mirror")
+
+    assert web_util.url_exists(URLBuildcacheEntry.get_manifest_url(spec, mirror_url=mirror_url))
+
+
+def test_buildcache_prune_skips_manifest_deleted_after_listing(
+    tmp_path, mutable_database, mock_gnupghome
+):
+    """A manifest deleted after it was listed is skipped, and its blobs are pruned as orphans."""
+    mirror_url = f"file://{tmp_path}"
+    mirror("add", "--unsigned", "my-mirror", str(tmp_path))
+    spec = mutable_database.query_local("libelf", installed=True)[0]
+    buildcache("push", "--update-index", "my-mirror", f"/{spec.dag_hash()}")
+
+    cache_entry = URLBuildcacheEntry(mirror_url=mirror_url, spec=spec, allow_unsigned=True)
+    blob_urls = [
+        URLBuildcacheEntry.get_blob_url(mirror_url=mirror_url, record=blob)
+        for blob in cache_entry.read_manifest().data
+    ]
+    cache_entry.destroy()
+
+    test_mirror = spack.mirrors.mirror.Mirror.from_local_path(str(tmp_path))
+    manifests, read_fn, blobs = spack.buildcache_prune._fetch_manifests(test_mirror)
+
+    # Delete the spec manifest after it was listed
+    web_util.remove_url(URLBuildcacheEntry.get_manifest_url(spec, mirror_url=mirror_url))
+
+    spack.buildcache_prune.prune_orphan(
+        test_mirror, manifests, read_fn, blobs, pruning_started_at=float("inf"), dry_run=False
+    )
+
+    assert not any(web_util.url_exists(blob_url) for blob_url in blob_urls)
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
@@ -1033,34 +1220,35 @@ def test_buildcache_prune_new_specs_race_condition(
     assert web_util.url_exists(manifest_url)
 
 
-def create_env_from_concrete_spec(spec: spack.spec.Spec):
+def create_env_from_concrete_spec(spec: Optional[spack.spec.Spec]):
     """Build cache index view source is current active environment"""
     # Create a unique environment for this spec only
-    env_name = f"specenv-{spec.dag_hash()}"
+    env_name = f"specenv-{spec.dag_hash()}" if spec else "nospec-env"
     if not ev.exists(env_name):
         env("create", "--without-view", env_name)
 
     e = ev.environment_from_name_or_dir(env_name)
-    with e:
-        add(f"{spec.name}/{spec.dag_hash()}")
-        # This should handle updating the environment to mark all packages as installed
-        install()
+    if spec:
+        with e:
+            add(f"{spec.name}/{spec.dag_hash()}")
+            # This should handle updating the environment to mark all packages as installed
+            install()
     return e
 
 
-def args_for_active_env(spec: spack.spec.Spec):
+def args_for_active_env(spec: Optional[spack.spec.Spec]):
     """Build cache index view source is an active environment"""
     env = create_env_from_concrete_spec(spec)
     return [env, []]
 
 
-def args_for_env_by_path(spec: spack.spec.Spec):
+def args_for_env_by_path(spec: Optional[spack.spec.Spec]):
     """Build cache index view source is an environment path"""
     env = create_env_from_concrete_spec(spec)
     return [nullcontext(), [env.path]]
 
 
-def args_for_env_by_name(spec: spack.spec.Spec):
+def args_for_env_by_name(spec: Optional[spack.spec.Spec]):
     """Build cache index view source is a managed environment name"""
     env = create_env_from_concrete_spec(spec)
     return [nullcontext(), [env.name]]
@@ -1135,6 +1323,29 @@ def test_buildcache_create_view_empty(
     assert not hashes_in_view
 
 
+def test_get_entries_from_cache_lists_root_and_view_indices(
+    tmp_path, mutable_config, mutable_database, mutable_mock_env_path
+):
+    """Listing INDEX manifests must find both the root index and view indices"""
+    mirror_directory = str(tmp_path)
+    mirror("add", "--unsigned", "my-mirror", mirror_directory)
+
+    spec = mutable_database.query_local("mpileaks")[0]
+    buildcache("push", "--update-index", "my-mirror", spec.format("{/hash}"))
+    _, env_args = args_for_env_by_path(spec)
+    buildcache("update-index", "--name", "test_view", "my-mirror", *env_args)
+
+    mirror_url = url_util.path_to_file_url(mirror_directory)
+    index_manifests, _ = get_entries_from_cache(mirror_url, BuildcacheComponent.INDEX)
+
+    found = {url_util.local_file_path(url) for url in index_manifests}
+    expected = {
+        url_util.local_file_path(URLBuildcacheEntry.get_index_url(mirror_url)),
+        url_util.local_file_path(URLBuildcacheEntry.get_index_url(mirror_url, "test_view")),
+    }
+    assert found == expected
+
+
 @pytest.mark.parametrize(
     "source_args", (args_for_active_env, args_for_env_by_path, args_for_env_by_name)
 )
@@ -1207,6 +1418,40 @@ def test_buildcache_create_view_append(
 
     # Test append to empty index view
     context, extra_args = source_args(mpileaks_specs[0])
+    with context:
+        command_args = [
+            "update-index",
+            "-y",
+            "--append",
+            "--name",
+            "test_view",
+            "my-mirror",
+        ] + extra_args
+        buildcache(*command_args)
+
+    hashes_in_view = read_specs_in_index(mirror_directory, "test_view")
+    # Assert all of the hashes for mpileaks_0_hashes exist in the view, and no other hashes
+    assert hashes_in_view == mpileaks_0_hashes
+
+    # Test duplicate append (no new specs)
+    context, extra_args = source_args(mpileaks_specs[0])
+    with context:
+        command_args = [
+            "update-index",
+            "-y",
+            "--append",
+            "--name",
+            "test_view",
+            "my-mirror",
+        ] + extra_args
+        buildcache(*command_args)
+
+    hashes_in_view = read_specs_in_index(mirror_directory, "test_view")
+    # Assert all of the hashes for mpileaks_0_hashes exist in the view, and no other hashes
+    assert hashes_in_view == mpileaks_0_hashes
+
+    # Test empty env append
+    context, extra_args = source_args(None)
     with context:
         command_args = [
             "update-index",
@@ -1413,6 +1658,40 @@ spack:
     assert uploader.pushed == ["libdwarf"]
 
 
+@pytest.mark.parametrize("args", [[], ["--group", "default"]])
+def test_buildcache_push_skips_install_false(
+    args, tmp_path: pathlib.Path, monkeypatch, install_mockery, mock_fetch, mutable_mock_env_path
+):
+    """Roots marked install: false are not pushed, so pushing after an install succeeds."""
+    env_dir = tmp_path / "myenv"
+    env_dir.mkdir()
+    (env_dir / "spack.yaml").write_text(
+        """\
+spack:
+  specs:
+  - libelf
+  - spec: libdwarf
+    install: false
+  view: false
+"""
+    )
+
+    mirror_dir = tmp_path / "mirror"
+    mirror_dir.mkdir()
+
+    uploader = _mock_uploader(mirror_dir)
+    monkeypatch.setattr(
+        spack.binary_distribution, "make_uploader", lambda *args, **kwargs: uploader
+    )
+
+    with ev.Environment(env_dir) as e:
+        e.concretize()
+        e.install_all(fake=True)
+        buildcache("push", "--unsigned", "--only", "package", *args, str(mirror_dir))
+
+    assert uploader.pushed == ["libelf"]
+
+
 def test_buildcache_push_with_multiple_groups(
     tmp_path: pathlib.Path, monkeypatch, install_mockery, mock_fetch, mutable_mock_env_path
 ):
@@ -1522,3 +1801,22 @@ def test_buildcache_push_group_requires_active_env(tmp_path: pathlib.Path):
 
     with pytest.raises(spack.main.SpackCommandError):
         buildcache("push", "--unsigned", "--group", "default", str(mirror_dir), fail_on_error=True)
+
+
+def test_buildcache_install_writes_module_files(
+    temporary_mirror, install_mockery, tcl_module_filename
+):
+    """Tests that buildcache install writes the module file of each spec it installs."""
+    install("--fake", "--no-cache", "dependent-install")
+    buildcache("push", "--unsigned", temporary_mirror, "dependent-install")
+    buildcache("update-index", temporary_mirror)
+    installed = spack.store.STORE.db.query()
+    uninstall("-y", "--all")
+    assert not any(os.path.exists(tcl_module_filename(s)) for s in installed)
+
+    buildcache("install", "--unsigned", "dependent-install")
+
+    assert {s.dag_hash() for s in spack.store.STORE.db.query()} == {
+        s.dag_hash() for s in installed
+    }
+    assert all(os.path.exists(tcl_module_filename(s)) for s in installed)

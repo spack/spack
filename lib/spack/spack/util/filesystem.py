@@ -8,7 +8,6 @@ import errno
 import fnmatch
 import glob
 import hashlib
-import io
 import itertools
 import numbers
 import os
@@ -46,14 +45,22 @@ from typing import (
 
 from spack.vendor.typing_extensions import Literal
 
-from spack.llnl.util import tty
-from spack.util import lang
-from spack.util.executable import Executable
+from spack.util import lang, tty
+from spack.util.executable import Executable, resolve_exe
 from spack.util.lang import dedupe, fnmatch_translate_multiple, memoized
 from spack.util.path import path_to_os_path, sanitize_win_longpath, system_path_filter
 
 if sys.platform == "win32":
     from ctypes import wintypes
+
+    from spack.util.win_acl import (
+        AccessControlEntry,
+        AceType,
+        FileAccessRights,
+        GenericAccessRights,
+        SecurityDescriptor,
+        get_file_owner,
+    )
 else:
     import grp
     import pwd
@@ -80,7 +87,6 @@ __all__ = [
     "force_symlink",
     "getuid",
     "chgrp",
-    "chmod_x",
     "copy",
     "install",
     "copy_tree",
@@ -250,15 +256,6 @@ def _win_rename(src, dst):
 
 
 @system_path_filter
-def msdos_escape_parens(path):
-    """MS-DOS interprets parens as grouping parameters even in a quoted string"""
-    if sys.platform == "win32":
-        return path.replace("(", "^(").replace(")", "^)")
-    else:
-        return path
-
-
-@system_path_filter
 def path_contains_subdirectory(path: str, root: str) -> bool:
     """Check if the path is a subdirectory of the root directory. Note: this is a symbolic check,
     and does not resolve symlinks."""
@@ -276,10 +273,10 @@ def possible_library_filenames(library_names):
     library filenames that may be found on the system (e.g. libfoo.so).
     """
     lib_extensions = library_extensions
-    return set(
+    return {
         ".".join((lib, extension))
         for lib, extension in itertools.product(library_names, lib_extensions)
-    )
+    }
 
 
 def paths_containing_libs(paths, library_names):
@@ -321,8 +318,11 @@ def filter_file(
     Args:
         regex: The regular expression to search for
         repl: The string to replace matches with
-        *filenames: One or more files to search and replace string: Treat regex as a plain string.
-            Default it False backup: Make backup file(s) suffixed with ``~``. Default is False
+        *filenames: One or more files to search and replace
+        string: Treat regex as a plain string. Default is False
+        backup: Keep the copy of the original that is made before filtering instead of deleting
+            it. The copy is a temporary file next to the original, with a generated name. Default
+            is False
         ignore_absent: Ignore any files that don't exist. Default is False
         start_at: Marker used to start applying the replacements. If a text line matches this
             marker filtering is started at the next line. All contents before the marker and the
@@ -391,7 +391,7 @@ def filter_file(
 
         except BaseException:
             # restore the original file
-            os.rename(temp_path, path)
+            rename(temp_path, path)
             errored = True
             raise
 
@@ -546,124 +546,8 @@ def exploding_archive_handler(tarball_container, stage):
 @system_path_filter
 def get_windows_file_security(path: str) -> str:
     if sys.platform == "win32":
-        # Validate path exists before calling API to get a clear Python error
-        if not os.path.exists(path):
-            raise FileNotFoundError(f"The system cannot find the path specified: '{path}'")
-
-        advapi = ctypes.WinDLL("advapi32", use_last_error=True)
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-
-        # SE_FILE_OBJECT applies to both files and directories
-        SE_FILE_OBJECT = 1
-        OWNER_SECURITY_INFO = 1
-        ERROR_SUCCESS = 0
-
-        # Describe LocalFree API
-        LocalFree = kernel32.LocalFree
-        LocalFree.argtypes = [wintypes.HLOCAL]
-        LocalFree.restype = wintypes.HLOCAL
-
-        # Describe GetNamedSecurityInfoW API
-        GetNamedSecurityInfo = advapi.GetNamedSecurityInfoW
-        GetNamedSecurityInfo.argtypes = [
-            wintypes.LPCWSTR,  # pObjectName (The path)
-            ctypes.c_int,  # ObjectType
-            wintypes.DWORD,  # SecurityInfo
-            ctypes.POINTER(wintypes.LPVOID),  # ppsidOwner
-            ctypes.POINTER(wintypes.LPVOID),  # ppsidGroup
-            ctypes.POINTER(wintypes.LPVOID),  # ppDacl
-            ctypes.POINTER(wintypes.LPVOID),  # ppSacl
-            ctypes.POINTER(wintypes.LPVOID),  # ppSecurityDescriptor
-        ]
-        GetNamedSecurityInfo.restype = wintypes.DWORD
-
-        # Describe LookupAccountSID API
-        LookupAccountSid = advapi.LookupAccountSidW
-        LookupAccountSid.argtypes = [
-            wintypes.LPCWSTR,  # lpSystemName
-            wintypes.LPVOID,  # Sid
-            wintypes.LPWSTR,  # Name
-            wintypes.LPDWORD,  # cchName
-            wintypes.LPWSTR,  # ReferencedDomainName
-            wintypes.LPDWORD,  # cchReferencedDomainName
-            ctypes.POINTER(ctypes.c_int),  # peUse
-        ]
-        LookupAccountSid.restype = ctypes.c_bool
-
-        p_sid_owner = wintypes.LPVOID()
-        psd = wintypes.LPVOID()
-
-        # Call GetNamedSecurityInfo directly with the path string
-        res = GetNamedSecurityInfo(
-            path,
-            SE_FILE_OBJECT,
-            OWNER_SECURITY_INFO,
-            ctypes.byref(p_sid_owner),
-            None,
-            None,
-            None,
-            ctypes.byref(psd),
-        )
-
-        if res != ERROR_SUCCESS:
-            raise ctypes.WinError(res, f"Failed to get security info for {path}")
-
-        try:
-            # establish vars for Lookup account sid return params
-            dwacct_name = wintypes.DWORD(0)
-            dw_domain_name = wintypes.DWORD(0)
-            e_use = ctypes.c_int()
-
-            # first call to lookup account SID to determine buffer sizes
-            success = LookupAccountSid(
-                None,
-                p_sid_owner,
-                None,
-                ctypes.byref(dwacct_name),
-                None,
-                ctypes.byref(dw_domain_name),
-                ctypes.byref(e_use),
-            )
-
-            # 122 is ERROR_INSUFFICIENT_BUFFER, which we expect
-            if not success:
-                err = ctypes.get_last_error()
-                # 122 is ERROR_INSUFFICIENT_BUFFER, which we want/expect!
-                if err != 122:
-                    raise ctypes.WinError(
-                        err, f"Unexpected error when obtaining buffer for : {path}"
-                    )
-
-            # create buffers
-            acct_name_buf = dwacct_name.value * wintypes.WCHAR
-            acct_name = acct_name_buf()
-            domain_name_buf = dw_domain_name.value * wintypes.WCHAR
-            domain_name = domain_name_buf()
-
-            # second call to fetch the actual names
-            success = LookupAccountSid(
-                None,
-                p_sid_owner,
-                acct_name,
-                ctypes.byref(dwacct_name),
-                domain_name,
-                ctypes.byref(dw_domain_name),
-                ctypes.byref(e_use),
-            )
-
-            if not success:
-                raise ctypes.WinError(
-                    ctypes.get_last_error(), f"Could not determine owner for : {path}"
-                )
-
-        finally:
-            # Free the security descriptor
-            if psd:
-                LocalFree(psd)
-
-        return acct_name.value
-    else:
-        raise RuntimeError("cannot determine Windows file security on non-Windows")
+        return get_file_owner(path)
+    raise RuntimeError("cannot determine Windows file security on non-Windows")
 
 
 @system_path_filter(arg_slice=slice(1))
@@ -704,6 +588,28 @@ def set_install_permissions(path):
     # Spack-maintained prefix, the permissions should not be modified.
     if islink(path):
         return
+    if sys.platform == "win32":
+        sd = SecurityDescriptor.from_file(path)
+        owner_sid = sd.owner
+        sd.clear_dacl()
+        owner_ace = AccessControlEntry(AceType.SDDL_ACCESS_ALLOWED, sid=owner_sid)
+        everyone_ace = AccessControlEntry(AceType.SDDL_ACCESS_ALLOWED, sid="WD")
+        # Owner always gets FILE_ALL_ACCESS so they retain DELETE and WRITE_DAC regardless
+        # of whether the implicit owner rights survive a copy or ownership transfer.
+        # Everyone gets the read-only equivalent of the Unix world bits (r-x for dirs, r-- for
+        # files); execute is omitted for files because Windows uses file extensions, not mode bits,
+        # to determine executability.
+        owner_ace.add_right(FileAccessRights.FILE_ALL_ACCESS)
+        if os.path.isdir(path):
+            everyone_ace.add_right(
+                FileAccessRights.FILE_GENERIC_READ | FileAccessRights.FILE_GENERIC_EXECUTE
+            )
+        else:
+            everyone_ace.add_right(FileAccessRights.FILE_GENERIC_READ)
+        sd.add_ace(owner_ace)
+        sd.add_ace(everyone_ace)
+        sd.apply(path)
+        return
     if os.path.isdir(path):
         os.chmod(path, 0o755)
     else:
@@ -736,7 +642,7 @@ def group_ids(uid: Optional[int] = None) -> List[int]:
 
 
 @system_path_filter(arg_slice=slice(1))
-def chgrp(path, group, follow_symlinks=True):
+def chgrp(path, group):
     """Implement the bash chgrp function on a single path"""
     if sys.platform == "win32":
         raise OSError("Function 'chgrp' is not supported on Windows")
@@ -747,24 +653,40 @@ def chgrp(path, group, follow_symlinks=True):
         gid = group
     if os.stat(path).st_gid == gid:
         return
-    if follow_symlinks:
-        os.chown(path, -1, gid)
-    else:
-        os.lchown(path, -1, gid)
+    os.chown(path, -1, gid)
 
 
-@system_path_filter(arg_slice=slice(1))
-def chmod_x(entry, perms):
-    """Implements chmod, treating all executable bits as set using the chmod
-    utility's ``+X`` option.
+def win_copy_exe_mode(src, dest):
+    """Propagate execute permission from *src* to *dest* on Windows.
+
+    Reads the DACL of *src*; if any Allow ACE grants execute, ORs FILE_GENERIC_EXECUTE
+    into every Allow ACE in *dest*'s DACL that does not already include it.
     """
-    mode = os.stat(entry).st_mode
-    if os.path.isfile(entry):
-        if not mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
-            perms &= ~stat.S_IXUSR
-            perms &= ~stat.S_IXGRP
-            perms &= ~stat.S_IXOTH
-    os.chmod(entry, perms)
+    # Masks that imply execute for file objects.  GENERIC_ALL / GENERIC_EXECUTE are
+    # checked separately because the generic bits don't overlap with the file-specific ones.
+    _FX = int(FileAccessRights.FILE_GENERIC_EXECUTE)
+    _GENERIC_X_MASKS = (
+        int(GenericAccessRights.GENERIC_EXECUTE),
+        int(GenericAccessRights.GENERIC_ALL),
+    )
+
+    def _grants_execute(ace) -> bool:
+        if ace.ace_type != AceType.SDDL_ACCESS_ALLOWED or not ace.rights:  # type: ignore[name-defined]
+            return False
+        # FILE_GENERIC_READ and FILE_GENERIC_EXECUTE share bits (READ_CONTROL,
+        # FILE_READ_ATTRIBUTES, SYNCHRONIZE), so `rights & FX != 0` is True for
+        # a read-only ACE (false positive).  Requiring all FX bits to be
+        # present (`== FX`) avoids that.  GENERIC_ALL/EXECUTE don't overlap with
+        # the file-specific mask at all, so they are checked separately.
+        return (ace.rights & _FX) == _FX or any(bool(ace.rights & m) for m in _GENERIC_X_MASKS)
+
+    src_sd = SecurityDescriptor.from_file(src)
+    if any(_grants_execute(ace) for ace in src_sd.dacl):
+        dst_sd = SecurityDescriptor.from_file(dest)
+        for ace in dst_sd.dacl:
+            if ace.ace_type == AceType.SDDL_ACCESS_ALLOWED and not _grants_execute(ace):  # type: ignore[name-defined]
+                ace.add_right(_FX)
+        dst_sd.apply(dest)
 
 
 @system_path_filter
@@ -772,6 +694,8 @@ def copy_mode(src, dest):
     """Set the mode of dest to that of src unless it is a link."""
     if islink(dest):
         return
+    if sys.platform == "win32":
+        return win_copy_exe_mode(src, dest)
     src_mode = os.stat(src).st_mode
     dest_mode = os.stat(dest).st_mode
     if src_mode & stat.S_IXUSR:
@@ -785,6 +709,8 @@ def copy_mode(src, dest):
 
 @system_path_filter
 def unset_executable_mode(path):
+    if sys.platform == "win32":
+        return
     mode = os.stat(path).st_mode
     mode &= ~stat.S_IXUSR
     mode &= ~stat.S_IXGRP
@@ -989,8 +915,11 @@ def install_tree(
 @system_path_filter
 def is_exe(path) -> bool:
     """Returns :obj:`True` iff the specified path exists, is a regular file, and has executable
-    permissions for the current process."""
-    return os.path.isfile(path) and os.access(path, os.X_OK)
+    permissions for the current process.
+
+    On Windows the extension may be omitted from ``path``, in which case the extensions in
+    ``PATHEXT`` are tried; see :func:`spack.util.executable.resolve_exe`."""
+    return resolve_exe(path) is not None
 
 
 def has_shebang(path) -> bool:
@@ -1040,15 +969,18 @@ def mkdirp(
 
     Arguments:
         paths: paths to create with mkdirp
-        mode: optional permissions to set on the created directory -- use OS default
-            if not provided
-        group: optional group for permissions of final created directory -- use OS
-            default if not provided. Only used if world write permissions are not set
+        mode: optional permissions to set on the created directory -- if not provided,
+            the OS default, or the nearest existing parent's permissions when
+            ``default_perms`` is ``"parents"``
+        group: optional group for permissions of final created directory -- if not provided,
+            the OS default, or the nearest existing parent's group when ``default_perms``
+            is ``"parents"``. Only used if world write permissions are not set
         default_perms: one of ``"parents"`` or ``"args"``. The default permissions that are set for
-            directories that are not themselves an argument for mkdirp. ``"parents"`` means
-            intermediate directories get the permissions of their direct parent directory,
-            ``"args"`` means intermediate get the same permissions specified in the arguments to
-            mkdirp -- default value is ``"args"``
+            created directories for which no permissions were given: intermediate directories,
+            and the leaf if ``mode`` is not provided. ``"parents"`` means they get the
+            permissions of the nearest existing parent directory, ``"args"`` means intermediate
+            directories get the same permissions specified in the arguments to mkdirp -- default
+            value is ``"args"``
     """
     default_perms = default_perms or "args"
     paths = path_to_os_path(*paths)
@@ -1057,21 +989,8 @@ def mkdirp(
             try:
                 last_parent, intermediate_folders = longest_existing_parent(path)
 
-                # create folders
-                os.makedirs(path)
-
-                # leaf folder permissions
-                if mode is not None:
-                    os.chmod(path, mode)
-                if group:
-                    chgrp_if_not_world_writable(path, group)
-                    if mode is not None:
-                        os.chmod(path, mode)  # reset sticky grp bit post chgrp
-
-                # for intermediate folders, change mode just for newly created
-                # ones and if mode_intermediate has been specified, otherwise
-                # intermediate folders list is not populated at all and default
-                # OS mode will be used
+                # Permissions for created directories that were not given any: intermediate
+                # ones, and the leaf if no mode was given.
                 if default_perms == "args":
                     intermediate_mode = mode
                     intermediate_group = group
@@ -1084,10 +1003,28 @@ def mkdirp(
                     msg += "Choose from 'args' or 'parents'."
                     raise ValueError(msg)
 
+                leaf_mode = mode if mode is not None else intermediate_mode
+                leaf_group = group if group is not None else intermediate_group
+
+                # create folders
+                os.makedirs(path)
+
+                # leaf folder permissions
+                if leaf_mode is not None:
+                    os.chmod(path, leaf_mode)
+                if leaf_group:
+                    chgrp_if_not_world_writable(path, leaf_group)
+                    if leaf_mode is not None:
+                        os.chmod(path, leaf_mode)  # reset sticky grp bit post chgrp
+
+                # for intermediate folders, change mode just for newly created
+                # ones and if mode_intermediate has been specified, otherwise
+                # intermediate folders list is not populated at all and default
+                # OS mode will be used
                 for intermediate_path in reversed(intermediate_folders):
                     if intermediate_mode is not None:
                         os.chmod(intermediate_path, intermediate_mode)
-                    if intermediate_group is not None:
+                    if intermediate_group:  # 0 is what os.stat reports on Windows
                         chgrp_if_not_world_writable(intermediate_path, intermediate_group)
                         if intermediate_mode is not None:
                             os.chmod(
@@ -1135,7 +1072,7 @@ def force_remove(*paths: str) -> None:
 
 @contextmanager
 @system_path_filter
-def working_dir(dirname: str, *, create: bool = False):
+def working_dir(dirname: Union[str, Path], *, create: bool = False):
     """Context manager to change the current working directory to ``dirname``.
 
     Args:
@@ -1149,7 +1086,7 @@ def working_dir(dirname: str, *, create: bool = False):
            pass
     """
     if create:
-        mkdirp(dirname)
+        mkdirp(str(dirname))
 
     orig_dir = os.getcwd()
     os.chdir(dirname)
@@ -1271,7 +1208,8 @@ def write_tmp_and_move(
     try:
         with f:
             try:
-                os.chmod(tmp, stat.S_IMODE(os.stat(filename).st_mode))
+                existing_mode = stat.S_IMODE(os.stat(filename).st_mode)
+                os.chmod(f.fileno() if os.chmod in os.supports_fd else tmp, existing_mode)
             except FileNotFoundError:
                 pass
             yield f
@@ -1294,7 +1232,7 @@ def touch(path):
     fd = None
     try:
         fd = os.open(path, perms)
-        os.utime(path, None)
+        os.utime(fd if os.utime in os.supports_fd else path, None)
     finally:
         if fd is not None:
             os.close(fd)
@@ -1303,7 +1241,9 @@ def touch(path):
 @system_path_filter
 def touchp(path):
     """Like ``touch``, but creates any parent directories needed for the file."""
-    mkdirp(os.path.dirname(path))
+    parent = os.path.dirname(path)
+    if parent:
+        mkdirp(parent)
     touch(path)
 
 
@@ -1312,7 +1252,7 @@ def force_symlink(src: str, dest: str) -> None:
     """Create a symlink at ``dest`` pointing to ``src``. Similar to ``ln -sf``."""
     try:
         symlink(src, dest)
-    except OSError:
+    except (FileExistsError, AlreadyExistsError):
         os.remove(dest)
         symlink(src, dest)
 
@@ -1374,12 +1314,19 @@ def windows_sfn(path: os.PathLike):
     if sys.platform == "win32":
         path = str(path)
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        _GetShortPathNameW = k32.GetShortPathNameW
+        _GetShortPathNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+        _GetShortPathNameW.restype = wintypes.DWORD
         # Method with null values returns size of short path name
-        sz = k32.GetShortPathNameW(path, None, 0)
+        sz = _GetShortPathNameW(path, None, 0)
+        if not sz:
+            raise ctypes.WinError(ctypes.get_last_error())
         # stub Windows types TCHAR[LENGTH]
         TCHAR_arr = ctypes.c_wchar * sz
         ret_str = TCHAR_arr()
-        k32.GetShortPathNameW(path, ctypes.byref(ret_str), sz)
+        status = _GetShortPathNameW(path, ret_str, sz)
+        if not status:
+            raise ctypes.WinError(ctypes.get_last_error())
         return ret_str.value
     return path
 
@@ -1639,6 +1586,8 @@ def visit_directory_tree(
 @system_path_filter
 def set_executable(path):
     """Set the executable bit on a file or directory."""
+    if sys.platform == "win32":
+        return
     mode = os.stat(path).st_mode
     if mode & stat.S_IRUSR:
         mode |= stat.S_IXUSR
@@ -1982,14 +1931,13 @@ def _find_max_depth(
     regex = re.compile(fnmatch_translate_multiple(filename_only_patterns))
     # Ordered dictionary that keeps track of what pattern found which files
     matched_paths: Dict[str, List[str]] = {f"pattern_{i}": [] for i, _ in enumerate(globs)}
-    # Ensure returned paths are always absolute
-    roots = [os.path.abspath(r) for r in roots]
     # Breadth-first search queue. Each element is a tuple of (depth, dir)
     dir_queue: Deque[Tuple[int, str]] = collections.deque()
     # Set of visited directories. Each element is a tuple of (inode, device)
     visited_dirs: Set[Tuple[int, int]] = set()
 
-    for root in roots:
+    # Ensure returned paths are always absolute
+    for root in (os.path.abspath(r) for r in roots):
         try:
             stat_root = os.stat(root)
         except OSError as e:
@@ -2633,20 +2581,6 @@ def find_all_libraries(root: str, recursive: bool = False) -> LibraryList:
 
 @system_path_filter
 @memoized
-def can_access_dir(path):
-    """Returns True if the argument is an accessible directory.
-
-    Args:
-        path: path to be tested
-
-    Returns:
-        True if ``path`` is an accessible directory, else False
-    """
-    return os.path.isdir(path) and os.access(path, os.R_OK | os.X_OK)
-
-
-@system_path_filter
-@memoized
 def can_write_to_dir(path):
     """Return True if the argument is a directory in which we can write.
 
@@ -2657,29 +2591,6 @@ def can_write_to_dir(path):
         True if ``path`` is an writeable directory, else False
     """
     return os.path.isdir(path) and os.access(path, os.R_OK | os.X_OK | os.W_OK)
-
-
-@system_path_filter
-@memoized
-def files_in(*search_paths):
-    """Returns all the files in paths passed as arguments.
-
-    Caller must ensure that each path in ``search_paths`` is a directory.
-
-    Args:
-        *search_paths: directories to be searched
-
-    Returns:
-        List of (file, full_path) tuples with all the files found.
-    """
-    files = []
-    for d in filter(can_access_dir, search_paths):
-        files.extend(
-            filter(
-                lambda x: os.path.isfile(x[1]), [(f, os.path.join(d, f)) for f in os.listdir(d)]
-            )
-        )
-    return files
 
 
 def is_readable_file(file_path):
@@ -2865,20 +2776,6 @@ def keep_modification_time(*filenames: str) -> Generator[None, None, None]:
 
 
 @contextmanager
-def temporary_file_position(stream):
-    orig_pos = stream.tell()
-    yield
-    stream.seek(orig_pos)
-
-
-@contextmanager
-def current_file_position(stream: IO, loc: int, relative_to=io.SEEK_CUR):
-    with temporary_file_position(stream):
-        stream.seek(loc, relative_to)
-        yield
-
-
-@contextmanager
 def temporary_dir(
     suffix: Optional[str] = None, prefix: Optional[str] = None, dir: Optional[str] = None
 ):
@@ -3059,44 +2956,29 @@ def _windows_symlink(
 
     Junction: A link to a directory on the same or different volume (drive letter) but not to a
     remote directory. Don't need System Administrator privileges."""
+    # Junctions and hard links do not accept unnormalized paths (e.g. doubled separators)
     source_path = os.path.normpath(src)
-    win_source_path = source_path
     link_path = os.path.normpath(dst)
 
     # Perform basic checks to make sure symlinking will succeed
     if os.path.lexists(link_path):
         raise AlreadyExistsError(f"Link path ({link_path}) already exists. Cannot create link.")
 
-    if not os.path.exists(source_path):
-        if os.path.isabs(source_path):
-            # An absolute source path that does not exist will result in a broken link.
-            raise SymlinkError(
-                f"Source path ({source_path}) is absolute but does not exist. Resulting "
-                f"link would be broken so not making link."
-            )
-        else:
-            # os.symlink can create a link when the given source path is relative to
-            # the link path. Emulate this behavior and check to see if the source exists
-            # relative to the link path ahead of link creation to prevent broken
-            # links from being made.
-            link_parent_dir = os.path.dirname(link_path)
-            relative_path = os.path.join(link_parent_dir, source_path)
-            if os.path.exists(relative_path):
-                # In order to work on windows, the source path needs to be modified to be
-                # relative because hardlink/junction dont resolve relative paths the same
-                # way as os.symlink. This is ignored on other operating systems.
-                win_source_path = relative_path
-            else:
-                raise SymlinkError(
-                    f"The source path ({source_path}) is not relative to the link path "
-                    f"({link_path}). Resulting link would be broken so not making link."
-                )
+    # Like os.symlink, a relative source path is relative to the directory containing the link,
+    # not to the current working directory. A symlink resolves it each time it is followed, but
+    # hard links and junctions are created once, from the absolute path.
+    abs_source_path = os.path.abspath(os.path.join(os.path.dirname(link_path), source_path))
+    if not os.path.exists(abs_source_path):
+        raise SymlinkError(
+            f"Source path ({source_path}) does not exist relative to the link path "
+            f"({link_path}). Resulting link would be broken so not making link."
+        )
 
     # Create the symlink
     if not _windows_can_symlink():
-        _windows_create_link(win_source_path, link_path)
+        _windows_create_symlink_fallback(abs_source_path, link_path)
     else:
-        os.symlink(source_path, link_path, target_is_directory=os.path.isdir(source_path))
+        os.symlink(source_path, link_path, target_is_directory=os.path.isdir(abs_source_path))
 
 
 def _windows_islink(path: str) -> bool:
@@ -3105,8 +2987,8 @@ def _windows_islink(path: str) -> bool:
     For Non-Windows: a link can be determined with the os.path.islink method.
     Windows-only methods will return false for other operating systems.
 
-    For Windows: spack considers symlinks, hard links, and junctions to
-    all be links, so if any of those are True, return True.
+    For Windows: spack considers symlinks and junctions to be links. Hard links are not, since
+    there is no way to tell which of the paths sharing a file is the link.
 
     Args:
         path (str): path to check if it is a link.
@@ -3114,7 +2996,7 @@ def _windows_islink(path: str) -> bool:
     Returns:
          bool - whether the path is any kind link or not.
     """
-    return any([os.path.islink(path), _windows_is_junction(path), _windows_is_hardlink(path)])
+    return os.path.islink(path) or _windows_is_junction(path)
 
 
 def _windows_is_hardlink(path: str) -> bool:
@@ -3123,6 +3005,10 @@ def _windows_is_hardlink(path: str) -> bool:
     will have a st_nlink value of 1, whereas a hard link will have a value
     larger than 1. Note that both the original and hard-linked file will
     return True because they share the same inode.
+
+    This method cannot determine the source and target link files,
+    it only has a sense of whether this file and another share a file id
+    in the file table.
 
     Args:
         path (str): Windows path to check for a hard link
@@ -3177,42 +3063,45 @@ def _windows_can_symlink() -> bool:
         return False
 
     tempdir = tempfile.mkdtemp()
-
-    dpath = os.path.join(tempdir, "dpath")
-    fpath = os.path.join(tempdir, "fpath.txt")
-
-    dlink = os.path.join(tempdir, "dlink")
-    flink = os.path.join(tempdir, "flink.txt")
-
-    touchp(fpath)
-    mkdirp(dpath)
-
     try:
-        os.symlink(dpath, dlink)
-        can_symlink_directories = os.path.islink(dlink)
-    except OSError:
-        can_symlink_directories = False
+        dpath = os.path.join(tempdir, "dpath")
+        fpath = os.path.join(tempdir, "fpath.txt")
 
-    try:
-        os.symlink(fpath, flink)
-        can_symlink_files = os.path.islink(flink)
-    except OSError:
-        can_symlink_files = False
+        dlink = os.path.join(tempdir, "dlink")
+        flink = os.path.join(tempdir, "flink.txt")
 
-    # Cleanup the test directory
-    shutil.rmtree(tempdir)
+        touchp(fpath)
+        mkdirp(dpath)
+
+        try:
+            os.symlink(dpath, dlink)
+            can_symlink_directories = os.path.islink(dlink)
+        except OSError:
+            can_symlink_directories = False
+
+        try:
+            os.symlink(fpath, flink)
+            can_symlink_files = os.path.islink(flink)
+        except OSError:
+            can_symlink_files = False
+    finally:
+        # Cleanup the test directory
+        shutil.rmtree(tempdir, ignore_errors=True)
 
     return can_symlink_directories and can_symlink_files
 
 
-def _windows_create_link(source: str, link: str):
-    """
-    Attempts to create a Hard Link or Junction as an alternative
-    to a symbolic link. This is called when symbolic links cannot
-    be created.
-    """
+def can_symlink() -> bool:
+    """Returns whether ``symlink`` creates symbolic links, rather than the junctions and hard
+    links it falls back to when the user lacks the privileges to create them"""
+    return sys.platform != "win32" or _windows_can_symlink()
+
+
+def _windows_create_symlink_fallback(source: str, link: str):
+    """Creates the fallback for a symbolic link when the user cannot create symbolic links: a
+    junction if ``source`` is a directory, or a hard link if it is a file."""
     if sys.platform != "win32":
-        raise SymlinkError("windows_create_link method can't be used on non-Windows OS.")
+        raise SymlinkError("Symlink fallbacks can't be created on non-Windows OS.")
     elif os.path.isdir(source):
         _windows_create_junction(source=source, link=link)
     elif os.path.isfile(source):
@@ -3235,6 +3124,8 @@ def _windows_create_junction(source: str, link: str):
         raise AlreadyExistsError("Link path already exists, cannot create a junction.")
     elif not os.path.isdir(source):
         raise SymlinkError("Source path is not a directory, cannot create a junction.")
+    elif not os.path.isabs(source):
+        raise SymlinkError(f"Junction source path ({source}) must be absolute.")
 
     import subprocess
 
@@ -3275,53 +3166,29 @@ def _windows_create_hard_link(path: str, link: str):
 
 
 def _windows_readlink(path: str, *, dir_fd=None):
-    """Spack utility to override of os.readlink method to work cross platform"""
-    if _windows_is_hardlink(path):
-        return _windows_read_hard_link(path)
-    elif _windows_is_junction(path):
+    """Spack utility to override of os.readlink method to work cross platform. Like os.readlink,
+    this raises OSError for hard links, since they are regular files."""
+    # os.readlink can read junctions from Python 3.8 onwards
+    if sys.version_info < (3, 8) and _windows_is_junction(path):
         return _windows_read_junction(path)
-    else:
-        return sanitize_win_longpath(os.readlink(path, dir_fd=dir_fd))
-
-
-def _windows_read_hard_link(link: str) -> str:
-    """Find all of the files that point to the same inode as the link"""
-    if sys.platform != "win32":
-        raise SymlinkError("Can't read hard link on non-Windows OS.")
-    link = os.path.abspath(link)
-    fsutil_cmd = ["fsutil", "hardlink", "list", link]
-    proc = subprocess.Popen(fsutil_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=True)
-    out, err = proc.communicate()
-    if proc.returncode != 0:
-        raise SymlinkError(f"An error occurred while reading hard link: {err.decode()}")
-
-    # fsutil response does not include the drive name, so append it back to each linked file.
-    drive, link_tail = os.path.splitdrive(os.path.abspath(link))
-    links = set([os.path.join(drive, p) for p in out.decode().splitlines()])
-    links.remove(link)
-    if len(links) == 1:
-        return links.pop()
-    elif len(links) > 1:
-        # TODO: How best to handle the case where 3 or more paths point to a single inode?
-        raise SymlinkError(f"Found multiple paths pointing to the same inode {links}")
-    else:
-        raise SymlinkError("Cannot determine hard link source path.")
+    return sanitize_win_longpath(os.readlink(path, dir_fd=dir_fd))
 
 
 def _windows_read_junction(link: str):
-    """Find the path that a junction points to."""
+    """Find the path that a junction points to. Only needed before Python 3.8."""
     if sys.platform != "win32":
         raise SymlinkError("Can't read junction on non-Windows OS.")
 
     link = os.path.abspath(link)
     link_basename = os.path.basename(link)
     link_parent = os.path.dirname(link)
-    fsutil_cmd = ["dir", "/a:l", link_parent]
-    proc = subprocess.Popen(fsutil_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=True)
+    # dir is a cmd builtin
+    cmd = ["cmd", "/C", "dir", "/a:l", link_parent]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     out, err = proc.communicate()
     if proc.returncode != 0:
         raise SymlinkError(f"An error occurred while reading junction: {err.decode()}")
-    matches = re.search(rf"<JUNCTION>\s+{link_basename} \[(.*)]", out.decode())
+    matches = re.search(rf"<JUNCTION>\s+{re.escape(link_basename)} \[(.*)]", out.decode())
     if matches:
         return matches.group(1)
     else:
@@ -3361,8 +3228,12 @@ class SymlinkError(OSError):
     """
 
 
-class AlreadyExistsError(SymlinkError):
+class AlreadyExistsError(SymlinkError, FileExistsError):
     """Link path already exists."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.errno = errno.EEXIST
 
 
 def fix_darwin_install_name(path: str) -> None:

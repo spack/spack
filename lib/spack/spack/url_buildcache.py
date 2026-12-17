@@ -10,20 +10,15 @@ import json
 import os
 import re
 import shutil
-import urllib.parse
 from contextlib import closing, contextmanager
-from datetime import datetime
-from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Callable, Dict, List, Optional, Tuple, Type
+from typing import Any, Dict, List, Optional, Tuple, Type
 
 import spack.vendor.jsonschema
 
-import spack.config as config
+import spack.config
 import spack.database
 import spack.error
-import spack.hash_types as ht
-import spack.llnl.util.tty as tty
 import spack.mirrors.mirror
 import spack.spec
 import spack.stage
@@ -32,11 +27,12 @@ import spack.util.filesystem as fsys
 import spack.util.gpg
 import spack.util.url as url_util
 import spack.util.web as web_util
+from spack import config
 from spack.mirrors.mirror import BINARY_MEDIA_TYPE_VERSION
 from spack.schema.url_buildcache_manifest import schema as buildcache_manifest_schema
+from spack.util import tty
 from spack.util.archive import ChecksumWriter
 from spack.util.crypto import hash_fun_for_algo
-from spack.util.executable import which
 
 #: The build cache layout version that this version of Spack creates.
 #: Version 3: Introduces content-addressable tarballs
@@ -44,6 +40,9 @@ CURRENT_BUILD_CACHE_LAYOUT_VERSION = 3
 
 #: The name of the default buildcache index manifest file
 INDEX_MANIFEST_FILE = "index.manifest.json"
+
+#: Simple regex for matching spec hashes
+SPEC_HASH_RE = re.compile(r"^[a-z0-9]{32}$")
 
 
 class BuildcacheComponent(enum.Enum):
@@ -141,18 +140,12 @@ class BuildcacheManifest:
             data=[BlobRecord.from_dict(blob_json) for blob_json in manifest_json["data"]],
         )
 
-    def get_blob_records(self, media_type: str) -> List[BlobRecord]:
-        """Return any blob records from the manifest matching the given media type"""
-        matches: List[BlobRecord] = []
-
-        for record in self.data:
-            if record.media_type == media_type:
-                matches.append(record)
-
-        if matches:
-            return matches
-
-        raise NoSuchBlobException(f"Manifest has no blobs of type {media_type}")
+    def get_blob_records(self, media_types: List[str]) -> List[BlobRecord]:
+        """Return the blob records from the manifest of the given media types, in their order"""
+        matches = [r for t in media_types for r in self.data if r.media_type == t]
+        if not matches:
+            raise NoSuchBlobException(f"Manifest has no blobs of type {', '.join(media_types)}")
+        return matches
 
 
 class URLBuildcacheEntry:
@@ -187,11 +180,23 @@ class URLBuildcacheEntry:
 
     SPEC_URL_REGEX = re.compile(r"(.+)/v([\d]+)/manifests/.+")
     LAYOUT_VERSION = 3
-    BUILDCACHE_INDEX_MEDIATYPE = f"application/vnd.spack.db.v{spack.database._DB_VERSION}+json"
-    SPEC_MEDIATYPE = f"application/vnd.spack.spec.v{spack.spec.SPECFILE_FORMAT_VERSION}+json"
-    TARBALL_MEDIATYPE = f"application/vnd.spack.install.v{BINARY_MEDIA_TYPE_VERSION}.tar+gzip"
-    PUBLIC_KEY_MEDIATYPE = "application/pgp-keys"
-    PUBLIC_KEY_INDEX_MEDIATYPE = "application/vnd.spack.keyindex.v1+json"
+    #: Media types of each component that are read, newest first. The first is the one written.
+    MEDIA_TYPES = {
+        BuildcacheComponent.INDEX: [
+            f"application/vnd.spack.db.v{i}+json"
+            for i in reversed(range(8, spack.database._DB_VERSION[0] + 1))
+        ],
+        BuildcacheComponent.SPEC: [
+            f"application/vnd.spack.spec.v{i}+json"
+            for i in reversed(range(5, spack.spec.SPECFILE_FORMAT_VERSION + 1))
+        ],
+        BuildcacheComponent.KEY: ["application/pgp-keys"],
+        BuildcacheComponent.KEY_INDEX: ["application/vnd.spack.keyindex.v1+json"],
+        BuildcacheComponent.TARBALL: [
+            f"application/vnd.spack.install.v{i}.tar+gzip"
+            for i in reversed(range(2, BINARY_MEDIA_TYPE_VERSION + 1))
+        ],
+    }
     BUILDCACHE_INDEX_FILE = "index.manifest.json"
     COMPONENT_PATHS = {
         BuildcacheComponent.MANIFEST: [f"v{LAYOUT_VERSION}", "manifests"],
@@ -237,7 +242,7 @@ class URLBuildcacheEntry:
 
         layout_contents = {"signing": "gpg"}
 
-        with TemporaryDirectory(dir=spack.stage.get_stage_root()) as tmpdir:
+        with TemporaryDirectory(dir=spack.stage.stage_root(spack.config.CONFIG)) as tmpdir:
             local_layout_path = os.path.join(tmpdir, "layout.json")
             with open(local_layout_path, "w", encoding="utf-8") as fd:
                 json.dump(layout_contents, fd)
@@ -277,6 +282,21 @@ class URLBuildcacheEntry:
         return f"{spec_formatted}.spec.manifest.json"
 
     @classmethod
+    def hash_from_manifest_name(cls, file) -> str:
+        """Extract the hash from a manifest file name"""
+        # Strip any leading prefix path and file suffix
+        manifest_name = file.split("/")[-1].replace(".spec.manifest.json", "")
+        parts = manifest_name.split("-")
+        if len(parts) < 3:
+            raise ValueError("Expected file with format <package-*>-<version>-<spec_hash>")
+        spec_hash = parts[-1]
+        if not SPEC_HASH_RE.match(spec_hash):
+            raise ValueError(
+                f"Expected spec hash with pattern {SPEC_HASH_RE.pattern} found {spec_hash}"
+            )
+        return spec_hash
+
+    @classmethod
     def get_manifest_url(cls, spec: spack.spec.Spec, mirror_url: str) -> str:
         """Given a concrete spec and a base url, return the full url where the
         spec manifest should be found"""
@@ -297,7 +317,8 @@ class URLBuildcacheEntry:
         elif buildcache_component == BuildcacheComponent.SPEC:
             return "*.spec.manifest.json"
         elif buildcache_component == BuildcacheComponent.INDEX:
-            return ".*index.manifest.json"
+            # Matches the root index as well as view indices (<view>/index.manifest.json)
+            return "*index.manifest.json"
         elif buildcache_component == BuildcacheComponent.KEY:
             return "*.key.manifest.json"
         elif buildcache_component == BuildcacheComponent.KEY_INDEX:
@@ -306,20 +327,22 @@ class URLBuildcacheEntry:
         raise BuildcacheEntryError(f"Not a manifest component: {buildcache_component}")
 
     @classmethod
-    def component_to_media_type(cls, component: BuildcacheComponent) -> str:
-        """Mapping from buildcache component to media type"""
-        if component == BuildcacheComponent.SPEC:
-            return cls.SPEC_MEDIATYPE
-        elif component == BuildcacheComponent.TARBALL:
-            return cls.TARBALL_MEDIATYPE
-        elif component == BuildcacheComponent.INDEX:
-            return cls.BUILDCACHE_INDEX_MEDIATYPE
-        elif component == BuildcacheComponent.KEY:
-            return cls.PUBLIC_KEY_MEDIATYPE
-        elif component == BuildcacheComponent.KEY_INDEX:
-            return cls.PUBLIC_KEY_INDEX_MEDIATYPE
+    def component_to_media_types(cls, component: BuildcacheComponent) -> List[str]:
+        """Media types of a buildcache component that are read, newest first"""
+        if component in cls.MEDIA_TYPES:
+            return cls.MEDIA_TYPES[component]
 
         raise BuildcacheEntryError(f"Not a blob component: {component}")
+
+    @classmethod
+    def current_component_to_media_type(cls, component: BuildcacheComponent) -> str:
+        """Media type of a buildcache component that is written"""
+        return cls.component_to_media_types(component)[0]
+
+    @classmethod
+    def oldest_component_to_media_type(cls, component: BuildcacheComponent) -> str:
+        """Oldest media type of a buildcache component that is read"""
+        return cls.component_to_media_types(component)[-1]
 
     def get_local_spec_path(self) -> str:
         """Convenience method to return the local path of a fetched spec file"""
@@ -335,7 +358,7 @@ class URLBuildcacheEntry:
         if not self.manifest:
             raise BuildcacheEntryError("Read manifest before accessing blob records")
 
-        records = self.manifest.get_blob_records(self.component_to_media_type(blob_type))
+        records = self.manifest.get_blob_records(self.component_to_media_types(blob_type))
 
         if len(records) == 0:
             raise BuildcacheEntryError(f"Manifest has no blob record of type {blob_type}")
@@ -370,7 +393,7 @@ class URLBuildcacheEntry:
         """
         if record not in self.stages:
             blob_url = self.get_blob_url(self.mirror_url, record)
-            blob_stage = spack.stage.Stage(blob_url)
+            blob_stage = spack.stage.stage_from_config(blob_url, config=spack.config.CONFIG)
 
             # Fetch the blob, or else cleanup and exit early
             try:
@@ -410,7 +433,7 @@ class URLBuildcacheEntry:
 
         for component in components:
             component_blobs = self.manifest.get_blob_records(
-                self.component_to_media_type(component)
+                self.component_to_media_types(component)
             )
 
             if len(component_blobs) == 0:
@@ -427,7 +450,7 @@ class URLBuildcacheEntry:
         if spack.util.gpg.is_clearsig(manifest_contents):
             if verify:
                 # Try to verify and raise if we fail
-                with TemporaryDirectory(dir=spack.stage.get_stage_root()) as tmpdir:
+                with TemporaryDirectory(dir=spack.stage.stage_root(spack.config.CONFIG)) as tmpdir:
                     manifest_path = os.path.join(tmpdir, "manifest.json.sig")
                     with open(manifest_path, "w", encoding="utf-8") as fd:
                         fd.write(manifest_contents)
@@ -557,6 +580,7 @@ class URLBuildcacheEntry:
         tmpdir: str,
         component_type: BuildcacheComponent = BuildcacheComponent.SPEC,
         signing_key: Optional[str] = None,
+        if_match: Optional[str] = None,
     ) -> None:
         """Given a BuildcacheManifest, push it to the mirror using the given manifest
         name.  The component_type is used to indicate what type of thing the manifest
@@ -581,26 +605,31 @@ class URLBuildcacheEntry:
             mirror_url, *cls.get_relative_path_components(component_type), manifest_file_name
         )
 
-        web_util.push_to_url(manifest_path, manifest_destination_url, keep_original=False)
+        web_util.push_to_url(
+            manifest_path, manifest_destination_url, keep_original=False, if_match=if_match
+        )
 
     @classmethod
-    def push_local_file_as_blob(
+    def push_blob_from_file(
         cls,
         local_file_path: str,
         mirror_url: str,
-        manifest_name: str,
         component_type: BuildcacheComponent,
         compression: str = "none",
-    ) -> None:
-        """Convenience method to push a local file to a mirror as a blob.  Both manifest
-        and blob are pushed as a component of the given component_type.  If ``compression``
-        is ``"gzip"`` the blob will be compressed before pushing, otherwise it will be pushed
-        uncompressed."""
-        cache_class = get_url_buildcache_class()
-        checksum_algo = "sha256"
-        blob_to_push = local_file_path
+    ) -> BlobRecord:
+        """Push a local file as a blob of the given component type and return its record.
 
-        with TemporaryDirectory(dir=spack.stage.get_stage_root()) as tmpdir:
+        Args:
+            local_file_path: Path the the file to push.
+            mirror_url: Base URL of the mirror to push to.
+            component_type: Component type of the blob that is being pushed.
+            compression: Type of compression to apply to blob on upload ('none' or 'gzip')
+
+        Return:
+            BlobRecord corresponding to uploaded blob.
+        """
+        checksum_algo = "sha256"
+        with TemporaryDirectory(dir=spack.stage.stage_root(spack.config.CONFIG)) as tmpdir:
             blob_to_push = os.path.join(tmpdir, os.path.basename(local_file_path))
 
             with compression_writer(blob_to_push, compression, checksum_algo) as (
@@ -611,17 +640,38 @@ class URLBuildcacheEntry:
 
             record = BlobRecord(
                 checker.length,
-                cache_class.component_to_media_type(component_type),
+                cls.current_component_to_media_type(component_type),
                 compression,
                 checksum_algo,
                 checker.hexdigest(),
             )
-            manifest = BuildcacheManifest(
-                layout_version=CURRENT_BUILD_CACHE_LAYOUT_VERSION, data=[record]
-            )
             cls.push_blob(mirror_url, blob_to_push, record)
+
+        return record
+
+    @classmethod
+    def push_local_file_as_blob(
+        cls,
+        local_file_path: str,
+        mirror_url: str,
+        manifest_name: str,
+        component_type: BuildcacheComponent,
+        compression: str = "none",
+        if_match: Optional[str] = None,
+    ) -> None:
+        """Push a local file as a blob and a manifest with just that blob"""
+        record = cls.push_blob_from_file(local_file_path, mirror_url, component_type, compression)
+        manifest = BuildcacheManifest(
+            layout_version=CURRENT_BUILD_CACHE_LAYOUT_VERSION, data=[record]
+        )
+        with TemporaryDirectory(dir=spack.stage.stage_root(spack.config.CONFIG)) as tmpdir:
             cls.push_manifest(
-                mirror_url, manifest_name, manifest, tmpdir, component_type=component_type
+                mirror_url,
+                manifest_name,
+                manifest,
+                tmpdir,
+                component_type=component_type,
+                if_match=if_match,
             )
 
     def push_binary_package(
@@ -640,7 +690,7 @@ class URLBuildcacheEntry:
         found.  Thus, any pre-existing files are first removed.
         """
 
-        spec_dict = spec.to_dict(hash=ht.dag_hash)
+        spec_dict = spec.to_dict()
         # TODO: Remove this key once oci buildcache no longer uses it
         spec_dict["buildcache_layout_version"] = 2
         tarball_content_length = os.stat(tarball_path).st_size
@@ -669,7 +719,7 @@ class URLBuildcacheEntry:
         blobs.append(
             BlobRecord(
                 tarball_content_length,
-                self.TARBALL_MEDIATYPE,
+                self.current_component_to_media_type(BuildcacheComponent.TARBALL),
                 compression,
                 checksum_algorithm,
                 tarball_checksum,
@@ -697,7 +747,7 @@ class URLBuildcacheEntry:
         blobs.append(
             BlobRecord(
                 metadata_size,
-                self.SPEC_MEDIATYPE,
+                self.current_component_to_media_type(BuildcacheComponent.SPEC),
                 compression,
                 checksum_algorithm,
                 metadata_checksum,
@@ -769,8 +819,6 @@ class URLBuildcacheEntryV2(URLBuildcacheEntry):
         self.spec: Optional[spack.spec.Spec] = spec
         self.allow_unsigned: bool = allow_unsigned
 
-        self.has_metadata: bool = False
-        self.has_tarball: bool = False
         self.has_signed: bool = False
         self.has_unsigned: bool = False
         self.spec_stage: Optional[spack.stage.Stage] = None
@@ -786,7 +834,6 @@ class URLBuildcacheEntryV2(URLBuildcacheEntry):
 
         self._checked_signed = False
         self._checked_unsigned = False
-        self._checked_exists = False
 
     @classmethod
     def get_layout_version(cls) -> int:
@@ -874,7 +921,9 @@ class URLBuildcacheEntryV2(URLBuildcacheEntry):
                 f"Mirror {self.mirror_url} does not have signed metadata for spec"
             )
 
-        self.spec_stage = spack.stage.Stage(self.remote_spec_url)
+        self.spec_stage = spack.stage.stage_from_config(
+            self.remote_spec_url, config=spack.config.CONFIG
+        )
 
         # Fetch the spec file, or else cleanup and exit early
         try:
@@ -933,7 +982,9 @@ class URLBuildcacheEntryV2(URLBuildcacheEntry):
             self.spec_stage.destroy()
             self.spec_stage = None
 
-        self.archive_stage = spack.stage.Stage(self.remote_archive_url)
+        self.archive_stage = spack.stage.stage_from_config(
+            self.remote_archive_url, config=spack.config.CONFIG
+        )
 
         # Fetch the archive file, or else cleanup and exit early
         try:
@@ -1016,6 +1067,7 @@ class URLBuildcacheEntryV2(URLBuildcacheEntry):
         tmpdir: str,
         component_type: BuildcacheComponent = BuildcacheComponent.SPEC,
         signing_key: Optional[str] = None,
+        if_match: Optional[str] = None,
     ) -> None:
         raise BuildcacheEntryError("v2 buildcache layout is unaware of manifests and blobs")
 
@@ -1027,6 +1079,7 @@ class URLBuildcacheEntryV2(URLBuildcacheEntry):
         manifest_name: str,
         component_type: BuildcacheComponent,
         compression: str = "none",
+        if_match: Optional[str] = None,
     ) -> None:
         raise BuildcacheEntryError("v2 buildcache layout is unaware of manifests and blobs")
 
@@ -1078,157 +1131,45 @@ def check_mirror_for_layout(mirror: spack.mirrors.mirror.Mirror):
         tty.warn(msg)
 
 
-def _entries_from_cache_aws_cli(url: str, tmpspecsdir: str, component_type: BuildcacheComponent):
-    """Use aws cli to sync all manifests into a local temporary directory.
-
-    Args:
-        url: prefix of the build cache on s3
-        tmpspecsdir: path to temporary directory to use for writing files
-        component_type: type of buildcache component to sync (spec, index, key, etc.)
-
-    Return:
-        A tuple where the first item is a list of local file paths pointing
-        to the manifests that should be read from the mirror, and the
-        second item is a function taking a url or file path and returning
-        a :class:`URLBuildcacheEntry` for that manifest.
-    """
-    read_fn = None
-    file_list = None
-    aws = which("aws")
-
-    cache_class = get_url_buildcache_class(layout_version=CURRENT_BUILD_CACHE_LAYOUT_VERSION)
-    if not aws:
-        tty.warn("Failed to use aws s3 sync to retrieve specs, falling back to parallel fetch")
-        return file_list, read_fn
-
-    def file_read_method(manifest_path: str) -> URLBuildcacheEntry:
-        cache_entry = cache_class(mirror_url=url, allow_unsigned=True)
-        cache_entry.read_manifest(manifest_url=manifest_path)
-        return cache_entry
-
-    include_pattern = cache_class.get_buildcache_component_include_pattern(component_type)
-    component_prefix = cache_class.get_relative_path_components(component_type)
-
-    component_url = url_util.join(url, *component_prefix)
-
-    sync_command_args = [
-        "s3",
-        "sync",
-        "--exclude",
-        "*",
-        "--include",
-        include_pattern,
-        component_url,
-        tmpspecsdir,
-    ]
-
-    # Use aws s3 ls to get mtimes of manifests
-    ls_command_args = ["s3", "ls", "--recursive", component_url]
-    s3_ls_regex = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s+\d+\s+(.+)$")
-
-    filename_to_mtime: Dict[str, float] = {}
-
-    tty.debug(f"Using aws s3 sync to download manifests from {component_url} to {tmpspecsdir}")
-
-    try:
-        aws(*sync_command_args, output=os.devnull, error=os.devnull)
-        file_list = fsys.find(tmpspecsdir, [include_pattern])
-        read_fn = file_read_method
-
-        # Use `aws s3 ls` to get mtimes of manifests
-        for line in aws(*ls_command_args, output=str, error=os.devnull).splitlines():
-            match = s3_ls_regex.match(line)
-            if match:
-                # Parse the url and use the S3 path of the file to derive the
-                # local path of the file (i.e. where `aws s3 sync` put it).
-                parsed_url = urllib.parse.urlparse(url)
-                s3_path = parsed_url.path.lstrip("/")
-                filename = match.group(2)
-                if s3_path and filename.startswith(s3_path):
-                    filename = filename[len(s3_path) :].lstrip("/")
-                local_path = url_util.join(tmpspecsdir, filename)
-
-                if Path(local_path).exists():
-                    filename_to_mtime[url_util.path_to_file_url(local_path)] = datetime.strptime(
-                        match.group(1), "%Y-%m-%d %H:%M:%S"
-                    ).timestamp()
-    except Exception as e:
-        tty.warn("Failed to use aws s3 sync to retrieve specs, falling back to parallel fetch")
-        raise e
-
-    return filename_to_mtime, read_fn
-
-
-def _entries_from_cache_fallback(url: str, tmpspecsdir: str, component_type: BuildcacheComponent):
-    """Use spack.util.web module to get a list of all the manifests at the remote url.
-
-    Args:
-        url: Base url of mirror (location of manifest files)
-        tmpspecsdir: path to temporary directory to use for writing files
-        component_type: type of buildcache component to sync (spec, index, key, etc.)
-
-    Return:
-        A tuple where the first item is a list of absolute file paths or
-        urls pointing to the manifests that should be read from the mirror,
-        and the second item is a function taking a url or file path of a manifest and
-        returning a :class:`URLBuildcacheEntry` for that manifest.
-    """
-    read_fn = None
-    filename_to_mtime = None
-
-    cache_class = get_url_buildcache_class(layout_version=CURRENT_BUILD_CACHE_LAYOUT_VERSION)
-
-    def url_read_method(manifest_url: str) -> URLBuildcacheEntry:
-        cache_entry = cache_class(mirror_url=url, allow_unsigned=True)
-        cache_entry.read_manifest(manifest_url)
-        return cache_entry
-
-    try:
-        filename_to_mtime = {}
-        component_path_parts = cache_class.get_relative_path_components(component_type)
-        component_prefix: str = url_util.join(url, *component_path_parts)
-        component_pattern = cache_class.get_buildcache_component_include_pattern(component_type)
-        for entry in web_util.list_url(component_prefix, recursive=True):
-            if fnmatch.fnmatch(entry, component_pattern):
-                entry_url = url_util.join(component_prefix, entry)
-                stat_result = web_util.stat_url(entry_url)
-                if stat_result is not None:
-                    filename_to_mtime[entry_url] = stat_result[1]  # mtime is second element
-        read_fn = url_read_method
-    except Exception as err:
-        # If we got some kind of S3 (access denied or other connection error), the first non
-        # boto-specific class in the exception is Exception.  Just print a warning and return
-        tty.warn(f"Encountered problem listing packages at {url}: {err}")
-
-    return filename_to_mtime, read_fn
-
-
-def get_entries_from_cache(url: str, tmpspecsdir: str, component_type: BuildcacheComponent):
+def get_entries_from_cache(url: str, component_type: BuildcacheComponent):
     """Get a list of all the manifests in the mirror and a function to read them.
 
     Args:
         url: Base url of mirror (location of spec files)
-        tmpspecsdir: Temporary location for writing files
         component_type: type of buildcache component to sync (spec, index, key, etc.)
 
     Return:
-        A tuple where the first item is a list of absolute file paths or
-        urls pointing to the manifests that should be read from the mirror,
-        and the second item is a function taking a url or file path and
-        returning a :class:`URLBuildcacheEntry` for that manifest.
+        A tuple where the first item is a dictionary from urls of the manifests in the
+        mirror to their modification times, and the second item is a function taking
+        a url and returning a :class:`URLBuildcacheEntry` for that manifest.
     """
-    callbacks: List[Callable] = []
-    if url.startswith("s3://"):
-        callbacks.append(_entries_from_cache_aws_cli)
+    cache_class = get_url_buildcache_class(layout_version=CURRENT_BUILD_CACHE_LAYOUT_VERSION)
 
-    callbacks.append(_entries_from_cache_fallback)
+    def read_fn(manifest_url: str) -> URLBuildcacheEntry:
+        cache_entry = cache_class(mirror_url=url, allow_unsigned=True)
+        cache_entry.read_manifest(manifest_url)
+        return cache_entry
 
-    for specs_from_cache_fn in callbacks:
-        file_to_mtime_mapping, read_fn = specs_from_cache_fn(url, tmpspecsdir, component_type)
-        if file_to_mtime_mapping:
-            return file_to_mtime_mapping, read_fn
+    component_path_parts = cache_class.get_relative_path_components(component_type)
+    component_prefix: str = url_util.join(url, *component_path_parts)
+    component_pattern = cache_class.get_buildcache_component_include_pattern(component_type)
 
-    raise ListMirrorSpecsError("Failed to get list of entries from {0}".format(url))
+    try:
+        entries = web_util.list_url_mtimes(component_prefix)
+    except OSError as e:
+        # Backend-specific errors (e.g. those from S3) get normalized to OSError.
+        raise ListMirrorSpecsError(f"Encountered problem listing packages at {url}: {e}") from e
+
+    filename_to_mtime = {
+        url_util.join(component_prefix, entry): mtime
+        for entry, mtime in entries.items()
+        if fnmatch.fnmatch(entry, component_pattern)
+    }
+
+    if not filename_to_mtime:
+        raise ListMirrorSpecsError(f"Failed to list specs in url {url}")
+
+    return filename_to_mtime, read_fn
 
 
 def validate_checksum(file_path, checksum_algorithm, expected_checksum) -> None:
@@ -1341,7 +1282,7 @@ def try_verify(specfile_path):
     Returns:
         ``True`` if the signature could be verified, ``False`` otherwise.
     """
-    suppress = config.get("config:suppress_gpg_warnings", False)
+    suppress = config.CONFIG.get("config:suppress_gpg_warnings", False)
 
     try:
         spack.util.gpg.verify(specfile_path, suppress_warnings=suppress)
@@ -1360,7 +1301,12 @@ class MirrorMetadata:
 
     __slots__ = ("url", "version", "view")
 
-    def __init__(self, url: str, version: int, view: Optional[str] = None):
+    def __init__(
+        self,
+        url: str,
+        version: int = CURRENT_BUILD_CACHE_LAYOUT_VERSION,
+        view: Optional[str] = None,
+    ):
         self.url = url
         self.version = version
         self.view = view

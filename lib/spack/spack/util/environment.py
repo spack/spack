@@ -5,6 +5,7 @@
 
 import collections
 import contextlib
+import difflib
 import inspect
 import json
 import os
@@ -18,9 +19,9 @@ import warnings
 from typing import Any, Callable, Dict, Iterable, List, MutableMapping, Optional, Tuple, Union
 
 import spack.error
-from spack.llnl.util import tty
+from spack.util import tty
 from spack.util.lang import dedupe
-from spack.util.path import path_to_os_path, system_path_filter
+from spack.util.path import system_path_filter
 
 # List is invariant, so List[str] is not a subtype of List[Union[str, pathlib.PurePath]].
 # Sequence is covariant, but because str itself is a subtype of Sequence[str], we cannot exclude it
@@ -48,22 +49,57 @@ SYSTEM_DIRS = [os.path.join(p, s) for s in SUFFIXES for p in SYSTEM_PATHS] + SYS
 #: used in the compiler wrapper's ``/usr/lib|/usr/lib64|...)`` case entry
 SYSTEM_DIR_CASE_ENTRY = "|".join(sorted(f'"{d}{suff}"' for d in SYSTEM_DIRS for suff in ("", "/")))
 
-_SHELL_SET_STRINGS = {
-    "sh": "export {0}={1};\n",
-    "csh": "setenv {0} {1};\n",
-    "fish": "set -gx {0} {1};\n",
-    "bat": 'set "{0}={1}"\n',
-    "pwsh": "$Env:{0}='{1}'\n",
-}
 
+class ShellCmdString:
+    """Formats commands to set or unset an environment variable for a given shell."""
 
-_SHELL_UNSET_STRINGS = {
-    "sh": "unset {0};\n",
-    "csh": "unsetenv {0};\n",
-    "fish": "set -e {0};\n",
-    "bat": 'set "{0}="\n',
-    "pwsh": "Set-Item -Path Env:{0}\n",
-}
+    _SET_STRINGS = {
+        "sh": "export {0}={1}",
+        "csh": "setenv {0} {1}",
+        "fish": "set -gx {0} {1}",
+        "bat": 'set "{0}={1}"',
+        "pwsh": "$Env:{0}='{1}'",
+    }
+
+    _UNSET_STRINGS = {
+        "sh": "unset {0}",
+        "csh": "unsetenv {0}",
+        "fish": "set -e {0}",
+        "bat": 'set "{0}="',
+        "pwsh": "Set-Item -Path Env:{0}",
+    }
+
+    #: separator used to terminate a statement and join it with the next one
+    _JOIN_STRINGS = {"sh": ";\n", "csh": ";\n", "fish": ";\n", "bat": "\n", "pwsh": "\n"}
+
+    def __init__(self, shell: str):
+        self.shell = shell
+
+    def set(self, name: str, value: str) -> str:
+        """Returns the command to set an environment variable to a value."""
+        return self._SET_STRINGS[self.shell].format(name, value)
+
+    def unset(self, name: str) -> str:
+        """Returns the command to unset an environment variable."""
+        return self._UNSET_STRINGS[self.shell].format(name)
+
+    def alias(self, name: str, code: str) -> List[str]:
+        if self.shell == "csh":
+            return [f'alias {name} "{code}"']
+        elif self.shell == "fish":
+            return [f"function {name}", code, "end"]
+        elif self.shell in ("bat", "pwsh"):
+            # Not implemented in Windows shells
+            return []
+        else:
+            # posix shell
+            return [f"alias {name}='{code}'"]
+
+    def join(self, cmds: List[str]) -> str:
+        """Joins a list of commands into a single, terminated script."""
+        cmds = cmds + [""]
+        sep = self._JOIN_STRINGS[self.shell]
+        return sep.join(cmds)
 
 
 TRACING_ENABLED = False
@@ -370,12 +406,16 @@ class SetPath(NameValueModifier):
         env[self.name] = self.value
 
 
+def _normalize_path(path: str) -> str:
+    return str(pathlib.PurePath(path))
+
+
 class AppendPath(NamePathModifier):
     def execute(self, env: MutableMapping[str, str]):
         tty.debug(f"AppendPath: {self.name}+{self.value}", level=3)
         environment_value = env.get(self.name, "")
         directories = environment_value.split(self.separator) if environment_value else []
-        directories.append(path_to_os_path(os.path.normpath(self.value)).pop())
+        directories.append(_normalize_path(self.value))
         env[self.name] = self.separator.join(directories)
 
 
@@ -384,7 +424,7 @@ class PrependPath(NamePathModifier):
         tty.debug(f"PrependPath: {self.name}+{self.value}", level=3)
         environment_value = env.get(self.name, "")
         directories = environment_value.split(self.separator) if environment_value else []
-        directories = [path_to_os_path(os.path.normpath(self.value)).pop()] + directories
+        directories = [_normalize_path(self.value)] + directories
         env[self.name] = self.separator.join(directories)
 
 
@@ -393,8 +433,8 @@ class RemoveFirstPath(NamePathModifier):
         tty.debug(f"RemoveFirstPath: {self.name}-{self.value}", level=3)
         environment_value = env.get(self.name, "")
         directories = environment_value.split(self.separator)
-        directories = [path_to_os_path(os.path.normpath(x)).pop() for x in directories]
-        val = path_to_os_path(os.path.normpath(self.value)).pop()
+        directories = [_normalize_path(x) for x in directories]
+        val = _normalize_path(self.value)
         if val in directories:
             directories.remove(val)
         env[self.name] = self.separator.join(directories)
@@ -405,8 +445,8 @@ class RemoveLastPath(NamePathModifier):
         tty.debug(f"RemoveLastPath: {self.name}-{self.value}", level=3)
         environment_value = env.get(self.name, "")
         directories = environment_value.split(self.separator)[::-1]
-        directories = [path_to_os_path(os.path.normpath(x)).pop() for x in directories]
-        val = path_to_os_path(os.path.normpath(self.value)).pop()
+        directories = [_normalize_path(x) for x in directories]
+        val = _normalize_path(self.value)
         if val in directories:
             directories.remove(val)
         env[self.name] = self.separator.join(directories[::-1])
@@ -415,14 +455,9 @@ class RemoveLastPath(NamePathModifier):
 class RemovePath(NamePathModifier):
     def execute(self, env: MutableMapping[str, str]):
         tty.debug(f"RemovePath: {self.name}-{self.value}", level=3)
-        environment_value = env.get(self.name, "")
-        directories = environment_value.split(self.separator)
-        directories = [
-            path_to_os_path(os.path.normpath(x)).pop()
-            for x in directories
-            if x != path_to_os_path(os.path.normpath(self.value)).pop()
-        ]
-        env[self.name] = self.separator.join(directories)
+        value = _normalize_path(self.value)
+        directories = map(_normalize_path, env.get(self.name, "").split(self.separator))
+        env[self.name] = self.separator.join(x for x in directories if x != value)
 
 
 class DeprioritizeSystemPaths(NameModifier):
@@ -430,9 +465,7 @@ class DeprioritizeSystemPaths(NameModifier):
         tty.debug(f"DeprioritizeSystemPaths: {self.name}", level=3)
         environment_value = env.get(self.name, "")
         directories = environment_value.split(self.separator) if environment_value else []
-        directories = deprioritize_system_paths(
-            [path_to_os_path(os.path.normpath(x)).pop() for x in directories]
-        )
+        directories = deprioritize_system_paths([_normalize_path(x) for x in directories])
         env[self.name] = self.separator.join(directories)
 
 
@@ -441,9 +474,7 @@ class PruneDuplicatePaths(NameModifier):
         tty.debug(f"PruneDuplicatePaths: {self.name}", level=3)
         environment_value = env.get(self.name, "")
         directories = environment_value.split(self.separator) if environment_value else []
-        directories = prune_duplicate_paths(
-            [path_to_os_path(os.path.normpath(x)).pop() for x in directories]
-        )
+        directories = prune_duplicate_paths([_normalize_path(x) for x in directories])
         env[self.name] = self.separator.join(directories)
 
 
@@ -796,21 +827,21 @@ class EnvironmentModifications:
         if "MANPATH" in new_env and not new_env["MANPATH"].endswith(os.pathsep):
             new_env["MANPATH"] += os.pathsep
 
-        cmds = ""
+        shell_cmd = ShellCmdString(shell)
+        cmds = []
 
         for name in sorted(set(modifications)):
             new = new_env.get(name, None)
             old = env.get(name, None)
             if explicit or new != old:
                 if new is None:
-                    cmds += _SHELL_UNSET_STRINGS[shell].format(name)
+                    cmds.append(shell_cmd.unset(name))
                 else:
                     value = new_env[name]
                     if shell not in ("bat", "pwsh"):
                         value = shlex.quote(value)
-                    cmd = _SHELL_SET_STRINGS[shell].format(name, value)
-                    cmds += cmd
-        return cmds
+                    cmds.append(shell_cmd.set(name, value))
+        return shell_cmd.join(cmds)
 
     @staticmethod
     def from_sourcing_file(
@@ -971,47 +1002,48 @@ class EnvironmentModifications:
                     before_list = list(dedupe(before_list))
                     after_list = list(dedupe(after_list))
                     # The reassembled cleaned entries
-                    value_before = sep.join(before_list)
                     value_after = sep.join(after_list)
 
-                # Paths that have been removed
-                remove_list = [ii for ii in before_list if ii not in after_list]
-                # Check that nothing has been added in the middle of
-                # before_list
-                remaining_list = [ii for ii in before_list if ii in after_list]
-                try:
-                    start = after_list.index(remaining_list[0])
-                    end = after_list.index(remaining_list[-1])
-                    search = sep.join(after_list[start : end + 1])
-                except IndexError:
-                    env.prepend_path(variable_name, value_after)
-                    continue
-
-                if search not in value_before:
-                    # We just need to set the variable to the new value
+                path_mods = _path_modifications(variable_name, before_list, after_list, sep)
+                if path_mods is None:
                     env.prepend_path(variable_name, value_after)
                 else:
-                    try:
-                        prepend_list = after_list[:start]
-                        prepend_list.reverse()  # Preserve order after prepend
-                    except KeyError:
-                        prepend_list = []
-                    try:
-                        append_list = after_list[end + 1 :]
-                    except KeyError:
-                        append_list = []
-
-                    for item in remove_list:
-                        env.remove_path(variable_name, item)
-                    for item in append_list:
-                        env.append_path(variable_name, item)
-                    for item in prepend_list:
-                        env.prepend_path(variable_name, item)
+                    env.extend(path_mods)
             else:
                 # We just need to set the variable to the new value
                 env.set(variable_name, value_after)
 
         return env
+
+
+def _path_modifications(
+    name: str, before: List[str], after: List[str], separator: str
+) -> Optional[EnvironmentModifications]:
+    """Returns the modifications turning ``before`` into ``after`` around their longest common
+    run of entries, or None if applying them to ``before`` would not give ``after``.
+    """
+    before_keys = [_normalize_path(x) for x in before]
+    after_keys = [_normalize_path(x) for x in after]
+    start, after_start, size = difflib.SequenceMatcher(
+        None, before_keys, after_keys, autojunk=False
+    ).find_longest_match(0, len(before), 0, len(after))
+    if size == 0:
+        # Nothing is kept: every entry of after is added in front
+        after_start = len(after)
+    end, after_end = start + size, after_start + size
+
+    # RemovePath removes every copy of an entry, including those in the kept run
+    if not set(before_keys[start:end]).isdisjoint(before_keys[:start] + before_keys[end:]):
+        return None
+
+    mods = EnvironmentModifications()
+    for entry in dedupe(before[:start] + before[end:], key=_normalize_path):
+        mods.remove_path(name, entry, separator=separator)
+    for entry in after[after_end:]:
+        mods.append_path(name, entry, separator=separator)
+    for entry in reversed(after[:after_start]):
+        mods.prepend_path(name, entry, separator=separator)
+    return mods
 
 
 def _set_or_unset_not_first(
@@ -1181,12 +1213,24 @@ def environment_after_sourcing_files(
     def _source_single_file(file_and_args, environment):
         shell_options_list = shell_options.split()
 
+        # The command below is a single string handed to a shell, so the file to be sourced,
+        # its arguments, and the interpreter are quoted to survive word splitting. The shell
+        # operators around them (source_command, suppress_output, concatenate_on_success) are
+        # shell syntax, and must be left alone.
+        if sys.platform == "win32":
+            # cmd.exe does not follow POSIX quoting rules, so pass arguments through unchanged
+            quoted_args = [str(x) for x in file_and_args]
+            python_exe = sys.executable
+        else:
+            quoted_args = [shlex.quote(str(x)) for x in file_and_args]
+            python_exe = shlex.quote(sys.executable)
+
         source_file = [source_command]
-        source_file.extend(x for x in file_and_args)
+        source_file.extend(quoted_args)
         source_file = " ".join(source_file)
 
         dump_cmd = "import os, json; print(json.dumps(dict(os.environ)))"
-        dump_environment_cmd = sys.executable + f' -E -c "{dump_cmd}"'
+        dump_environment_cmd = python_exe + f' -E -c "{dump_cmd}"'
 
         # Try to source the file
         source_file_arguments = (

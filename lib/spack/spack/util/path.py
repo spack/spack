@@ -7,8 +7,8 @@
 TODO: this is really part of spack.config. Consolidate it.
 """
 
-import contextlib
 import functools
+import ntpath
 import os
 import re
 import subprocess
@@ -16,7 +16,7 @@ import sys
 from typing import List, Optional, Union
 from urllib.parse import urlparse
 
-import spack.llnl.util.tty as tty
+from spack.util import tty
 from spack.util.lang import memoized
 
 __all__ = []
@@ -28,6 +28,19 @@ class Path:
     unix: int = 0
     windows: int = 1
     platform_path: int = windows if sys.platform == "win32" else unix
+
+
+def replace_prefix(path: str, prefix: str, variable: str) -> str:
+    """Replace ``prefix`` at the start of ``path`` with ``variable`` (e.g., ``$spack``).
+
+    Returns the absolute ``path`` as-is if it isn't ``prefix`` or inside it.
+    """
+    path = os.path.abspath(path)
+    if path == prefix:
+        return variable
+    if path.startswith(prefix + os.sep):
+        return os.path.join(variable, os.path.relpath(path, prefix))
+    return path
 
 
 def format_os_path(path: str, mode: int = Path.unix) -> str:
@@ -127,7 +140,16 @@ def sanitize_win_longpath(path: str) -> str:
     """Strip Windows extended path prefix from strings
     Returns sanitized string.
     no-op if extended path prefix is not present"""
-    return path.lstrip("\\\\?\\")
+    prefix = "\\\\?\\"
+    if not path.startswith(prefix):
+        return path
+    rest = path[len(prefix) :]
+    if rest[:4].upper() == "UNC\\":
+        return "\\\\" + rest[4:]
+    if ntpath.splitdrive(rest)[0]:
+        return rest
+    # Keep the prefix where removing it would break the path, e.g. \\?\Volume{GUID}\...
+    return path
 
 
 # This is intended to be longer than the part of the install path
@@ -335,25 +357,6 @@ padding_filter = _PaddingFilter(as_bytes=False)
 
 #: Callable that filters path-padding placeholders from bytes buffers
 padding_filter_bytes = _PaddingFilter(as_bytes=True)
-
-
-@contextlib.contextmanager
-def filter_padding():
-    """Context manager to safely disable path padding in all Spack output.
-
-    This is needed because Spack's debug output gets extremely long when we use a
-    long padded installation path.
-    """
-    # circular import
-    import spack.config
-
-    padding = spack.config.get("config:install_tree:padded_length", None)
-    if padding:
-        # filter out all padding from the install command output
-        with tty.output_filter(padding_filter):
-            yield
-    else:
-        yield  # no-op: don't filter unless padding is actually enabled
 
 
 def debug_padded_filter(string, level=1):

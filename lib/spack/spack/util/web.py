@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 
+import concurrent.futures
 import email.message
 import errno
 import functools
@@ -18,6 +19,7 @@ import sys
 import time
 import traceback
 import urllib.parse
+import warnings
 from html.parser import HTMLParser
 from http.client import IncompleteRead
 from pathlib import Path, PurePosixPath
@@ -31,16 +33,14 @@ import spack
 import spack.config
 import spack.error
 import spack.util.executable
-import spack.util.parallel
 import spack.util.url
 import spack.util.url as url_util
-from spack.llnl.util import tty
-from spack.util import lang
+from spack.util import lang, tty
+from spack.util import s3 as s3_util
 from spack.util.filesystem import mkdirp, working_dir
 
 from .executable import CommandNotFoundError, Executable
 from .gcs import GCSBlob, GCSBucket, GCSHandler
-from .s3 import UrllibS3Handler, get_s3_session
 
 
 class Retry:
@@ -112,6 +112,23 @@ def is_transient_error(e: Exception) -> bool:
         "ResponseStreamingError",
     ):
         return True
+    return False
+
+
+def is_precondition_error(e: Exception) -> bool:
+    """Return True if HTTP/Boto3 error is related to a precondition error.
+
+    Examples of precontition errors:
+        HTTP status code 412
+        Boto error 'PreconditionFailed'
+    """
+    if isinstance(e, HTTPError) and 412 == e.code:
+        return True
+
+    # Handle boto errors types by string name to avoid import
+    if "PreconditionFailed" in str(e):
+        return True
+
     return False
 
 
@@ -190,7 +207,7 @@ class SpackHTTPSHandler(HTTPSHandler):
 
 def custom_ssl_certs() -> Optional[Tuple[bool, str]]:
     """Returns a tuple (is_file, path) if custom SSL certifates are configured and valid."""
-    ssl_certs = spack.config.get("config:ssl_certs")
+    ssl_certs = spack.config.CONFIG.get("config:ssl_certs")
     if not ssl_certs:
         return None
     path = spack.config.substitute_path_variables(ssl_certs)
@@ -241,7 +258,7 @@ def set_curl_env_for_ssl_certs(curl: Executable) -> None:
 
 
 def _urlopen():
-    s3 = UrllibS3Handler()
+    s3 = s3_util.UrllibS3Handler()
     gcs = GCSHandler()
     error_handler = SpackHTTPDefaultErrorHandler()
 
@@ -257,8 +274,8 @@ def _urlopen():
 
     # And dynamically dispatch based on the config:verify_ssl.
     def dispatch_open(fullurl, data=None, timeout=None):
-        opener = with_ssl if spack.config.get("config:verify_ssl", True) else without_ssl
-        timeout = timeout or spack.config.get("config:connect_timeout", 10)
+        opener = with_ssl if spack.config.CONFIG.get("config:verify_ssl", True) else without_ssl
+        timeout = timeout or spack.config.CONFIG.get("config:connect_timeout", 10)
         return opener.open(fullurl, data, timeout)
 
     return dispatch_open
@@ -375,7 +392,7 @@ def read_text(url: str) -> str:
     """Fetch url and return the response body decoded as UTF-8 text."""
     try:
         return _read_text_with_retry(url)
-    except Exception as e:
+    except OSError as e:
         raise SpackWebError(f"Download of {url} failed: {e.__class__.__name__}: {e}")
 
 
@@ -383,12 +400,24 @@ def read_json(url: str):
     """Fetch url and return the response body parsed as JSON."""
     try:
         return _read_json_with_retry(url)
-    except Exception as e:
+    except OSError as e:
         raise SpackWebError(f"Download of {url} failed: {e.__class__.__name__}: {e}")
 
 
-def push_to_url(local_file_path, remote_path, keep_original=True, extra_args=None):
+def push_to_url(
+    local_file_path,
+    remote_path,
+    keep_original=True,
+    content_type: Optional[str] = None,
+    if_match: Optional[str] = None,
+):
     remote_url = urllib.parse.urlparse(remote_path)
+    if if_match and remote_url.scheme != "s3":
+        warnings.warn(
+            "Pushing to URL with `if_match` is only supported for s3:// URLS\n"
+            "Files may be overwritten unexpectedly."
+        )
+
     if remote_url.scheme == "file":
         remote_file_path = url_util.local_file_path(remote_url)
         mkdirp(os.path.dirname(remote_file_path))
@@ -409,15 +438,14 @@ def push_to_url(local_file_path, remote_path, keep_original=True, extra_args=Non
                     raise
 
     elif remote_url.scheme == "s3":
-        if extra_args is None:
-            extra_args = {}
+        extra_args = {}
+        if if_match is not None:
+            # API ref https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html
+            extra_args.update({"IfMatch": if_match})
+        if content_type is not None:
+            extra_args.update({"ContentType": content_type})
 
-        remote_path = remote_url.path
-        while remote_path.startswith("/"):
-            remote_path = remote_path[1:]
-
-        s3 = get_s3_session(remote_url, method="push")
-        s3.upload_file(local_file_path, remote_url.netloc, remote_path, ExtraArgs=extra_args)
+        s3_util.push_object(remote_path, local_file_path, extra_args)
 
         if not keep_original:
             os.remove(local_file_path)
@@ -459,7 +487,7 @@ def base_curl_fetch_args(url, timeout=0):
         "-L",  # resolve 3xx redirects
         url,
     ]
-    if not spack.config.get("config:verify_ssl"):
+    if not spack.config.CONFIG.get("config:verify_ssl"):
         curl_args.append("-k")
 
     if sys.stdout.isatty() and tty.msg_enabled():
@@ -467,7 +495,7 @@ def base_curl_fetch_args(url, timeout=0):
     else:
         curl_args.append("-sS")  # show errors if fail
 
-    connect_timeout = spack.config.get("config:connect_timeout", 10)
+    connect_timeout = spack.config.CONFIG.get("config:connect_timeout", 10)
     if timeout:
         connect_timeout = max(int(connect_timeout), int(timeout))
     if connect_timeout > 0:
@@ -544,7 +572,7 @@ def fetch_url_text(url, curl: Optional[Executable] = None, dest_dir="."):
     filename = os.path.basename(url)
     path = os.path.join(dest_dir, filename)
 
-    fetch_method = spack.config.get("config:url_fetch_method")
+    fetch_method = spack.config.CONFIG.get("config:url_fetch_method")
     tty.debug("Using '{0}' to fetch {1} into {2}".format(fetch_method, url, path))
     if fetch_method and fetch_method.startswith("curl"):
         curl_exe = curl or require_curl()
@@ -577,7 +605,7 @@ def fetch_url_text(url, curl: Optional[Executable] = None, dest_dir="."):
 def _url_exists_urllib_impl(url):
     with urlopen(
         Request(url, method="HEAD", headers={"User-Agent": SPACK_USER_AGENT}),
-        timeout=spack.config.get("config:connect_timeout", 10),
+        timeout=spack.config.CONFIG.get("config:connect_timeout", 10),
     ) as _:
         pass
 
@@ -603,7 +631,7 @@ def url_exists(url, curl=None):
     url_result = urllib.parse.urlparse(url)
 
     # Use curl if configured to do so
-    fetch_method = spack.config.get("config:url_fetch_method", "urllib")
+    fetch_method = spack.config.CONFIG.get("config:url_fetch_method", "urllib")
     use_curl = fetch_method.startswith("curl") and url_result.scheme not in ("gs", "s3")
     if use_curl:
         curl_exe = curl or require_curl()
@@ -611,7 +639,7 @@ def url_exists(url, curl=None):
         # Telling curl to fetch the first byte (-r 0-0) is supposed to be
         # portable.
         curl_args = fetch_method.split()[1:] + ["--stderr", "-", "-s", "-f", "-r", "0-0", url]
-        if not spack.config.get("config:verify_ssl"):
+        if not spack.config.CONFIG.get("config:verify_ssl"):
             curl_args.append("-k")
         _ = curl_exe(*curl_args, fail_on_error=False, output=os.devnull)
         return curl_exe.returncode == 0
@@ -623,15 +651,6 @@ def url_exists(url, curl=None):
     except Exception as e:
         tty.debug(f"Failure reading {url}: {e}")
         return False
-
-
-def _debug_print_delete_results(result):
-    if "Deleted" in result:
-        for d in result["Deleted"]:
-            tty.debug("Deleted {0}".format(d["Key"]))
-    if "Errors" in result:
-        for e in result["Errors"]:
-            tty.debug("Failed to delete {0} ({1})".format(e["Key"], e["Message"]))
 
 
 def remove_url(url, recursive=False):
@@ -646,36 +665,7 @@ def remove_url(url, recursive=False):
         return
 
     if url.scheme == "s3":
-        # Try to find a mirror for potential connection information
-        s3 = get_s3_session(url, method="push")
-        bucket = url.netloc
-        if recursive:
-            # Because list_objects_v2 can only return up to 1000 items
-            # at a time, we have to paginate to make sure we get it all
-            prefix = url.path.strip("/")
-            paginator = s3.get_paginator("list_objects_v2")
-            pages = paginator.paginate(Bucket=bucket, Prefix=prefix)
-
-            delete_request = {"Objects": []}
-            for item in pages.search("Contents"):
-                if not item:
-                    continue
-
-                delete_request["Objects"].append({"Key": item["Key"]})
-
-                # Make sure we do not try to hit S3 with a list of more
-                # than 1000 items
-                if len(delete_request["Objects"]) >= 1000:
-                    r = s3.delete_objects(Bucket=bucket, Delete=delete_request)
-                    _debug_print_delete_results(r)
-                    delete_request = {"Objects": []}
-
-            # Delete any items that remain
-            if len(delete_request["Objects"]):
-                r = s3.delete_objects(Bucket=bucket, Delete=delete_request)
-                _debug_print_delete_results(r)
-        else:
-            s3.delete_object(Bucket=bucket, Key=url.path.lstrip("/"))
+        s3_util.delete_objects(url, recursive)
         return
 
     elif url.scheme == "gs":
@@ -688,53 +678,6 @@ def remove_url(url, recursive=False):
         return
 
     # Don't even try for other URL schemes.
-
-
-def _iter_s3_contents(contents, prefix):
-    for entry in contents:
-        key = entry["Key"]
-
-        if not key.startswith("/"):
-            key = "/" + key
-
-        key = os.path.relpath(key, prefix)
-
-        if key == ".":
-            continue
-
-        yield key
-
-
-def _list_s3_objects(client, bucket, prefix, num_entries, start_after=None):
-    list_args = dict(Bucket=bucket, Prefix=prefix[1:], MaxKeys=num_entries)
-
-    if start_after is not None:
-        list_args["StartAfter"] = start_after
-
-    result = client.list_objects_v2(**list_args)
-
-    last_key = None
-    if result["IsTruncated"]:
-        last_key = result["Contents"][-1]["Key"]
-
-    iter = _iter_s3_contents(result["Contents"], prefix)
-
-    return iter, last_key
-
-
-def _iter_s3_prefix(client, url, num_entries=1024):
-    key = None
-    bucket = url.netloc
-    prefix = re.sub(r"^/*", "/", url.path)
-
-    while True:
-        contents, key = _list_s3_objects(client, bucket, prefix, num_entries, start_after=key)
-
-        for x in contents:
-            yield x
-
-        if not key:
-            break
 
 
 def _iter_local_prefix(path):
@@ -758,15 +701,33 @@ def list_url(url, recursive=False):
         ]
 
     if url.scheme == "s3":
-        s3 = get_s3_session(url, method="fetch")
-        if recursive:
-            return list(_iter_s3_prefix(s3, url))
-
-        return list(set(key.split("/", 1)[0] for key in _iter_s3_prefix(s3, url)))
+        return s3_util.list_objects(url, recursive)
 
     elif url.scheme == "gs":
         gcs = GCSBucket(url)
         return gcs.get_all_blobs(recursive=recursive)
+
+
+def list_url_mtimes(url: str) -> Dict[str, float]:
+    """Recursively list files under a URL with their modification times.
+
+    Args:
+        url: URL to list
+    Returns:
+        Dictionary from paths relative to the URL to modification times.
+    """
+    parsed_url = urllib.parse.urlparse(url)
+    local_path = url_util.local_file_path(parsed_url)
+
+    if local_path:
+        return {
+            str(PurePosixPath(Path(p))): os.stat(os.path.join(local_path, p)).st_mtime
+            for p in _iter_local_prefix(local_path)
+        }
+    elif parsed_url.scheme == "s3":
+        return s3_util.list_objects_mtimes(parsed_url)
+    else:
+        raise NotImplementedError(f"Unrecognized URL scheme: {parsed_url.scheme}")
 
 
 def stat_url(url: str) -> Optional[Tuple[int, float]]:
@@ -789,28 +750,13 @@ def stat_url(url: str) -> Optional[Tuple[int, float]]:
         return url_stat.st_size, url_stat.st_mtime
 
     elif parsed_url.scheme == "s3":
-        s3_bucket = parsed_url.netloc
-        s3_key = parsed_url.path.lstrip("/")
-
-        s3 = get_s3_session(url, method="fetch")
-
-        try:
-            head_request = s3.head_object(Bucket=s3_bucket, Key=s3_key)
-        except s3.ClientError as e:
-            if e.response["Error"]["Code"] == "404":
-                return None
-            raise e
-
-        mtime = head_request["LastModified"].timestamp()
-        size = head_request["ContentLength"]
-        return size, mtime
-
+        return s3_util.stat_object(url)
     else:
         raise NotImplementedError(f"Unrecognized URL scheme: {parsed_url.scheme}")
 
 
 def spider(
-    root_urls: Union[str, Iterable[str]], depth: int = 0, concurrency: Optional[int] = None
+    root_urls: Union[str, Iterable[str]], depth: int = 0, *, executor: concurrent.futures.Executor
 ):
     """Get web pages from root URLs.
 
@@ -820,7 +766,7 @@ def spider(
     Args:
         root_urls: root urls used as a starting point for spidering
         depth: level of recursion into links
-        concurrency: number of simultaneous requests that can be sent
+        executor: executor the requests are submitted to
 
     Returns:
         A dict of pages visited (URL) mapped to their full text and the set of visited links.
@@ -837,23 +783,20 @@ def spider(
         root = urllib.parse.urlparse(root_str)
         spider_args.append((root, go_deeper, _visited))
 
-    with spack.util.parallel.make_concurrent_executor(concurrency) as tp:
-        while current_depth <= depth:
-            tty.debug(
-                f"SPIDER: [depth={current_depth}, max_depth={depth}, urls={len(spider_args)}]"
-            )
-            results = [tp.submit(_spider, *one_search_args) for one_search_args in spider_args]
-            spider_args = []
-            go_deeper = current_depth < depth
-            for future in results:
-                sub_pages, sub_links, sub_spider_args, sub_visited = future.result()
-                _visited.update(sub_visited)
-                sub_spider_args = [(x, go_deeper, _visited) for x in sub_spider_args]
-                pages.update(sub_pages)
-                links.update(sub_links)
-                spider_args.extend(sub_spider_args)
+    while current_depth <= depth:
+        tty.debug(f"SPIDER: [depth={current_depth}, max_depth={depth}, urls={len(spider_args)}]")
+        results = [executor.submit(_spider, *one_search_args) for one_search_args in spider_args]
+        spider_args = []
+        go_deeper = current_depth < depth
+        for future in results:
+            sub_pages, sub_links, sub_spider_args, sub_visited = future.result()
+            _visited.update(sub_visited)
+            sub_spider_args = [(x, go_deeper, _visited) for x in sub_spider_args]
+            pages.update(sub_pages)
+            links.update(sub_links)
+            spider_args.extend(sub_spider_args)
 
-            current_depth += 1
+        current_depth += 1
 
     return pages, links
 

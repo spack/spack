@@ -8,8 +8,9 @@ import shlex
 import shutil
 import sys
 import tempfile
+import warnings
 from pathlib import Path
-from typing import List, Optional, Set, Tuple, Union
+from typing import Callable, Dict, List, Optional, Set, Tuple, Union
 
 import spack.cmd
 import spack.cmd.common
@@ -17,19 +18,19 @@ import spack.cmd.common.arguments
 import spack.cmd.modules
 import spack.config
 import spack.environment as ev
-import spack.environment.depfile as depfile
 import spack.environment.environment
 import spack.environment.shell
-import spack.llnl.util.tty as tty
 import spack.tengine
 import spack.util.filesystem as fs
-import spack.util.string as string
+from spack.active_environment import active_environment
 from spack.cmd.common import arguments
-from spack.llnl.util.tty.colify import colify
-from spack.llnl.util.tty.color import cescape, colorize
+from spack.environment import depfile
 from spack.traverse import traverse_nodes
+from spack.util import string, tty
 from spack.util.environment import EnvironmentModifications
 from spack.util.filesystem import islink, symlink
+from spack.util.tty.colify import colify
+from spack.util.tty.color import cescape, colorize
 
 description = "manage environments"
 section = "environments"
@@ -332,7 +333,6 @@ def env_activate(args):
     elif args.temp:
         env = create_temp_env_directory()
         env_path = os.path.abspath(env)
-        short_name = os.path.basename(env_path)
         view = not args.without_view
         ev.create_in_dir(env, with_view=view).write(regenerate=False)
         _tty_info(f"Created and activated temporary environment in {env_path}")
@@ -340,12 +340,10 @@ def env_activate(args):
     # Managed environment
     elif ev.exists(args.env_name) and not args.dir:
         env_path = ev.root(args.env_name)
-        short_name = args.env_name
 
     # Environment directory
     elif ev.is_env_dir(args.env_name):
         env_path = os.path.abspath(args.env_name)
-        short_name = os.path.basename(env_path)
 
     # create if user requested, and then recall recursively
     elif args.create:
@@ -358,10 +356,8 @@ def env_activate(args):
     else:
         tty.die("No such environment: '%s'" % args.env_name)
 
-    env_prompt = "[%s]" % short_name
-
     # We only support one active environment at a time, so deactivate the current one.
-    if ev.active_environment() is None:
+    if active_environment() is None:
         cmds = ""
         env_mods = EnvironmentModifications()
     else:
@@ -381,7 +377,7 @@ def env_activate(args):
         view = ev.default_view_name
 
     cmds += spack.environment.shell.activate_header(
-        env=active_env, shell=args.shell, prompt=env_prompt if args.prompt else None, view=view
+        env=active_env, shell=args.shell, prompt=args.prompt, view=view
     )
     env_mods.extend(spack.environment.shell.activate(env=active_env, view=view))
     cmds += env_mods.shell_modifications(args.shell)
@@ -442,7 +438,7 @@ def env_deactivate(args):
     if args.env or args.no_env or args.env_dir:
         tty.die("Calling spack env deactivate with --env, --env-dir and --no-env is ambiguous")
 
-    if ev.active_environment() is None:
+    if active_environment() is None:
         tty.die("No environment is currently active.")
 
     cmds = spack.environment.shell.deactivate_header(args.shell)
@@ -561,7 +557,7 @@ def _env_untrack_or_remove(
                 continue
 
             # check if an environment is included in another
-            if remove_env.path in env.included_concrete_env_root_dirs:
+            if remove_env.path in env.included_envs.root_dirs:
                 msg = f"Environment '{remove_env.name}' is used by environment '{env.name}'"
                 if force:
                     tty.warn(msg)
@@ -732,7 +728,7 @@ def env_rename(args):
         tty.die("The specified name does not correspond to a managed spack environment")
 
     # Guard against renaming from or to an active environment
-    active_env = ev.active_environment()
+    active_env = active_environment()
     if active_env:
         from_env = ev.Environment(from_path)
         if from_env.path == active_env.path:
@@ -797,13 +793,14 @@ def env_view_setup_parser(subparser):
 
 
 def env_view(args):
-    env = ev.active_environment()
+    env = active_environment()
 
     if not env:
         tty.msg("No active environment")
         return
 
     if args.action == ViewAction.regenerate:
+        env.warn_skipped_roots()
         env.regenerate_views()
     elif args.action == ViewAction.enable:
         if args.view_path:
@@ -825,7 +822,7 @@ def env_status_setup_parser(subparser):
 
 
 def env_status(args):
-    env = ev.active_environment()
+    env = active_environment()
     if env:
         if env.path == os.getcwd():
             tty.msg("Using %s in current directory: %s" % (ev.manifest_name, env.path))
@@ -872,10 +869,15 @@ def env_loads(args):
 
     loads_file = fs.join_path(env.path, "loads")
     with open(loads_file, "w", encoding="utf-8") as f:
+        installable = env.installable_roots()
         if not recurse_dependencies:
-            specs = [env.specs_by_hash[x.hash] for x in env.concretized_roots]
+            hashes = {s.dag_hash() for s in installable}
+            specs = [env.specs_by_hash[x.hash] for x in env.concretized_roots if x.hash in hashes]
         else:
-            specs = list(traverse_nodes(env.concrete_roots(), deptype=("link", "run")))
+            # key by hash: nodes shared with an included environment are distinct objects
+            specs = list(
+                traverse_nodes(installable, deptype=("link", "run"), key=lambda s: s.dag_hash())
+            )
         spack.cmd.modules.loads(module_type, specs, args, f)
 
     print("To load this environment, type:")
@@ -978,7 +980,7 @@ def env_revert(args):
 
 def env_depfile_setup_parser(subparser):
     """\
-    generate a depfile to exploit parallel builds across specs
+    (deprecated) generate a depfile to exploit parallel builds across specs
 
     requires the active environment to be concrete
     """
@@ -1032,10 +1034,16 @@ def env_depfile_setup_parser(subparser):
 
 
 def env_depfile(args):
+    warnings.warn(
+        "`spack env depfile` is deprecated and will be removed in Spack v1.4. Use "
+        "`spack install` instead, which builds packages in parallel and shares the jobserver "
+        "of a parent `make`."
+    )
+
     # Currently only make is supported.
     spack.cmd.require_active_env(args.subparser)
 
-    env = ev.active_environment()
+    env = active_environment()
 
     # What things do we build when running make? By default, we build the
     # root specs. If specific specs are provided as input, we build those.
@@ -1071,7 +1079,7 @@ def env_depfile(args):
 
 
 #: Dictionary mapping subcommand names and aliases to functions
-subcommand_functions = {}
+subcommand_functions: Dict[str, Callable] = {}
 
 
 #

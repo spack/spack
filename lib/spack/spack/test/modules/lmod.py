@@ -17,6 +17,7 @@ import spack.modules.error
 import spack.modules.lmod
 import spack.spec
 import spack.util.environment
+from spack.config import Configuration
 
 mpich_spec_string = "mpich@3.0.4"
 mpileaks_spec_string = "mpileaks"
@@ -135,9 +136,9 @@ class TestLmod:
             assert repetitions == 1
 
     def test_compilers_provided_different_name(
-        self, factory, module_configuration, compiler_factory
+        self, factory, module_configuration, compiler_factory, mutable_config: Configuration
     ):
-        with spack.config.override(
+        with mutable_config.override(
             "packages", {"llvm": {"externals": [compiler_factory(spec="llvm@3.3 +clang")]}}
         ):
             module_configuration("complex_hierarchy")
@@ -406,7 +407,7 @@ class TestLmod:
         def no_op_set(*args, **kwargs):
             pass
 
-        monkeypatch.setattr(spack.config, "set", no_op_set)
+        monkeypatch.setattr(spack.config.Configuration, "set", no_op_set)
 
         # Assert we have core compilers now
         writer, _ = factory(mpileaks_spec_string)
@@ -523,8 +524,8 @@ class TestLmod:
 
         # after removing both the implicit and explicit module, the modulerc file would be empty
         # and should be removed.
-        writer_cls.from_spec(spec, "default", False).remove()
-        writer_cls.from_spec(spec, "default", True).remove()
+        writer_cls.from_spec(spec, "default", False).remove_installation()
+        writer_cls.from_spec(spec, "default", True).remove_installation()
         assert not os.path.exists(writer.layout.modulerc)
         assert not os.path.exists(writer.layout.filename)
 
@@ -533,7 +534,7 @@ class TestLmod:
         writer.write()
         assert os.path.exists(writer.layout.filename)
         assert os.path.exists(writer.layout.modulerc)
-        writer.remove()
+        writer.remove_installation()
         assert not os.path.exists(writer.layout.modulerc)
         assert not os.path.exists(writer.layout.filename)
 
@@ -557,7 +558,7 @@ class TestLmod:
         assert len([x for x in content if hide_cmd_alt2 == x]) == 1
 
         # one version is removed
-        writer_alt1.remove()
+        writer_alt1.remove_installation()
         assert os.path.exists(writer.layout.modulerc)
         with open(writer.layout.modulerc, encoding="utf-8") as f:
             content = [line.strip() for line in f.readlines()]

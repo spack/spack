@@ -13,8 +13,7 @@ from types import TracebackType
 from typing import IO, Callable, Dict, Generator, Optional, Tuple, Type, Union
 
 import spack.error
-from spack.llnl.util import tty
-from spack.util import lang
+from spack.util import lang, tty
 from spack.util.string import plural
 
 if sys.platform != "win32":
@@ -25,6 +24,8 @@ __all__ = [
     "check_lock_safety",
     "CantCreateLockError",
     "DummyBackend",
+    "ForbiddenBackend",
+    "ForbiddenLockError",
     "Lock",
     "LockDowngradeError",
     "LockError",
@@ -91,24 +92,25 @@ class OpenFileTracker:
 
     def create_and_track(self, path: str) -> OpenFile:
         """Slow path: Open file, handle directory creation, track it."""
-        # Open the file and create it if it doesn't exist (incl. directories).
         try:
-            try:
-                fd = os.open(path, os.O_RDWR | os.O_CREAT)
-                mode = "rb+"
-            except PermissionError:
-                fd = os.open(path, os.O_RDONLY)
-                mode = "rb"
-        except OSError as e:
-            if e.errno != errno.ENOENT:
-                raise
-            # Directory missing, create and retry
+            fd = os.open(path, os.O_RDWR | os.O_CREAT)
+            mode = "rb+"
+        except FileNotFoundError as e:
+            # A parent directory is missing: create it and retry.
             try:
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 fd = os.open(path, os.O_RDWR | os.O_CREAT)
-            except OSError:
-                raise CantCreateLockError(path)
+            except OSError as retry_error:
+                raise CantCreateLockError(path, retry_error) from e
             mode = "rb+"
+        except OSError as e:
+            # The directory exists but the file cannot be opened read/write: try read-only.
+            try:
+                fd = os.open(path, os.O_RDONLY)
+            except FileNotFoundError:
+                # The lock file does not exist and we are not allowed to create it.
+                raise CantCreateLockError(path, e) from e
+            mode = "rb"
 
         # Get file identifier (device, inode) for tracking.
         stat = os.fstat(fd)
@@ -122,7 +124,11 @@ class OpenFileTracker:
             return existing
 
         # Track the new file.
-        fh = os.fdopen(fd, mode)
+        try:
+            fh = os.fdopen(fd, mode)
+        except OSError:
+            os.close(fd)
+            raise
         obj = OpenFile(fh, key)
         obj.refs += 1
         self._descriptors[key] = obj
@@ -359,6 +365,26 @@ class DummyBackend:
         pass
 
 
+class ForbiddenBackend:
+    """Lock backend that refuses every operation, for resources that must never be locked
+    (e.g. a read-only upstream database)."""
+
+    def __init__(self, message: str) -> None:
+        self._message = message
+
+    def prepare(self, op: int) -> None:
+        raise ForbiddenLockError(self._message)
+
+    def poll(self, op: int) -> bool:
+        raise ForbiddenLockError(self._message)
+
+    def release(self) -> None:
+        raise ForbiddenLockError(self._message)
+
+    def cleanup(self, path: str) -> None:
+        raise ForbiddenLockError(self._message)
+
+
 class Lock:
     """This is an implementation of a filesystem lock using Python's lockf.
 
@@ -425,11 +451,23 @@ class Lock:
         self.default_timeout = default_timeout or None
 
         if sys.platform != "win32" and enable:
-            self.backend: Union[PosixBackend, DummyBackend] = PosixBackend(
+            self.backend: Union[PosixBackend, DummyBackend, ForbiddenBackend] = PosixBackend(
                 path, start, length, debug=debug
             )
         else:
             self.backend = DummyBackend()
+
+    @property
+    def enabled(self) -> bool:
+        """True if this lock actually takes OS locks (False for the no-op backend)."""
+        return not isinstance(self.backend, DummyBackend)
+
+    @classmethod
+    def forbidden(cls, path: str, message: str, *, desc: str = "") -> "Lock":
+        """A lock that refuses every acquisition by raising a ForbiddenLockError."""
+        lock = cls(path, desc=desc, enable=False)
+        lock.backend = ForbiddenBackend(message)
+        return lock
 
     @staticmethod
     def _poll_interval_generator(
@@ -823,7 +861,12 @@ class LockTransaction:
 
     def __enter__(self):
         if self._enter() and self._acquire_fn:
-            return self._acquire_fn()
+            try:
+                return self._acquire_fn()
+            except BaseException:
+                # Release the lock without running the release function.
+                self._exit(None)
+                raise
 
     def __exit__(
         self,
@@ -923,7 +966,11 @@ class TryReadTransaction(ReadTransaction):
             return False
         self._acquired = True
         if outermost and self._acquire_fn:
-            self._acquire_fn()
+            try:
+                self._acquire_fn()
+            except BaseException:
+                self._exit(None)
+                raise
         return True
 
     def __exit__(
@@ -964,7 +1011,11 @@ class TryWriteTransaction(WriteTransaction):
             return False
         self._acquired = True
         if outermost and self._acquire_fn:
-            self._acquire_fn()
+            try:
+                self._acquire_fn()
+            except BaseException:
+                self._exit(None)
+                raise
         return True
 
     def __exit__(
@@ -980,6 +1031,11 @@ class TryWriteTransaction(WriteTransaction):
 
 class LockError(Exception):
     """Raised for any errors related to locks."""
+
+
+class ForbiddenLockError(LockError):
+    """Raised when acquiring a lock that is explicitly forbidden, e.g. on a read-only upstream
+    database."""
 
 
 class LockDowngradeError(LockError):
@@ -1030,7 +1086,8 @@ class LockROFileError(LockPermissionError):
 class CantCreateLockError(LockPermissionError):
     """Attempt to create a lock in an unwritable location."""
 
-    def __init__(self, path: str) -> None:
-        msg = "cannot create lock '%s': " % path
-        msg += "file does not exist and location is not writable"
+    def __init__(self, path: str, cause: OSError) -> None:
+        msg = f"cannot create lock '{path}': file does not exist and cannot be created"
+        if cause.strerror:
+            msg += f" ({cause.strerror})"
         super().__init__(msg)

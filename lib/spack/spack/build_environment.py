@@ -36,7 +36,6 @@ import inspect
 import io
 import multiprocessing
 import os
-import re
 import signal
 import sys
 import traceback
@@ -55,6 +54,7 @@ from typing import (
     Optional,
     Sequence,
     Set,
+    TextIO,
     Tuple,
     Type,
     Union,
@@ -68,11 +68,11 @@ import spack.compilers.libraries
 import spack.config
 import spack.deptypes as dt
 import spack.error
-import spack.llnl.util.tty as tty
 import spack.multimethod
 import spack.package_base
 import spack.paths
 import spack.platforms
+import spack.repo
 import spack.schema.environment
 import spack.spec
 import spack.stage
@@ -84,7 +84,8 @@ from spack import traverse
 from spack.enums import Context
 from spack.error import InstallError, NoHeadersError, NoLibrariesError
 from spack.install_test import spack_install_test_log
-from spack.llnl.util.tty.color import cescape, colorize
+from spack.util import tty
+from spack.util.ctest_log_parser import Severity
 from spack.util.environment import (
     SYSTEM_DIR_CASE_ENTRY,
     EnvironmentModifications,
@@ -99,8 +100,9 @@ from spack.util.environment import (
 from spack.util.executable import Executable
 from spack.util.filesystem import join_path, symlink
 from spack.util.lang import dedupe, stable_partition
-from spack.util.log_parse import make_log_context, parse_log_events
+from spack.util.log_parse import scan_log, write_block
 from spack.util.string import plural
+from spack.util.tty.color import cescape, colorize
 
 #
 # This can be set by the user to globally disable parallel builds.
@@ -120,10 +122,7 @@ SPACK_RPATH_DIRS = "SPACK_RPATH_DIRS"
 SPACK_STORE_INCLUDE_DIRS = "SPACK_STORE_INCLUDE_DIRS"
 SPACK_STORE_LINK_DIRS = "SPACK_STORE_LINK_DIRS"
 SPACK_STORE_RPATH_DIRS = "SPACK_STORE_RPATH_DIRS"
-SPACK_RPATH_DEPS = "SPACK_RPATH_DEPS"
-SPACK_LINK_DEPS = "SPACK_LINK_DEPS"
 SPACK_PREFIX = "SPACK_PREFIX"
-SPACK_INSTALL = "SPACK_INSTALL"
 SPACK_DEBUG = "SPACK_DEBUG"
 SPACK_SHORT_SPEC = "SPACK_SHORT_SPEC"
 SPACK_DEBUG_LOG_ID = "SPACK_DEBUG_LOG_ID"
@@ -138,8 +137,6 @@ elif sys.platform == "win32":
     dso_suffix = "dll"
 else:
     dso_suffix = "so"
-
-stat_suffix = "lib" if sys.platform == "win32" else "a"
 
 
 def shared_library_suffix(spec: spack.spec.Spec) -> str:
@@ -363,6 +360,12 @@ def clean_environment():
         "FCLIBS",  # Fortran variables
         "LDFLAGS",
         "LIBS",  # linker variables
+        "CUDAFLAGS",
+        "CUDA_PATH",
+        "CUDACXX",
+        "CUDAHOSTCXX",
+        "CUDAARCHS",
+        "CUDA_NVCC_EXECUTABLE",  # CUDA variables
     ]
     for v in build_system_vars:
         env.unset(v)
@@ -373,10 +376,10 @@ def clean_environment():
     for v in mpi_vars:
         env.unset(v)
 
-    build_lang = spack.config.get("config:build_language")
+    build_lang = spack.config.CONFIG.get("config:build_language")
     if build_lang:
         # Override language-related variables. This can be used to force
-        # English compiler messages etc., which allows parse_log_events to
+        # English compiler messages etc., which allows the log parser to
         # show useful matches.
         env.set("LC_ALL", build_lang)
 
@@ -416,7 +419,7 @@ def set_wrapper_environment_variables_for_flags(pkg, env):
     if pkg.keep_werror is not None:
         keep_werror = pkg.keep_werror
     else:
-        keep_werror = spack.config.get("config:flags:keep_werror")
+        keep_werror = spack.config.CONFIG.get("config:flags:keep_werror")
 
     _add_werror_handling(keep_werror, env)
 
@@ -436,7 +439,7 @@ def set_wrapper_environment_variables_for_flags(pkg, env):
         else:
             handler = pkg.flag_handler.__func__
 
-        injf, envf, bsf = handler(pkg, flag, spec.compiler_flags[flag][:])
+        injf, envf, bsf = handler(pkg, flag, spec.compiler_flags.get(flag, [])[:])
         inject_flags[flag] = injf or []
         env_flags[flag] = envf or []
         build_system_flags[flag] = bsf or []
@@ -471,6 +474,26 @@ def optimization_flags(compiler, target):
     return result
 
 
+def link_dirs_of(query: spack.spec.Spec) -> List[str]:
+    """Return the library directories a build uses to link against ``query``, as returned by
+    ``spec[name]``: those of its libraries, followed by its ``lib`` and ``lib64`` subdirectories
+    that exist."""
+    link_dirs = []
+    try:
+        # Locating libraries can be time consuming, so log start and finish.
+        tty.debug(f"Collecting libraries for {query.name}")
+        link_dirs.extend(query.libs.directories)
+        tty.debug(f"Libraries for {query.name} have been collected.")
+    except NoLibrariesError:
+        tty.debug(f"No libraries found for {query.name}")
+
+    for default_lib_dir in ("lib", "lib64"):
+        default_lib_prefix = os.path.join(query.prefix, default_lib_dir)
+        if os.path.isdir(default_lib_prefix):
+            link_dirs.append(default_lib_prefix)
+    return link_dirs
+
+
 def set_wrapper_variables(pkg, env):
     """Set environment variables used by the Spack compiler wrapper (which have the prefix
     ``SPACK_``) and also add the compiler wrappers to PATH.
@@ -483,13 +506,13 @@ def set_wrapper_variables(pkg, env):
     set_wrapper_environment_variables_for_flags(pkg, env)
 
     # Working directory for the spack command itself, for debug logs.
-    if spack.config.get("config:debug"):
+    if spack.config.CONFIG.get("config:debug"):
         env.set(SPACK_DEBUG, "TRUE")
     env.set(SPACK_SHORT_SPEC, pkg.spec.short_spec)
     env.set(SPACK_DEBUG_LOG_ID, pkg.spec.format("{name}-{hash:7}"))
     env.set(SPACK_DEBUG_LOG_DIR, spack.paths.spack_working_dir)
 
-    if spack.config.get("config:ccache"):
+    if spack.config.CONFIG.get("config:ccache"):
         # Enable ccache in the compiler wrapper
         env.set(SPACK_CCACHE_BINARY, spack.util.executable.which_string("ccache", required=True))
     else:
@@ -497,7 +520,7 @@ def set_wrapper_variables(pkg, env):
         env.set("CCACHE_DISABLE", "1")
 
     # Gather information about various types of dependencies
-    rpath_hashes = set(s.dag_hash() for s in get_rpath_deps(pkg))
+    rpath_hashes = {s.dag_hash() for s in get_rpath_deps(pkg)}
     link_deps = pkg.spec.traverse(root=False, order="topo", deptype=dt.LINK)
     external_link_deps, nonexternal_link_deps = stable_partition(link_deps, lambda d: d.external)
 
@@ -516,20 +539,7 @@ def set_wrapper_variables(pkg, env):
         # deps, so keying by name is wrong. In practice it is not problematic: we obtain the same
         # gcc-runtime / glibc here, and repeatedly add the same dirs that are later deduped.
         query = pkg.spec[dep.name]
-        dep_link_dirs = []
-        try:
-            # Locating libraries can be time consuming, so log start and finish.
-            tty.debug(f"Collecting libraries for {dep.name}")
-            dep_link_dirs.extend(query.libs.directories)
-            tty.debug(f"Libraries for {dep.name} have been collected.")
-        except NoLibrariesError:
-            tty.debug(f"No libraries found for {dep.name}")
-
-        for default_lib_dir in ("lib", "lib64"):
-            default_lib_prefix = os.path.join(dep.prefix, default_lib_dir)
-            if os.path.isdir(default_lib_prefix):
-                dep_link_dirs.append(default_lib_prefix)
-
+        dep_link_dirs = link_dirs_of(query)
         link_dirs[:0] = dep_link_dirs
         if dep.dag_hash() in rpath_hashes:
             rpath_dirs[:0] = dep_link_dirs
@@ -552,14 +562,16 @@ def set_wrapper_variables(pkg, env):
     include_dirs = list(dedupe(filter_system_paths(include_dirs)))
     rpath_dirs = list(dedupe(filter_system_paths(rpath_dirs)))
 
-    default_dynamic_linker_filter = spack.compilers.libraries.dynamic_linker_filter_for(pkg.spec)
+    default_dynamic_linker_filter = spack.compilers.libraries.dynamic_linker_filter_for(
+        pkg.spec, repo=spack.repo.PATH, cache=spack.compilers.libraries.COMPILER_CACHE
+    )
     if default_dynamic_linker_filter:
         rpath_dirs = default_dynamic_linker_filter(rpath_dirs)
 
     # Spack managed directories include the stage, store and upstream stores. We extend this with
     # their real paths to make it more robust (e.g. /tmp vs /private/tmp on macOS).
     spack_managed_dirs: Set[str] = {
-        spack.stage.get_stage_root(),
+        spack.stage.stage_root(spack.config.CONFIG),
         spack.store.STORE.db.root,
         *(db.root for db in spack.store.STORE.db.upstream_dbs),
     }
@@ -840,7 +852,7 @@ class EnvironmentVisitor:
     def __init__(self, *roots: spack.spec.Spec, context: Context):
         # For the roots (well, marked specs) we follow different edges
         # than for their deps, depending on the context.
-        self.root_hashes = set(s.dag_hash() for s in roots)
+        self.root_hashes = {s.dag_hash() for s in roots}
 
         if context == Context.BUILD:
             # Drop direct run deps in build context
@@ -985,13 +997,18 @@ class SetupContext:
         self.external: List[Tuple[spack.spec.Spec, UseMode]]
         self.nonexternal: List[Tuple[spack.spec.Spec, UseMode]]
         # Reverse so we go from leaf to root
-        self.nodes_in_subdag = set(id(s) for s, _ in specs_with_type)
+        self.nodes_in_subdag = {id(s) for s, _ in specs_with_type}
 
         # Split into non-external and external, maintaining topo order per group.
         self.external, self.nonexternal = stable_partition(
             reversed(specs_with_type), lambda t: t[0].external
         )
-        self.should_be_runnable = UseMode.BUILDTIME_DIRECT | UseMode.RUNTIME_EXECUTABLE
+        # PATH entries of the run environment come from modules:prefix_inspections
+        self.should_prepend_bin_dirs = (
+            UseMode(0)
+            if context == Context.RUN
+            else UseMode.BUILDTIME_DIRECT | UseMode.RUNTIME_EXECUTABLE
+        )
         self.should_setup_run_env = (
             UseMode.BUILDTIME_DIRECT | UseMode.RUNTIME | UseMode.RUNTIME_EXECUTABLE
         )
@@ -999,8 +1016,9 @@ class SetupContext:
         self.should_setup_build_env = UseMode.ROOT if context == Context.BUILD else UseMode(0)
 
         if context == Context.RUN or context == Context.TEST:
-            self.should_be_runnable |= UseMode.ROOT
             self.should_setup_run_env |= UseMode.ROOT
+        if context == Context.TEST:
+            self.should_prepend_bin_dirs |= UseMode.ROOT
 
         # Everything that calls setup_run_environment and setup_dependent_* needs globals set.
         self.should_set_package_py_globals = (
@@ -1063,8 +1081,8 @@ class SetupContext:
             if self.should_setup_build_env & flag:
                 spack.builder.create(pkg).setup_build_environment(env)
 
-            if self.should_be_runnable & flag:
-                self._make_runnable(dspec, env)
+            if self.should_prepend_bin_dirs & flag:
+                self._prepend_bin_dirs(dspec, env)
 
             if self.should_setup_run_env & flag:
                 run_env_mods = EnvironmentModifications()
@@ -1095,7 +1113,7 @@ class SetupContext:
             if os.path.isdir(pcdir):
                 env.prepend_path("PKG_CONFIG_PATH", pcdir)
 
-    def _make_runnable(self, dep: spack.spec.Spec, env: EnvironmentModifications):
+    def _prepend_bin_dirs(self, dep: spack.spec.Spec, env: EnvironmentModifications):
         if is_system_path(dep.prefix):
             return
 
@@ -1135,7 +1153,7 @@ def _setup_pkg_and_run(
 
     ``_setup_pkg_and_run`` is called by the child process created in
     ``start_build_process()``, and its main job is to run ``function()`` on behalf of
-    some Spack installation (see :ref:`spack.installer.PackageInstaller._complete_task`).
+    some Spack installation (see :ref:`spack.old_installer.PackageInstaller._complete_task`).
 
     The child process is passed a ``write_pipe``, on which it's expected to send one of
     the following:
@@ -1184,6 +1202,7 @@ def _setup_pkg_and_run(
         if stderr_pipe is not None:
             os.dup2(stderr_pipe.fileno(), sys.stderr.fileno())
             stderr_pipe.close()
+        tty.clear_isatty_cache()
 
         pkg = serialized_pkg.restore()
 
@@ -1378,12 +1397,10 @@ def start_build_process(
             except Exception:
                 pass
 
-        mflags = os.environ.get("MAKEFLAGS")
-        if mflags is not None:
-            m = re.search(r"--jobserver-[^=]*=(\d),(\d)", mflags)
-            if m:
-                jobserver_fd1 = Connection(int(m.group(1)))
-                jobserver_fd2 = Connection(int(m.group(2)))
+        jobserver_fds = spack.util.executable.jobserver_fds(os.environ.get("MAKEFLAGS", ""))
+        if jobserver_fds:
+            jobserver_fd1 = Connection(jobserver_fds[0])
+            jobserver_fd2 = Connection(jobserver_fds[1])
 
         p = BuildProcess(
             target=_setup_pkg_and_run,
@@ -1653,27 +1670,27 @@ def _make_child_error(msg, module, name, traceback, log, log_type, context):
     return ChildError(msg, module, name, traceback, log, log_type, context)
 
 
-def write_log_summary(out, log_type, log, last=None):
-    errors, warnings, _ = parse_log_events(log)
-    nerr = len(errors)
-    nwar = len(warnings)
-
-    if nerr > 0:
-        if last and nerr > last:
-            errors = errors[-last:]
-            nerr = last
-
-        # If errors are found, only display errors
-        out.write("\n%s found in %s log:\n" % (plural(nerr, "error"), log_type))
-        out.write(make_log_context(errors))
-    elif nwar > 0:
-        if last and nwar > last:
-            warnings = warnings[-last:]
-            nwar = last
-
-        # If no errors are found but warnings are, display warnings
-        out.write("\n%s found in %s log:\n" % (plural(nwar, "warning"), log_type))
-        out.write(make_log_context(warnings))
+def write_log_summary(
+    out: TextIO, log_type: str, log: Union[str, TextIO, List[str]], last: Optional[int] = None
+) -> None:
+    """Print highlighted errors from a log file with surrounding context. If the log does not
+    contain errors, print warnings instead. If ``last`` is given, only show the last so many
+    excerpts from the log (which may contain more errors/warnings than ``last``)."""
+    blocks = list(scan_log(log))
+    if not blocks:
+        return
+    # If errors are found, only display blocks containing errors.
+    error_blocks = [
+        b for b in blocks if any(m.severity is Severity.ERROR for m in b.matches.values())
+    ]
+    severity = Severity.ERROR if error_blocks else Severity.WARNING
+    blocks = error_blocks or blocks
+    if last:
+        blocks = blocks[-last:]
+    num = sum(m.severity is severity for b in blocks for m in b.matches.values())
+    out.write(f"\n{plural(num, severity.name.lower())} found in {log_type} log:\n")
+    for block in blocks:
+        write_block(out, block)
 
 
 class ModuleChangePropagator:

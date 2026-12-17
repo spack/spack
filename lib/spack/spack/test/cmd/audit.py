@@ -4,6 +4,7 @@
 import pytest
 
 import spack.audit
+import spack.paths
 from spack.main import SpackCommand
 from spack.test.conftest import MockHTTPResponse
 
@@ -30,9 +31,10 @@ def test_audit_packages(pkgs, expected_returncode, mutable_config, mock_packages
 
 def test_audit_configs(mutable_config, mock_packages):
     """Sanity check ``spack audit packages`` to make sure it works."""
-    audit("configs", fail_on_error=False)
-    # The mock configuration has duplicate definitions of some compilers
+    output = audit("configs", fail_on_error=False)
+    # The mock repository has virtuals without a default provider
     assert audit.returncode == 1
+    assert "must have a default provider" in output
 
 
 def test_audit_packages_https(mutable_config, mock_packages, monkeypatch):
@@ -54,3 +56,58 @@ def test_audit_packages_https(mutable_config, mock_packages, monkeypatch):
     # providing one or more package names with https should work
     audit("packages-https", "cmake", "conflict", fail_on_error=True)
     assert audit.returncode == 0
+
+
+@pytest.mark.parametrize("subcommand", [["packages"], ["packages-https", "--all"], ["externals"]])
+def test_audit_fails_on_repository_that_cannot_be_constructed(
+    subcommand, tmp_path, mutable_config, monkeypatch
+):
+    """Tests that package audits exit with an error when a configured repository cannot be
+    constructed."""
+    monkeypatch.setattr(spack.audit, "urlopen", lambda url: MockHTTPResponse(200, "OK"))
+    repo_dir = tmp_path / "unsupported"
+    (repo_dir / "packages").mkdir(parents=True)
+    (repo_dir / "repo.yaml").write_text("repo:\n  namespace: unsupported\n  api: v99.0\n")
+    mutable_config.set(
+        "repos", {"builtin_mock": spack.paths.mock_packages_path, "unsupported": str(repo_dir)}
+    )
+
+    output = audit(*subcommand, fail_on_error=False)
+    assert audit.returncode == 1
+    assert "Package API v99.0 is not supported" in output
+
+
+def test_audit_configs_skips_the_default_provider_check(mutable_config, mock_packages):
+    """Tests that virtuals without a default provider, which the mock repository has, are not
+    reported when the check is skipped, and that the output shows what was skipped.
+    """
+    output = audit("configs", "--skip", "default-providers", "--skip", "missing-package-py")
+    assert output.splitlines() == [
+        "CFG-PACKAGES: passed (skipped: default-providers)",
+        "CFG-REPOS: skipped",
+        "CFG-MODULES: passed",
+    ]
+
+
+def test_audit_packages_skips_only_the_selected_check(mutable_config, mock_packages):
+    """Tests that the other checks of the same tag still report errors."""
+    args = ["--skip", "placeholder-maintainers", "wrong-variant-in-conflicts"]
+    output = audit("packages", *args, fail_on_error=False)
+    assert audit.returncode == 1
+    assert "PKG-DIRECTIVES: 1 issue found (skipped: placeholder-maintainers)" in output
+
+
+def test_audit_skip_rejects_unknown_checks(mutable_config, mock_packages):
+    """Tests that a misspelled ID is an error showing the valid ones, and that no check runs."""
+    output = audit("configs", "--skip", "defualt-providers", fail_on_error=False)
+    assert audit.returncode == 2
+    assert "default-providers" in output
+    assert "CFG-PACKAGES" not in output
+
+
+def test_audit_prints_the_results_of_all_tags(mutable_config, mock_packages):
+    """Tests that the errors of a tag do not hide the results of the tags that follow."""
+    output = audit("packages", "wrong-variant-in-conflicts", fail_on_error=False)
+    assert audit.returncode == 1
+    assert "PKG-DIRECTIVES: 1 issue found" in output
+    assert "PKG-PROPERTIES: 2 issues found" in output

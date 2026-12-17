@@ -31,6 +31,23 @@ If issues are found, they are reported to stdout:
    1. lammps: wrong variant in "conflicts" directive
        the variant 'adios' does not exist
        in spack_repo/builtin/packages/lammps/package.py
+   PKG-ATTRIBUTES: passed
+   PKG-PROPERTIES: passed
+
+Each check has an ID, shown by ``spack audit list``.
+The ``configs`` and ``packages`` subcommands can skip single checks by ID, and report which ones were skipped:
+
+.. code-block:: console
+
+   % spack audit configs --skip default-providers
+   CFG-PACKAGES: passed (skipped: default-providers)
+   CFG-REPOS: passed
+   CFG-MODULES: passed
+
+The ``--skip`` option takes one ID, and can be repeated to skip more than one check.
+
+.. index::
+   single: SBOM; format and location
 
 .. _sbom:
 
@@ -49,6 +66,18 @@ This feature adds a new field in the package template: ``supplier``.
 The supplier field refers to organization, project, or individual responsible for distributing the software.
 
 Support for additional SBOM formats will be added in future releases.
+
+Package URL
+-----------
+
+A package URL (or PURL) is created for each SBOM entry suitable for submission to most vulnerability databases.
+It follows the standard format set by `ECMA-427 https://packageurl.org/docs/purl/specification-folder` with the schema name `spack`.
+The format is `pkg:spack/NAMESPACE/PKG@VERSION?daghash=HASH`.
+For example, installing `m4@1.4.21` into the `builtin` namespace could give
+
+.. code-block:: console
+	
+	pkg:spack/builtin/m4@1.4.21?daghash=4qdsfmgn5hzu4fbg7l5whn3nm5uompg3
 
 .. _cmd-spack-verify:
 
@@ -88,7 +117,9 @@ This typically indicates that a package was linked against a system library inst
 
 This verification can also be enabled as a post-install hook by setting ``config:shared_linking:missing_library_policy`` to ``error`` or ``warn`` in :ref:`config.yaml <config-yaml>`.
 
-.. _filesystem-requirements:
+.. index::
+   single: filesystem requirements
+   :name: filesystem-requirements
 
 Filesystem Requirements
 =======================
@@ -141,8 +172,8 @@ This issue typically manifests with the error below:
      if self._enter() and self._acquire_fn:
    File "./spack/lib/spack/spack/database.py", line 608, in _enter
      return self._db.lock.acquire_read(self._timeout)
-   File "./spack/lib/spack/llnl/util/lock.py", line 103, in acquire_read
+   File "./spack/lib/spack/util/lock.py", line 103, in acquire_read
      self._lock(fcntl.LOCK_SH, timeout)   # can raise LockError.
-   File "./spack/lib/spack/llnl/util/lock.py", line 64, in _lock
+   File "./spack/lib/spack/util/lock.py", line 64, in _lock
      fcntl.lockf(self._fd, op | fcntl.LOCK_NB)
    IOError: [Errno 38] Function not implemented

@@ -5,6 +5,7 @@ import contextlib
 import filecmp
 import glob
 import io
+import json
 import os
 import pathlib
 import shutil
@@ -14,21 +15,19 @@ from typing import Any, Dict, Optional
 
 import pytest
 
+import spack.cmd
 import spack.cmd.env
 import spack.concretize
 import spack.config
 import spack.environment as ev
-import spack.environment.depfile as depfile
 import spack.error
-import spack.llnl.util.tty as tty
 import spack.main
-import spack.modules
-import spack.modules.tcl
 import spack.package_base
 import spack.paths
 import spack.repo
 import spack.schema.env
 import spack.solver.asp
+import spack.spec
 import spack.stage
 import spack.store
 import spack.util.environment
@@ -36,14 +35,21 @@ import spack.util.filesystem as fs
 import spack.util.link_tree
 import spack.util.spack_json as sjson
 import spack.util.spack_yaml
+from spack.active_environment import active_environment
 from spack.cmd.env import _env_create
-from spack.config import substitute_path_variables
-from spack.installer import PackageInstaller
+from spack.concretize_ui import SolveKind
+from spack.config import Configuration, substitute_path_variables
+from spack.environment import depfile
 from spack.main import SpackCommand, SpackCommandError
+from spack.old_installer import PackageInstaller
+from spack.repo import RepoPath
 from spack.spec import Spec
 from spack.stage import stage_prefix
+from spack.store import Store
 from spack.test.conftest import RepoBuilder
+from spack.test.utilities import RecordingUI
 from spack.traverse import traverse_nodes
+from spack.util import tty
 from spack.util.executable import Executable
 from spack.util.filesystem import readlink
 from spack.util.lang import dedupe
@@ -67,6 +73,7 @@ concretize = SpackCommand("concretize")
 stage = SpackCommand("stage")
 uninstall = SpackCommand("uninstall")
 find = SpackCommand("find")
+spec = SpackCommand("spec")
 develop = SpackCommand("develop")
 module = SpackCommand("module")
 
@@ -295,6 +302,58 @@ def test_change_multiple_matches():
     assert any(x.intersects("%clang") for x in e.user_specs if x.name == "libelf")
 
 
+INSTALL_FALSE_ENV = """\
+spack:
+  specs:
+  - mpileaks
+  - spec: cmake
+    install: false
+"""
+
+
+#: mpileaks depends on callpath, which is marked, so mpileaks is not installed either
+MARKED_CALLPATH_ENV = """\
+spack:
+  specs:
+  - mpileaks
+  - libelf
+  - spec: callpath
+    install: false
+"""
+
+
+def test_add_existing_spec_with_options(environment_from_manifest):
+    """Adding a spec that is already listed as a spec: entry does not duplicate it."""
+    e = environment_from_manifest(INSTALL_FALSE_ENV)
+    with e:
+        add("cmake")
+
+    e = ev.read("test")
+    assert [s.name for s in e.user_specs] == ["mpileaks", "cmake"]
+    assert e.user_specs.install_flags == [True, False]
+
+
+def test_remove_spec_with_options(environment_from_manifest):
+    """A spec: entry can be removed like a plain spec."""
+    e = environment_from_manifest(INSTALL_FALSE_ENV)
+    with e:
+        remove("cmake")
+
+    e = ev.read("test")
+    assert [s.name for s in e.user_specs] == ["mpileaks"]
+
+
+def test_change_spec_with_options(environment_from_manifest):
+    """Changing a spec: entry keeps its options."""
+    e = environment_from_manifest(INSTALL_FALSE_ENV)
+    with e:
+        change("cmake@3.30")
+
+    e = ev.read("test")
+    assert e.user_specs[1] == Spec("cmake@3.30")
+    assert e.user_specs.install_flags == [True, False]
+
+
 def test_env_add_virtual():
     env("create", "test")
     e = ev.read("test")
@@ -512,13 +571,13 @@ def test_env_specs_partition(install_mockery, mock_fetch):
     assert roots_to_install[0].name == "mpileaks"
 
 
-def test_env_install_all(install_mockery, mock_fetch):
+def test_env_install_all(temporary_store: Store, install_mockery, mock_fetch):
     e = ev.create("test")
     e.add("cmake-client")
     e.concretize()
     e.install_all(fake=True)
     spec = next(x for x in e.all_specs_generator() if x.name == "cmake-client")
-    assert spec.installed
+    assert temporary_store.db.installed(spec)
 
 
 def test_env_install_single_spec(install_mockery, mock_fetch, installer_variant):
@@ -541,7 +600,12 @@ def test_env_install_single_spec(install_mockery, mock_fetch, installer_variant)
 @pytest.mark.parametrize("unify", [True, False, "when_possible"])
 @pytest.mark.parametrize("reuse", [True, False])
 def test_env_install_include_concrete_env(
-    unify, reuse, install_mockery, mock_fetch, mutable_config
+    unify,
+    reuse,
+    temporary_store: Store,
+    install_mockery,
+    mock_fetch,
+    mutable_config: Configuration,
 ):
     test1, test2, combined = setup_combined_multiple_env()
 
@@ -560,14 +624,10 @@ def test_env_install_include_concrete_env(
     test2_user_spec_hashes = [x.hash for x in test2.concretized_roots]
 
     for spec in combined.all_specs():
-        assert spec.installed
+        assert temporary_store.db.installed(spec)
 
-    assert test1_user_spec_hashes == [
-        x.hash for x in combined.included_concretized_roots[test1.path]
-    ]
-    assert test2_user_spec_hashes == [
-        x.hash for x in combined.included_concretized_roots[test2.path]
-    ]
+    assert test1_user_spec_hashes == [x.hash for x in combined.included_envs.roots[test1.path]]
+    assert test2_user_spec_hashes == [x.hash for x in combined.included_envs.roots[test2.path]]
 
     mpileaks_hash = combined.concretized_roots[0].hash
     mpileaks = combined.specs_by_hash[mpileaks_hash]
@@ -579,13 +639,15 @@ def test_env_install_include_concrete_env(
         assert mpileaks["libelf"].dag_hash() in test2_user_spec_hashes
 
 
-def test_env_roots_marked_explicit(install_mockery, mock_fetch, installer_variant):
+def test_env_roots_marked_explicit(
+    temporary_store: Store, install_mockery, mock_fetch, installer_variant
+):
     install = SpackCommand("install")
     install("--fake", "dependent-install")
 
     # Check one explicit, one implicit install
-    dependent = spack.store.STORE.db.query(explicit=True)
-    dependency = spack.store.STORE.db.query(explicit=False)
+    dependent = temporary_store.db.query(explicit=True)
+    dependency = temporary_store.db.query(explicit=False)
     assert len(dependent) == 1
     assert len(dependency) == 1
 
@@ -596,11 +658,315 @@ def test_env_roots_marked_explicit(install_mockery, mock_fetch, installer_varian
         e.concretize()
         e.install_all()
 
-    explicit = spack.store.STORE.db.query(explicit=True)
+    explicit = temporary_store.db.query(explicit=True)
     assert len(explicit) == 2
 
 
-def test_env_modifications_error_on_activate(install_mockery, mock_fetch, monkeypatch, capfd):
+def test_env_root_marked_install_false(
+    installed_environment, temporary_store: Store, tmp_path: pathlib.Path
+):
+    """A root spec with install: false is a root for unification, but can't be installed."""
+    with installed_environment(
+        """\
+spack:
+  specs:
+  - mpileaks
+  - spec: cmake
+    install: false
+"""
+    ) as test:
+        # still a concrete root of the environment, just not an installable one
+        assert {s.name for s in test.concrete_roots()} == {"mpileaks", "cmake"}
+        assert {s.name for s in test.installable_roots()} == {"mpileaks"}
+
+        assert temporary_store.db.query("mpileaks")
+        assert not temporary_store.db.query("cmake")
+
+
+def test_env_install_false_on_duplicate(environment_from_manifest):
+    """A flag inside a definition skips the spec in every group using it, and a group can't undo
+    it. A group can skip a spec from a definition or a matrix by listing it again with
+    install: false."""
+    e = environment_from_manifest(
+        """\
+spack:
+  definitions:
+  - tools:
+    - cmake
+    - spec: zlib
+      install: false
+  specs:
+  - group: apps
+    specs:
+    - matrix:
+      - [mpileaks]
+      - [+debug, ~debug]
+    - spec: mpileaks+debug
+      install: false
+    - $tools
+    - spec: cmake
+      install: false
+  - group: extra
+    specs:
+    - $tools
+    - zlib
+"""
+    )
+    with e:
+        e.concretize()
+
+    installable = e.installable_roots()
+    assert sorted(s.name for s in installable) == ["cmake", "mpileaks"]
+    assert not any(s.satisfies("+debug") for s in installable if s.name == "mpileaks")
+
+
+def test_env_install_false_in_group(environment_from_manifest):
+    """install: false works with spec groups."""
+    e = environment_from_manifest(
+        """\
+spack:
+  specs:
+  - group: apps
+    specs:
+    - mpileaks
+    - spec: cmake
+      install: false
+"""
+    )
+    with e:
+        e.concretize()
+
+    assert {s.name for s in e.concrete_roots()} == {"mpileaks", "cmake"}
+    assert {s.name for s in e.installable_roots()} == {"mpileaks"}
+
+
+def test_env_install_false_skips_dependents(installed_environment, temporary_store: Store, capfd):
+    """Roots that depend on a root with install: false are not installable."""
+    with installed_environment(MARKED_CALLPATH_ENV) as test:
+        assert {s.name for s in test.concrete_roots()} == {"mpileaks", "libelf", "callpath"}
+        assert {s.name for s in test.installable_roots()} == {"libelf"}
+
+        assert temporary_store.db.query("libelf")
+        assert not temporary_store.db.query("callpath")
+        assert not temporary_store.db.query("mpileaks")
+        warning = "not installing mpileaks: it depends on callpath, which is marked install: false"
+        assert warning in capfd.readouterr()[1]
+
+
+def test_install_cmd_warns_about_blocked_roots(
+    environment_from_manifest, mock_fetch, mock_packages, mock_archive, install_mockery
+):
+    """`spack install` warns about roots skipped because they are marked install: false, or depend
+    on a root that is"""
+    e = environment_from_manifest(MARKED_CALLPATH_ENV)
+    with e:
+        e.concretize()
+        e.write()
+        output = install("--fake")
+
+    warning = "not installing mpileaks: it depends on callpath, which is marked install: false"
+    assert warning in output
+    assert "not installing callpath: it is marked install: false" in output
+    assert output.count("not installing callpath") == 1
+
+
+def test_env_install_false_marks_blocked_dependencies(environment_from_manifest, mock_packages):
+    """Dependencies that are only needed by roots which are not installed are also not installable,
+    while dependencies shared with an installable root are."""
+    e = environment_from_manifest(MARKED_CALLPATH_ENV)
+    with e:
+        e.concretize()
+
+    hashes = e.not_installable_hashes()
+    not_installable = {
+        s.name for r in e.concrete_roots() for s in r.traverse() if s.dag_hash() in hashes
+    }
+    # roots that are marked or blocked, and dependencies only they need
+    assert {"mpileaks", "callpath", "dyninst", "mpich"} <= not_installable
+    # libelf is a root that gets installed, and the others depend on it
+    assert "libelf" not in not_installable
+
+
+def test_env_install_false_status_spec(environment_from_manifest, mock_packages):
+    """spack spec -I shows specs that are not installed because of install: false as [x]"""
+    e = environment_from_manifest(MARKED_CALLPATH_ENV)
+    with e:
+        output = spec("-I")
+
+    marked = [line for line in output.splitlines() if line.startswith("[x]")]
+    # roots that are marked or blocked, and dependencies only they need
+    for name in ("mpileaks", "callpath", "dyninst", "mpich"):
+        assert any(f"{name}@" in line for line in marked)
+    # libelf is a root that gets installed, and the others depend on it
+    assert not any("libelf@" in line for line in marked)
+
+
+def test_install_cmd_does_not_install_marked_root_by_name(
+    environment_from_manifest, mock_fetch, mock_packages, mock_archive, install_mockery
+):
+    """Naming a root marked install: false on the command line does not install it"""
+    e = environment_from_manifest(MARKED_CALLPATH_ENV)
+    with e:
+        e.concretize()
+        e.write()
+        output = install("--fake", "callpath")
+
+    assert "not installing callpath: it is marked install: false" in output
+    assert not spack.store.STORE.db.query("callpath")
+
+
+def test_env_install_false_shared_concrete_spec(environment_from_manifest):
+    """A root marked install: false that concretizes to the same spec as an unmarked root is
+    installed, so it does not block its dependents."""
+    e = environment_from_manifest(
+        """\
+spack:
+  specs:
+  - mpileaks
+  - callpath@1.0
+  - spec: callpath
+    install: false
+"""
+    )
+    with e:
+        e.concretize()
+
+    assert sorted(s.name for s in e.installable_roots()) == ["callpath", "mpileaks"]
+    assert not e.not_installable_hashes()
+
+
+def test_env_install_false_installed_roots_not_in_view(
+    installed_environment, tmp_path: pathlib.Path
+):
+    """Roots that are marked install: false, or blocked by one, are left out of the view and of
+    the activation environment, even when they are already installed."""
+    view_dir = tmp_path / "view"
+    manifest = """\
+spack:
+  specs:
+  - mpileaks
+  - libelf
+{extra}  view: {view}
+"""
+    with installed_environment(manifest.format(extra="", view=view_dir)) as test:
+        assert (view_dir / ".spack" / "callpath").exists()
+        assert (view_dir / ".spack" / "mpileaks").exists()
+        manifest_path = pathlib.Path(test.manifest_path)
+        # the mock mpileaks package sets FOOBAR in its run environment
+        assert "FOOBAR=mpileaks" in env("activate", "--sh", "test")
+
+    extra = "  - spec: callpath\n    install: false\n"
+    manifest_path.write_text(manifest.format(extra=extra, view=view_dir), encoding="utf-8")
+    with ev.Environment(manifest_path.parent) as test:
+        test.concretize()
+        test.write(regenerate=True)
+
+    assert (view_dir / ".spack" / "libelf").exists()
+    assert not (view_dir / ".spack" / "callpath").exists()
+    assert not (view_dir / ".spack" / "mpileaks").exists()
+    assert "FOOBAR=mpileaks" not in env("activate", "--sh", "test")
+
+
+@pytest.mark.parametrize("command", [("concretize",), ("env", "view", "regenerate")])
+def test_commands_warn_about_skipped_roots(environment_from_manifest, mock_packages, command):
+    """`spack concretize` and `spack env view regenerate` warn about roots that are not installed
+    because they are marked install: false, or depend on such a root"""
+    e = environment_from_manifest(MARKED_CALLPATH_ENV)
+    with e:
+        e.concretize()
+        e.write()
+        output = SpackCommand(command[0])(*command[1:])
+
+    assert "not installing callpath: it is marked install: false" in output
+    blocked = "not installing mpileaks: it depends on callpath, which is marked install: false"
+    assert blocked in output
+    assert "not installing libelf" not in output
+
+
+def test_env_install_false_in_matrix(environment_from_manifest, mock_packages):
+    """A definition entry marked install: false keeps the flag when expanded in a matrix"""
+    e = environment_from_manifest(
+        """\
+spack:
+  definitions:
+  - apps: [{spec: callpath, install: false}, libelf]
+  specs:
+  - matrix:
+    - [$apps]
+    - ['target=x86_64']
+"""
+    )
+    with e:
+        e.concretize()
+
+    assert [s.name for s in e.concrete_roots()] == ["callpath", "libelf"]
+    assert [s.name for s in e.installable_roots()] == ["libelf"]
+    assert e.not_installable_hashes() >= {
+        s.dag_hash() for s in e.concrete_roots() if s.name == "callpath"
+    }
+
+
+@pytest.mark.parametrize("also_root", [False, True])
+def test_env_install_false_dependency_sigil_in_matrix(
+    environment_from_manifest, mock_packages, capfd, also_root
+):
+    """A matrix row that uses an entry marked install: false as a dependency constraint (^ sigil)
+    is not installed, whether or not the entry is also a root of the environment."""
+    e = environment_from_manifest(
+        f"""\
+spack:
+  definitions:
+  - deps: [{{spec: callpath, install: false}}]
+  specs:
+  {"- $deps" if also_root else ""}
+  - matrix:
+    - [mpileaks]
+    - [$^deps]
+"""
+    )
+    with e:
+        e.concretize()
+        e.warn_skipped_roots()
+
+    assert e.installable_roots() == []
+    err = capfd.readouterr()[1]
+    assert "not installing mpileaks: it uses ^callpath which is marked install: false" in err
+    assert ("not installing callpath: it is marked install: false" in err) == also_root
+
+
+def test_env_install_false_needs_no_concretization(environment_from_manifest):
+    """install: false is read from spack.yaml at install time, so it needs no concretization."""
+    e = environment_from_manifest(
+        """\
+spack:
+  specs:
+  - mpileaks
+  - cmake
+"""
+    )
+    with e:
+        e.concretize()
+        e.write()
+
+    with open(e.manifest_path, "w", encoding="utf-8") as f:
+        f.write(
+            """\
+spack:
+  specs:
+  - mpileaks
+  - spec: cmake
+    install: false
+"""
+        )
+
+    e = ev.read("test")
+    assert {s.name for s in e.concrete_roots()} == {"mpileaks", "cmake"}
+    assert {s.name for s in e.installable_roots()} == {"mpileaks"}
+
+
+def test_env_modifications_error_on_activate(
+    install_mockery, mock_fetch, monkeypatch, capfd, mock_packages: RepoPath
+):
     env("create", "test")
     install = SpackCommand("install")
 
@@ -611,7 +977,7 @@ def test_env_modifications_error_on_activate(install_mockery, mock_fetch, monkey
     def setup_error(pkg, env):
         raise RuntimeError("cmake-client had issues!")
 
-    pkg = spack.repo.PATH.get_pkg_class("cmake-client")
+    pkg = mock_packages.get_pkg_class("cmake-client")
     monkeypatch.setattr(pkg, "setup_run_environment", setup_error)
 
     ev.shell.activate(e)
@@ -654,7 +1020,7 @@ def test_env_definition_symlink(install_mockery, mock_fetch, tmp_path: pathlib.P
 
 
 def test_env_install_two_specs_same_dep(
-    install_mockery, mock_fetch, tmp_path: pathlib.Path, monkeypatch
+    temporary_store: Store, install_mockery, mock_fetch, tmp_path: pathlib.Path, monkeypatch
 ):
     """Test installation of two packages that share a dependency with no
     connection and the second specifying the dependency as a 'build'
@@ -683,10 +1049,10 @@ spack:
     assert "depb: Successfully installed" in out
     assert "pkg-a: Successfully installed" in out
 
-    depb = spack.store.STORE.db.query_one("depb", installed=True)
+    depb = temporary_store.db.query_one("depb", installed=True)
     assert depb, "Expected depb to be installed"
 
-    a = spack.store.STORE.db.query_one("pkg-a", installed=True)
+    a = temporary_store.db.query_one("pkg-a", installed=True)
     assert a, "Expected pkg-a to be installed"
 
 
@@ -728,7 +1094,16 @@ def test_remove_before_concretize(mutable_config):
         with pytest.raises(ev.SpackEnvironmentError):
             e.remove("nonexistent-pkg")
 
-        e.remove("nonexistent-pkg", force=True)
+        assert e.remove("nonexistent-pkg", force=True) == []
+
+
+def test_remove_spec_with_toolchain(tmp_path: pathlib.Path):
+    """Manifest entries are toolchain-expanded like the spec on the command line before matching"""
+    manifest = tmp_path / "spack.yaml"
+    manifest.write_text("spack:\n  toolchains:\n    tc: '%c=gcc'\n  specs: [mpileaks %tc]\n")
+    with ev.Environment(tmp_path):
+        remove("mpileaks %tc")
+    assert "mpileaks" not in manifest.read_text()
 
 
 def test_remove_command():
@@ -1042,7 +1417,7 @@ spack:
 
 
 @pytest.mark.parametrize("use_name", (True, False))
-def test_init_from_env(use_name, environment_from_manifest):
+def test_init_from_env(use_name, environment_from_manifest, mutable_config: Configuration):
     """Test that an environment can be instantiated from an environment dir"""
     e1 = environment_from_manifest(
         """
@@ -1061,7 +1436,7 @@ spack:
             "libelf": {"spec": "libelf", "path": "./libelf"},
             "mpileaks": {"spec": "mpileaks", "path": "../mpileaks"},
         }
-        spack.config.set("develop", dev_config)
+        mutable_config.set("develop", dev_config)
         fs.touch(os.path.join(e1.path, "libelf"))
 
     e1.concretize()
@@ -1091,7 +1466,7 @@ def test_init_from_env_no_spackfile(tmp_path):
 def test_init_from_yaml_relative_includes(tmp_path: pathlib.Path):
     files = [
         "relative_copied/packages.yaml",
-        "./relative_copied/compilers.yaml",
+        "./relative_copied/mirrors.yaml",
         "repos.yaml",
         "./config.yaml",
     ]
@@ -1147,7 +1522,9 @@ spack:
         _ = _env_create("test2", init_file=str(e1_manifest))
 
 
-def test_env_view_external_prefix(tmp_path: pathlib.Path, mutable_database, mock_packages):
+def test_env_view_external_prefix(
+    tmp_path: pathlib.Path, mutable_database, mock_packages, mutable_config: Configuration
+):
     fake_prefix = tmp_path / "a-prefix"
     fake_bin = fake_prefix / "bin"
     fake_bin.mkdir(parents=True, exist_ok=False)
@@ -1177,7 +1554,7 @@ packages:
     external_config_dict = spack.util.spack_yaml.load_config(external_config)
 
     test_scope = spack.config.InternalConfigScope("env-external-test", data=external_config_dict)
-    with spack.config.override(test_scope):
+    with mutable_config.override(test_scope):
         e = ev.create("test", manifest_file)
         e.concretize()
         # Note: normally installing specs in a test environment requires doing
@@ -1280,7 +1657,7 @@ spack:
     with pytest.raises(ValueError, match="does not exist"):
         ev.activate(ev.Environment(env_root))
 
-    assert ev.active_environment() is None
+    assert active_environment() is None
 
 
 def test_env_with_include_config_files_same_basename(
@@ -1520,7 +1897,7 @@ def test_env_with_included_config_file_url(
     env = ev.Environment(str(tmp_path))
     ev.activate(env)
 
-    cfg = spack.config.get("packages")
+    cfg = mutable_empty_config.get("packages")
     assert cfg["mpileaks"]["version"] == ["2.2"]
 
 
@@ -1724,6 +2101,16 @@ spack:
     - libdwarf
 """,
         ),
+        (
+            spack.config.ConfigFormatError,
+            "is not valid under any of the given schemas",
+            """\
+spack:
+  specs:
+  - spec: mpileaks
+    bad: true
+""",
+        ),
     ],
 )
 def test_bad_env_yaml_create_fails(
@@ -1797,6 +2184,44 @@ def test_env_loads(install_mockery, mock_fetch, mock_modules_root):
         assert "module load mpileaks" in contents
 
 
+@pytest.mark.parametrize("args", [[], ["-r"]])
+def test_env_loads_skips_install_false(
+    args, environment_from_manifest, install_mockery, mock_fetch, mock_modules_root
+):
+    """Roots marked install: false have no module, and are skipped by spack env loads."""
+    e = environment_from_manifest(INSTALL_FALSE_ENV)
+    with e:
+        concretize()
+        install("--fake")
+        module("tcl", "refresh", "-y")
+        env("loads", *args)
+
+    with open(os.path.join(e.path, "loads"), encoding="utf-8") as f:
+        contents = f.read()
+    assert "module load mpileaks" in contents
+    assert "cmake" not in contents
+
+
+@pytest.mark.parametrize("args", [[], ["-r"]])
+def test_env_loads_included_root_not_duplicated(
+    args, mutable_mock_env_path, install_mockery, mock_fetch, mock_modules_root
+):
+    """A root shared with an included environment, and its dependencies, are listed once."""
+    _, _, combined = setup_combined_multiple_env()
+    with combined:
+        combined.add("libelf")  # also a root of the included test2 environment
+        combined.concretize()
+        combined.write()
+        install("--fake")
+        module("tcl", "refresh", "-y")
+        env("loads", *args)
+
+    with open(os.path.join(combined.path, "loads"), encoding="utf-8") as f:
+        loads = [line for line in f.read().splitlines() if line.startswith("module load")]
+    assert len(loads) == len(set(loads))
+    assert any("libelf" in line for line in loads)
+
+
 @pytest.mark.disable_clean_stage_check
 def test_stage(mock_stage, mock_fetch, install_mockery):
     env("create", "test")
@@ -1859,7 +2284,7 @@ def test_roots_display_with_variants():
     assert "boost+shared" in out
 
 
-def test_uninstall_keeps_in_env(mock_stage, mock_fetch, install_mockery):
+def test_uninstall_keeps_in_env(mock_stage, mock_fetch, temporary_store: Store, install_mockery):
     # 'spack uninstall' without --remove should not change the environment
     # spack.yaml file, just uninstall specs
     env("create", "test")
@@ -1870,7 +2295,7 @@ def test_uninstall_keeps_in_env(mock_stage, mock_fetch, install_mockery):
 
     test = ev.read("test")
     # Save this spec to check later if it is still in the env
-    (mpileaks_hash,) = list(x for x, y in test.specs_by_hash.items() if y.name == "mpileaks")
+    (mpileaks_hash,) = [x for x, y in test.specs_by_hash.items() if y.name == "mpileaks"]
     user_specs_before = test.user_specs
     user_spec_hashes_before = {x.hash for x in test.concretized_roots}
 
@@ -1881,7 +2306,7 @@ def test_uninstall_keeps_in_env(mock_stage, mock_fetch, install_mockery):
     assert {x.hash for x in test.concretized_roots} == user_spec_hashes_before
     assert test.user_specs.specs == user_specs_before.specs
     assert mpileaks_hash in test.specs_by_hash
-    assert not test.specs_by_hash[mpileaks_hash].installed
+    assert not temporary_store.db.installed(test.specs_by_hash[mpileaks_hash])
 
 
 def test_uninstall_removes_from_env(mock_stage, mock_fetch, install_mockery):
@@ -2129,12 +2554,12 @@ def test_env_include_concrete_envs_lockfile():
     with open(combined.lock_path, encoding="utf-8") as f:
         lockfile_as_dict = combined._read_lockfile(f)
 
-    assert set(
+    assert {
         entry["hash"] for entry in lockfile_as_dict[ev.lockfile_include_key][test1.path]["roots"]
-    ) == set(test1.specs_by_hash)
-    assert set(
+    } == set(test1.specs_by_hash)
+    assert {
         entry["hash"] for entry in lockfile_as_dict[ev.lockfile_include_key][test2.path]["roots"]
-    ) == set(test2.specs_by_hash)
+    } == set(test2.specs_by_hash)
 
 
 def test_env_include_concrete_add_env():
@@ -2150,7 +2575,7 @@ def test_env_include_concrete_add_env():
     new_env.write()
 
     # add new env to combined
-    combined.included_concrete_env_root_dirs.append(new_env.path)
+    combined.included_envs.root_dirs.append(new_env.path)
 
     # assert thing haven't changed yet
     with open(combined.lock_path, encoding="utf-8") as f:
@@ -2173,7 +2598,7 @@ def test_env_include_concrete_remove_env():
     test1, test2, combined = setup_combined_multiple_env()
 
     # remove test2 from combined
-    combined.included_concrete_env_root_dirs = [test1.path]
+    combined.included_envs.root_dirs = [test1.path]
 
     # assert test2 is still in combined's lockfile
     with open(combined.lock_path, encoding="utf-8") as f:
@@ -2325,6 +2750,13 @@ def test_concretize_include_concrete_env():
     """
     test1, _, combined = setup_combined_multiple_env()
 
+    # Nothing changed, so writing the combined environment leaves its lockfile alone
+    with open(combined.lock_path, "rb") as f:
+        lockfile_before = f.read()
+    combined.write()
+    with open(combined.lock_path, "rb") as f:
+        assert f.read() == lockfile_before
+
     # Update test1 environment
     with test1:
         add("mpileaks")
@@ -2333,14 +2765,14 @@ def test_concretize_include_concrete_env():
 
     # Check the test1 environment includes mpileaks, while the combined environment does not
     assert Spec("mpileaks") in {x.root for x in test1.concretized_roots}
-    assert Spec("mpileaks") not in {
-        x.root for x in combined.included_concretized_roots[test1.path]
-    }
+    assert Spec("mpileaks") not in {x.root for x in combined.included_envs.roots[test1.path]}
 
     # If we update the combined environment, it will include mpileaks too
     combined.concretize()
     combined.write()
-    assert Spec("mpileaks") in {x.root for x in combined.included_concretized_roots[test1.path]}
+    assert Spec("mpileaks") in {x.root for x in combined.included_envs.roots[test1.path]}
+    with open(combined.lock_path, "rb") as f:
+        assert f.read() != lockfile_before
 
 
 def test_concretize_nested_include_concrete_envs():
@@ -2371,7 +2803,7 @@ def test_concretize_nested_include_concrete_envs():
         in lockfile_as_dict[ev.lockfile_include_key][test2.path][ev.lockfile_include_key]
     )
 
-    assert Spec("zlib") in {x.root for x in test3.included_concretized_roots[test1.path]}
+    assert Spec("zlib") in {x.root for x in test3.included_envs.roots[test1.path]}
 
 
 def test_concretize_nested_included_concrete():
@@ -2392,7 +2824,7 @@ def test_concretize_nested_included_concrete():
     test2.concretize()
     test2.write()
 
-    assert Spec("zlib") in {x.root for x in test2.included_concretized_roots[test1.path]}
+    assert Spec("zlib") in {x.root for x in test2.included_envs.roots[test1.path]}
 
     # Modify/re-concretize test1 to replace zlib with mpileaks
     with test1:
@@ -2409,7 +2841,7 @@ def test_concretize_nested_included_concrete():
     test3.concretize()
     test3.write()
 
-    included_roots = test3.included_concretized_roots[test1.path]
+    included_roots = test3.included_envs.roots[test1.path]
     assert len(included_roots) == 1
     assert Spec("mpileaks") in {x.root for x in included_roots}
 
@@ -2420,7 +2852,7 @@ def test_concretize_nested_included_concrete():
     test4 = ev.read("test4")
 
     def included_included_spec(path1, path2):
-        included_path1 = test4.included_concrete_spec_data[path1]
+        included_path1 = test4.included_envs.data[path1]
         included_path2 = included_path1[ev.lockfile_include_key][path2]
         return included_path2["roots"][0]["spec"]
 
@@ -3008,7 +3440,7 @@ def test_stack_combinatorial_view(
         for spec in traverse_nodes(test.concrete_roots(), deptype=("link", "run")):
             if spec.name == "gcc-runtime":
                 continue
-            current_dir = view_dir / f"{spec.architecture.target}" / f"{spec.name}-{spec.version}"
+            current_dir = view_dir / f"{spec.target}" / f"{spec.name}-{spec.version}"
             assert current_dir.exists() and current_dir.is_dir()
 
 
@@ -3021,7 +3453,7 @@ def test_stack_view_select(
         for spec in traverse_nodes(test.concrete_roots(), deptype=("link", "run")):
             if spec.name == "gcc-runtime":
                 continue
-            current_dir = view_dir / f"{spec.architecture.target}" / f"{spec.name}-{spec.version}"
+            current_dir = view_dir / f"{spec.target}" / f"{spec.name}-{spec.version}"
             assert current_dir.exists() is spec.satisfies("target=x86_64")
 
 
@@ -3034,7 +3466,7 @@ def test_stack_view_exclude(
         for spec in traverse_nodes(test.concrete_roots(), deptype=("link", "run")):
             if spec.name == "gcc-runtime":
                 continue
-            current_dir = view_dir / f"{spec.architecture.target}" / f"{spec.name}-{spec.version}"
+            current_dir = view_dir / f"{spec.target}" / f"{spec.name}-{spec.version}"
             assert current_dir.exists() is not spec.satisfies("callpath")
 
 
@@ -3051,7 +3483,7 @@ def test_stack_view_select_and_exclude(
         for spec in traverse_nodes(test.concrete_roots(), deptype=("link", "run")):
             if spec.name == "gcc-runtime":
                 continue
-            current_dir = view_dir / f"{spec.architecture.target}" / f"{spec.name}-{spec.version}"
+            current_dir = view_dir / f"{spec.target}" / f"{spec.name}-{spec.version}"
             assert current_dir.exists() is (
                 spec.satisfies("target=x86_64") and not spec.satisfies("callpath")
             )
@@ -3071,7 +3503,7 @@ def test_view_link_roots(
         for spec in traverse_nodes(test.concrete_roots(), deptype=("link", "run")):
             if spec.name == "gcc-runtime":
                 continue
-            current_dir = view_dir / f"{spec.architecture.target}" / f"{spec.name}-{spec.version}"
+            current_dir = view_dir / f"{spec.target}" / f"{spec.name}-{spec.version}"
             expected_exists = spec in test.roots() and (
                 spec.satisfies("target=x86_64") and not spec.satisfies("callpath")
             )
@@ -3153,7 +3585,7 @@ def test_view_link_all(installed_environment, template_combinatorial_env, tmp_pa
         for spec in traverse_nodes(test.concrete_roots(), deptype=("link", "run")):
             if spec.name == "gcc-runtime":
                 continue
-            current_dir = view_dir / f"{spec.architecture.target}" / f"{spec.name}-{spec.version}"
+            current_dir = view_dir / f"{spec.target}" / f"{spec.name}-{spec.version}"
             assert current_dir.exists() == (
                 spec.satisfies("target=x86_64") and not spec.satisfies("callpath")
             )
@@ -3292,7 +3724,7 @@ def test_stack_view_multiple_views(installed_environment, tmp_path: pathlib.Path
         for spec in traverse_nodes(e.concrete_roots(), deptype=("link", "run")):
             if spec.name == "gcc-runtime":
                 continue
-            current_dir = comb_dir / f"{spec.architecture.target}" / f"{spec.name}-{spec.version}"
+            current_dir = comb_dir / f"{spec.target}" / f"{spec.name}-{spec.version}"
             assert current_dir.exists() is not spec.satisfies("target=core2")
 
 
@@ -3386,11 +3818,11 @@ def test_concretize_user_specs_together(mutable_config):
         e.remove("mpich")
         e.add("mpich2")
 
-        exc_cls = spack.error.UnsatisfiableSpecError
+        # Concretizing without invalidating the concrete spec for mpileaks keeps its provider
+        e.concretize()
+        assert e.matching_spec("mpileaks").satisfies("^mpich")
+        assert e.matching_spec("mpich2")
 
-        # Concretizing without invalidating the concrete spec for mpileaks fails
-        with pytest.raises(exc_cls):
-            e.concretize()
         e.concretize(force=True)
 
         assert all("mpich2" in spec for _, spec in e.concretized_specs())
@@ -3442,7 +3874,8 @@ spack:
     - [mpileaks]
   packages:
     all:
-      compiler: [gcc]
+      providers:
+        mpi: [mpich]
   view: true
 """
 
@@ -3657,10 +4090,8 @@ spack:
     assert spec.prefix not in contents
 
 
-def test_modules_exist_after_env_install(installed_environment, monkeypatch):
-    # Some caching issue
-    monkeypatch.setattr(spack.modules.tcl.TclConfiguration, "_registry", {})
-    with installed_environment(
+def test_modules_exist_after_env_install(environment_from_manifest, install_mockery, mock_fetch):
+    environment_from_manifest(
         """
 spack:
   specs:
@@ -3676,7 +4107,9 @@ spack:
       roots:
         tcl: without_view
 """
-    ) as e:
+    )
+    with ev.read("test") as e:
+        install("--fake")
         specs = e.all_specs()
         for module_set in ("uses_view", "without_view"):
             modules = glob.glob(f"{e.path}/{module_set}/**/*/*")
@@ -3750,7 +4183,7 @@ def test_virtual_spec_concretize_together(mutable_config):
 @pytest.mark.parametrize(
     "unify,method_to_fail",
     [
-        (True, (spack.concretize, "concretize_together")),
+        (True, (spack.concretize, "_concretize_together")),
         ("when_possible", (spack.solver.asp.Solver, "solve_in_rounds")),
         # An earlier failure so that we test the case where the internal state
         # has been changed, but the pointer to the internal variables has not change.
@@ -3759,8 +4192,10 @@ def test_virtual_spec_concretize_together(mutable_config):
         (True, (ev.EnvironmentConcretizer, "concretize")),
     ],
 )
-def test_concretize_transactional(unify, method_to_fail, monkeypatch, mutable_config):
-    spack.config.set("concretizer:unify", unify)
+def test_concretize_transactional(
+    unify, method_to_fail, monkeypatch, mutable_config: Configuration
+):
+    mutable_config.set("concretizer:unify", unify)
     e = ev.create("test")
 
     e.add("mpi")
@@ -3867,7 +4302,7 @@ def test_create_and_activate_managed(tmp_path: pathlib.Path):
         shell = env("activate", "--without-view", "--create", "--sh", "foo")
         active_env_var = next(line for line in shell.splitlines() if ev.spack_env_var in line)
         assert str(tmp_path) in active_env_var
-        active_ev = ev.active_environment()
+        active_ev = active_environment()
         assert active_ev and "foo" == active_ev.name
         env("deactivate")
 
@@ -3995,7 +4430,9 @@ def test_environment_view_target_already_exists(
     assert os.path.isfile(os.path.join(orphan_dir, "orphan_file"))
 
 
-def test_environment_query_spec_by_hash(mock_stage, mock_fetch, install_mockery):
+def test_environment_query_spec_by_hash(
+    mock_stage, mock_fetch, temporary_store: Store, install_mockery
+):
     env("create", "test")
     with ev.read("test"):
         add("libdwarf")
@@ -4004,8 +4441,8 @@ def test_environment_query_spec_by_hash(mock_stage, mock_fetch, install_mockery)
         spec = e.matching_spec("libelf")
         install("--fake", f"/{spec.dag_hash()}")
     with ev.read("test") as e:
-        assert not e.matching_spec("libdwarf").installed
-        assert e.matching_spec("libelf").installed
+        assert not temporary_store.db.installed(e.matching_spec("libdwarf"))
+        assert temporary_store.db.installed(e.matching_spec("libelf"))
 
 
 @pytest.mark.parametrize("lockfile", ["v1", "v2", "v3"])
@@ -4119,6 +4556,11 @@ def test_read_legacy_lockfile_and_reconcretize(
     test = ev.read("test")
     assert len(test.specs_by_hash) == 1
 
+    # Legacy lockfiles are keyed by other hashes, so they are rewritten in the current format
+    test.write()
+    with open(test.lock_path, encoding="utf-8") as f:
+        assert json.load(f)["_meta"]["specfile-version"] == spack.spec.SPECFILE_FORMAT_VERSION
+
     single_root = next(iter(test.specs_by_hash.values()))
 
     # v1 only has version 1.0, because v1 was keyed by DAG hash, and v1.0 overwrote
@@ -4139,7 +4581,7 @@ def test_read_legacy_lockfile_and_reconcretize(
     assert len(test.specs_by_hash) == 2
 
     expected_versions = set([Version("0.5"), Version("1.0")])
-    current_versions = set(s["dtbuild1"].version for s in test.specs_by_hash.values())
+    current_versions = {s["dtbuild1"].version for s in test.specs_by_hash.values()}
     assert current_versions == expected_versions
 
 
@@ -4467,12 +4909,12 @@ spack:
 """
         )
 
-    with spack.config.override("config:url_fetch_method", "curl"):
+    with mutable_empty_config.override("config:url_fetch_method", "curl"):
         env = ev.Environment(str(tmp_path))
         ev.activate(env)
 
         # Make sure a setting from test/data/config/packages.yaml is present
-        cfg = spack.config.get("packages")
+        cfg = mutable_empty_config.get("packages")
         assert "mpich" in cfg["all"]["providers"]["mpi"]
 
 
@@ -4647,7 +5089,7 @@ spack:
 
         for spec in traverse_nodes(e.concrete_roots(), deptype=("link", "run")):
             # no specs will exist in the included view projection
-            base_dir = view_dir / f"{spec.architecture.target}"
+            base_dir = view_dir / f"{spec.target}"
             included_dir = base_dir / f"{spec.name}-{spec.version}-from-view"
             assert not included_dir.exists()
 
@@ -4655,7 +5097,7 @@ spack:
             # are also not cmake (excluded in the environment view) should exist
             if spec.name == "gcc-runtime":
                 continue
-            current_dir = view_dir / f"{spec.architecture.target}" / f"{spec.name}-{spec.version}"
+            current_dir = view_dir / f"{spec.target}" / f"{spec.name}-{spec.version}"
             assert current_dir.exists() is not (
                 spec.satisfies("cmake") or spec.satisfies("target=core2")
             )
@@ -5064,3 +5506,305 @@ def test_exists_consistent_with_all_environment_names(
 
     listed = "myenv" in ev.all_environment_names()
     assert ev.exists("myenv") == listed
+
+
+def test_concretization_reports_groups(environment_from_manifest):
+    """Tests that each group of user specs is reported to the frontend."""
+    e = environment_from_manifest(
+        """
+spack:
+  specs:
+  - libelf
+  - group: apps1
+    specs:
+    - pkg-a
+  - group: apps2
+    specs:
+    - pkg-b
+"""
+    )
+    ui = RecordingUI()
+    with e:
+        e.concretize(ui=ui)
+
+    # "default" is concretized first, the groups that don't need each other follow in any order
+    assert ui.groups[0] == ("default", SolveKind.SEPARATELY, 1, 1)
+    assert set(ui.groups[1:]) == {
+        ("apps1", SolveKind.SEPARATELY, 1, 1),
+        ("apps2", SolveKind.SEPARATELY, 1, 1),
+    }
+    assert ui.groups_ended == 3
+    assert (ui.started, ui.ended) == (1, 1)
+
+
+def test_concretization_reports_a_group_with_nothing_to_do(environment_from_manifest):
+    """Tests that re-concretizing an environment still reports each group, including the ones
+    that are solved already.
+    """
+    e = environment_from_manifest(
+        """
+spack:
+  specs:
+  - libelf
+  - group: apps1
+    specs:
+    - pkg-a
+"""
+    )
+    with e:
+        e.concretize()
+        e.write()
+
+        ui = RecordingUI()
+        e.concretize(ui=ui)
+
+    # Nothing is left to solve, but both groups are still opened and closed
+    assert set(ui.groups) == {
+        ("default", SolveKind.SEPARATELY, 0, 1),
+        ("apps1", SolveKind.SEPARATELY, 0, 1),
+    }
+    assert ui.groups_ended == 2
+    assert not ui.concretized
+    assert (ui.started, ui.ended) == (1, 1)
+
+
+@pytest.mark.parametrize("unify", [True, "when_possible", False])
+def test_reported_total_ignores_specs_that_were_kept(unify, mutable_config, mock_packages):
+    """Tests that adding a spec to an already concretized environment announces a total of one,
+    whatever 'concretizer:unify' prescribes. The specs that were kept go through the solve for
+    'unify: true' and 'when_possible', and a frontend counting them would run past 100%.
+    """
+    mutable_config.set("concretizer:unify", unify)
+    e = ev.create("test")
+    e.add("libelf")
+    e.concretize()
+    e.write()
+
+    e.add("mpileaks")
+    ui = RecordingUI()
+    e.concretize(ui=ui)
+
+    total = ui.groups[0][2]
+    assert total == 1
+    assert [count for _, _, count, _ in ui.concretized] == [1]
+    assert [abstract.name for abstract, _, _, _ in ui.concretized] == ["mpileaks"]
+
+
+@pytest.fixture
+def stale_activated_env(tmp_path, mutable_mock_env_path, monkeypatch):
+    """A shell that activated env ``foo`` before the migration: SPACK_ENV points at the
+    old copy under the pre-migration environments root, while ``environments_root`` now
+    points at the new root, where ``foo`` has been copied."""
+    old_root = tmp_path / "old-envs"
+    for root in (old_root, mutable_mock_env_path):
+        (root / "foo").mkdir(parents=True)
+        (root / "foo" / "spack.yaml").write_text("spack:\n  specs: []\n", encoding="utf-8")
+    (old_root / "unmigrated").mkdir()
+    (old_root / "unmigrated" / "spack.yaml").write_text("spack:\n  specs: []\n", encoding="utf-8")
+
+    monkeypatch.setattr(spack.paths, "old_envs_path", str(old_root))
+    return old_root, mutable_mock_env_path
+
+
+def _find_env_with(command, spack_env):
+    args = Namespace(env=None, env_dir=None, no_env=False, command=command)
+    os.environ[ev.spack_env_var] = str(spack_env)
+    return spack.cmd.find_environment(args)
+
+
+def test_stale_spack_env_is_rewritten_to_migrated_copy(stale_activated_env, working_env):
+    old_root, new_root = stale_activated_env
+    env = _find_env_with(["add", "zlib"], old_root / "foo")
+    assert env is not None
+    assert os.path.realpath(env.path) == os.path.realpath(new_root / "foo")
+    assert os.path.realpath(os.environ[ev.spack_env_var]) == os.path.realpath(new_root / "foo")
+
+
+@pytest.mark.parametrize(
+    "command", [["env", "deactivate", "--sh"], ["env", "activate", "--sh", "other"]]
+)
+def test_stale_spack_env_not_rewritten_for_deactivate(stale_activated_env, working_env, command):
+    """`spack env deactivate`, and `spack env activate` (which deactivates first), must undo
+    the environment whose view is in the shell's PATH: the old copy."""
+    old_root, new_root = stale_activated_env
+    env = _find_env_with(command, old_root / "foo")
+    assert env is not None
+    assert os.path.realpath(env.path) == os.path.realpath(old_root / "foo")
+
+
+def test_stale_spack_env_not_rewritten_when_not_migrated(stale_activated_env, working_env):
+    """An env that was not copied to the new root keeps being used from the old root."""
+    old_root, new_root = stale_activated_env
+    env = _find_env_with(["add", "zlib"], old_root / "unmigrated")
+    assert env is not None
+    assert os.path.realpath(env.path) == os.path.realpath(old_root / "unmigrated")
+
+
+def test_dash_e_old_env_dir_uses_migrated_copy(stale_activated_env, working_env):
+    """``spack -e $spack/var/spack/environments/foo`` and ``-D`` on a migrated env operate
+    on the live copy, like SPACK_ENV does; an unmigrated one is used where it is."""
+    old_root, new_root = stale_activated_env
+    os.environ.pop(ev.spack_env_var, None)
+
+    for kwargs in ({"env": str(old_root / "foo")}, {"env_dir": str(old_root / "foo")}):
+        args = Namespace(env=None, env_dir=None, no_env=False, command=["add", "zlib"])
+        vars(args).update(kwargs)
+        env = spack.cmd.find_environment(args)
+        assert env is not None
+        assert os.path.realpath(env.path) == os.path.realpath(new_root / "foo"), kwargs
+
+    args = Namespace(env=None, env_dir=str(old_root / "unmigrated"), no_env=False, command=[])
+    assert os.path.realpath(spack.cmd.find_environment(args).path) == os.path.realpath(
+        old_root / "unmigrated"
+    )
+
+
+def test_spack_env_outside_old_root_untouched(stale_activated_env, working_env, tmp_path):
+    """An independent (anonymous) environment is never rewritten."""
+    indep = tmp_path / "project"
+    indep.mkdir()
+    (indep / "spack.yaml").write_text("spack:\n  specs: []\n", encoding="utf-8")
+    env = _find_env_with(["add", "zlib"], indep)
+    assert env is not None
+    assert os.path.realpath(env.path) == os.path.realpath(indep)
+
+
+def _read_manifest(manifest: pathlib.Path) -> Dict[str, Any]:
+    return spack.util.spack_yaml.load(manifest.read_text())["spack"]
+
+
+@pytest.mark.parametrize(
+    "content,args,key,expected",
+    [
+        # A group listed before the spec to change
+        (
+            "spack: {specs: [{group: tools, specs: [libelf]}, mpileaks]}",
+            ["mpileaks@2.2"],
+            "specs",
+            [{"group": "tools", "specs": ["libelf"]}, "mpileaks@2.2"],
+        ),
+        # A default group entry written as a dictionary
+        (
+            "spack: {specs: [{specs: [mpileaks]}, libelf]}",
+            ["mpileaks@2.2"],
+            "specs",
+            [{"specs": ["mpileaks@2.2"]}, "libelf"],
+        ),
+        # A reference listed before the spec to change
+        (
+            "spack: {definitions: [{base: [libelf, libdwarf]}], specs: [$base, mpileaks]}",
+            ["mpileaks@2.2"],
+            "specs",
+            ["$base", "mpileaks@2.2"],
+        ),
+        # A toolchain in the spec to change
+        (
+            "spack: {toolchains: {tc: '%c=gcc'}, specs: [mpileaks %tc]}",
+            ["mpileaks@2.2"],
+            "specs",
+            ["mpileaks@2.2 %tc"],
+        ),
+        # A definition entry written in a non-canonical form
+        (
+            "spack: {definitions: [{mylist: ['mpileaks +shared']}], specs: [$mylist]}",
+            ["-l", "mylist", "mpileaks@2.2"],
+            "definitions",
+            [{"mylist": ["mpileaks@2.2+shared"]}],
+        ),
+    ],
+)
+def test_change_edits_the_written_entry(tmp_path: pathlib.Path, content, args, key, expected):
+    """Tests that 'spack change' edits the entry written in the manifest, and leaves the other
+    entries as they are.
+    """
+    manifest = tmp_path / "spack.yaml"
+    manifest.write_text(content)
+    with ev.Environment(tmp_path):
+        change(*args)
+    assert _read_manifest(manifest)[key] == expected
+
+
+@pytest.mark.parametrize(
+    "content,args",
+    [
+        # The spec comes only from a reference
+        ("spack: {definitions: [{base: [mpileaks, libelf]}], specs: [$base]}", ["mpileaks@2.2"]),
+        # The spec is both written and pulled in through a reference
+        (
+            "spack: {definitions: [{base: [mpileaks]}], specs: [$base, mpileaks@2.1]}",
+            ["-a", "mpileaks@2.2"],
+        ),
+        # The toolchain sets the attribute to be changed
+        (
+            "spack: {toolchains: {tc: 'cflags=-O3 %c=gcc'}, specs: [mpileaks %tc]}",
+            ["mpileaks cflags=-O2"],
+        ),
+    ],
+)
+def test_change_refuses_entries_it_cannot_edit(tmp_path: pathlib.Path, content, args):
+    """Tests that 'spack change' fails, and leaves the manifest as it is, when the result would not
+    be the requested change.
+    """
+    manifest = tmp_path / "spack.yaml"
+    manifest.write_text(content)
+    with ev.Environment(tmp_path):
+        with pytest.raises(ValueError, match="Cannot change abstract specs"):
+            change(*args)
+    assert manifest.read_text() == content
+
+
+@pytest.mark.parametrize(
+    "content,expected",
+    [
+        (
+            "spack: {specs: [{group: tools, specs: [libelf]}, mpileaks]}",
+            [{"group": "tools", "specs": ["libelf"]}],
+        ),
+        (
+            "spack: {definitions: [{base: [libelf, libdwarf]}], specs: [$base, mpileaks]}",
+            ["$base"],
+        ),
+    ],
+)
+def test_remove_next_to_groups_and_references(tmp_path: pathlib.Path, content, expected):
+    """Tests that 'spack remove' removes the written entry when the default list also holds a
+    group or a reference.
+    """
+    manifest = tmp_path / "spack.yaml"
+    manifest.write_text(content)
+    with ev.Environment(tmp_path):
+        remove("mpileaks")
+    assert _read_manifest(manifest)["specs"] == expected
+
+
+def test_remove_reports_only_the_specs_it_removed(tmp_path: pathlib.Path):
+    """Tests that 'spack remove' reports as removed only the specs written in the manifest, and
+    warns about the others.
+    """
+    (tmp_path / "spack.yaml").write_text(
+        "spack: {definitions: [{base: [libelf]}], specs: [$base, mpileaks]}"
+    )
+    with ev.Environment(tmp_path):
+        with pytest.warns(UserWarning, match="'libelf' stays in 'specs'"):
+            output = remove("libelf")
+        assert "has been removed" not in output
+
+        output = remove("mpileaks")
+        assert "mpileaks has been removed" in output
+
+
+def test_env_without_includes_ignores_included_specs_in_lockfile():
+    """Tests that the specs of included environments in spack.lock are not part of the
+    environment once spack.yaml includes no environment.
+    """
+    _, _, combined = setup_combined_multiple_env()
+    with open(combined.manifest_path, "w", encoding="utf-8") as f:
+        f.write("spack:\n  specs: []\n")
+
+    e = ev.Environment(combined.path)
+    assert not list(e.concretized_specs())
+
+    with e:
+        add("libdwarf")
+        e.concretize()
+    assert [str(x) for x, _ in e.concretized_specs()] == ["libdwarf"]

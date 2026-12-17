@@ -13,16 +13,18 @@ import inspect
 import io
 import itertools
 import json
+import multiprocessing
 import os
 import re
 import shutil
 import stat
 import sys
+import tarfile
 import tempfile
 import textwrap
 import xml.etree.ElementTree
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple, Union
+from typing import List, Optional, Tuple, Union
 
 import pytest
 
@@ -42,45 +44,47 @@ import spack.directives_meta
 import spack.environment as ev
 import spack.error
 import spack.extensions
-import spack.hash_types
-import spack.llnl.util.tty as tty
-import spack.llnl.util.tty.color
+import spack.modules
 import spack.modules.common
 import spack.package_base
 import spack.paths
 import spack.platforms
 import spack.repo
 import spack.solver.asp
+import spack.solver.compat
 import spack.solver.reuse
 import spack.spec
 import spack.stage
 import spack.store
 import spack.subprocess_context
 import spack.tengine
+import spack.test.concretization_cache_plugin
 import spack.util.executable
 import spack.util.file_cache
 import spack.util.git
 import spack.util.gpg
+import spack.util.hash
 import spack.util.lang
+import spack.util.libc
 import spack.util.lock
 import spack.util.naming
 import spack.util.parallel
+import spack.util.path
 import spack.util.spack_yaml as syaml
+import spack.util.tty
+import spack.util.tty.color
 import spack.util.url as url_util
 import spack.util.web
 import spack.version
+from spack.config import Configuration
 from spack.enums import ConfigScopePriority
 from spack.fetch_strategy import URLFetchStrategy
-from spack.installer import PackageInstaller
 from spack.main import SpackCommand
-from spack.util.filesystem import (
-    copy,
-    copy_tree,
-    join_path,
-    mkdirp,
-    remove_linked_tree,
-    working_dir,
-)
+from spack.old_installer import PackageInstaller
+from spack.repo import RepoPath
+from spack.store import Store
+from spack.util import tty
+from spack.util.filesystem import copy, join_path, mkdirp, remove_linked_tree, working_dir
 from spack.util.pattern import Bunch
 from spack.util.remote_file_cache import raw_github_gitlab_url
 
@@ -97,13 +101,170 @@ def _recursive_chmod(path: Path, mode: int):
             os.chmod(os.path.join(root, dir), mode)
 
 
-@pytest.fixture(autouse=True)
-def clear_sys_modules():
-    """Clear package repos from sys.modules before each test."""
-    for key in list(sys.modules.keys()):
-        if key.startswith("spack_repo.") or key == "spack_repo":
-            del sys.modules[key]
+@pytest.fixture
+def clear_env_vars(working_env, monkeypatch):
+    """Clear XDG and SPACK location env vars, and config path overrides."""
+    # Clear config path overrides
+    monkeypatch.delenv("SPACK_DISABLE_LOCAL_CONFIG", raising=False)
+    monkeypatch.delenv("SPACK_USER_CONFIG_PATH", raising=False)
+    monkeypatch.delenv("SPACK_SYSTEM_CONFIG_PATH", raising=False)
+
+    # Clear XDG and SPACK location overrides
+    for location in ["CONFIG", "DATA", "STATE", "CACHE"]:
+        monkeypatch.delenv(f"XDG_{location}_HOME", raising=False)
+        monkeypatch.delenv(f"SPACK_{location}_HOME", raising=False)
+
+
+def patch_spack_prefix(monkeypatch, prefix: str) -> None:
+    """Point ``spack.paths.prefix`` and every path derived from it at ``prefix``.
+
+    ``spack.paths`` holds plain constants, so patching ``prefix`` alone would leave the
+    derived ones (``etc_path``, ``old_envs_path``, ...) pointing at the real checkout.
+    """
+    derived = {
+        "prefix": prefix,
+        "spack_root": prefix,
+        "bin_path": os.path.join(prefix, "bin"),
+        "opt_path": os.path.join(prefix, "opt"),
+        "share_path": os.path.join(prefix, "share", "spack"),
+        "etc_path": os.path.join(prefix, "etc", "spack"),
+        "isolate_scope_path": os.path.join(prefix, "etc", "spack", "isolate"),
+        "layout_scope_path": os.path.join(prefix, "etc", "spack", "layout"),
+        "self_isolation_prefix": os.path.join(prefix, "isolate"),
+        "var_path": os.path.join(prefix, "var", "spack"),
+        "old_envs_path": os.path.join(prefix, "var", "spack", "environments"),
+        "old_gpg_path": os.path.join(prefix, "opt", "spack", "gpg"),
+        "old_gpg_keys_path": os.path.join(prefix, "var", "spack", "gpg"),
+        "old_licenses_path": os.path.join(prefix, "etc", "spack", "licenses"),
+        "spack_instance_id": spack.util.hash.b32_hash(prefix)[:7],
+    }
+    for name, value in derived.items():
+        monkeypatch.setattr(spack.paths, name, value)
+    # ~/.spack-derived paths follow $HOME, which the caller may have changed
+    old_dot_spack = os.path.expanduser(os.path.join("~", ".spack"))
+    monkeypatch.setattr(spack.paths, "old_default_dot_spack", old_dot_spack)
+    monkeypatch.setattr(
+        spack.paths, "old_package_repos_path", os.path.join(old_dot_spack, "package_repos")
+    )
+
+
+@pytest.fixture
+def mock_spack_instance(tmp_path, set_home, monkeypatch, clear_env_vars, modifies_spackpaths):
+    """Create a mock Spack instance with simulated home and base prefix.
+
+    This fixture replicates essential Spack configuration structure without copying
+    user-modified files. This prevents developer config (e.g. etc/spack/config.yaml,
+    etc/spack/packages.yaml) from affecting test behavior.
+
+    Tradeoff: If a developer modifies core config files like include.yaml or
+    standard_scopes/include.yaml, those changes won't be reflected in tests.
+    However, this is preferable to tests failing due to unrelated local config.
+
+    Returns:
+        tuple: (home_dir, base_prefix)
+    """
+    home_dir = tmp_path / "home"
+    base_prefix = tmp_path / "spack-root"
+    home_dir.mkdir()
+    base_prefix.mkdir()
+
+    real_etc_spack = Path(spack.paths.prefix) / "etc" / "spack"
+    simulated_etc = base_prefix / "etc" / "spack"
+    simulated_etc.parent.mkdir(parents=True, exist_ok=True)
+
+    # Copy defaults directory entirely (contains baseline config values)
+    if (real_etc_spack / "defaults").exists():
+        shutil.copytree(real_etc_spack / "defaults", simulated_etc / "defaults")
+
+    # Replicate include.yaml structure (don't copy to avoid user modifications)
+    include_yaml = simulated_etc / "include.yaml"
+    include_yaml.write_text(
+        'include:\n  - path: "isolate"\n    optional: true\n  - path: "standard_scopes"\n',
+        encoding="utf-8",
+    )
+
+    # Replicate standard_scopes/include.yaml structure
+    standard_scopes_dir = simulated_etc / "standard_scopes"
+    standard_scopes_dir.mkdir()
+    (standard_scopes_dir / "include.yaml").write_text(
+        "include:\n"
+        "  # user configuration scope\n"
+        '  - name: "user"\n'
+        "    path_override_env_var:\n"
+        "      - SPACK_CONFIG_HOME\n"
+        "      - SPACK_USER_CONFIG_PATH\n"
+        "      - $XDG_CONFIG_HOME/spack\n"
+        '    path: "~/.config/spack"\n'
+        "    optional: true\n"
+        "    prefer_modify: true\n"
+        "    when: '\"SPACK_DISABLE_LOCAL_CONFIG\" not in env'\n"
+        "\n"
+        "  # site configuration scope\n"
+        '  - name: "site"\n'
+        '    path: "$spack/etc/spack/site"\n'
+        "    optional: true\n"
+        "\n"
+        "  # system configuration scope\n"
+        '  - name: "system"\n'
+        "    path_override_env_var: SPACK_SYSTEM_CONFIG_PATH\n"
+        '    path: "/etc/spack"\n'
+        "    optional: true\n"
+        "    when: '\"SPACK_DISABLE_LOCAL_CONFIG\" not in env'\n"
+        "\n"
+        "  # layout scope - auto-generated path overrides for shared Spack\n"
+        "  # Loaded last so user/site/system can override it\n"
+        '  - name: "layout"\n'
+        '    path: "$spack/etc/spack/layout"\n'
+        "    optional: true\n",
+        encoding="utf-8",
+    )
+
+    # Create empty site directory (tests may write to it)
+    (simulated_etc / "site").mkdir(exist_ok=True)
+
+    set_home(str(home_dir))
+    patch_spack_prefix(monkeypatch, str(base_prefix))
+    return str(home_dir), str(base_prefix)
+
+
+@pytest.fixture
+def modifies_spackpaths():
+    """Clear _frozen_home before and after tests that patch spack.paths.
+
+    This fixture is strictly necessary only for tests that BOTH:
+    - Patch spack.paths (change the spack prefix/paths)
+    - Create subprocesses that might freeze path values
+
+    However, it's applied to all tests that patch spack.paths to avoid
+    fragility - if a test starts creating subprocesses later, frozen values from
+    prior tests won't leak in.
+
+    Used in:
+    - lib/spack/spack/test/layout_logic.py (modifies paths + creates subprocs)
+    - lib/spack/spack/test/cmd/migrate.py (modifies paths, no subprocs currently)
+    - lib/spack/spack/test/cmd/ci.py (modifies paths, no subprocs currently)
+    """
+    import spack.config
+
+    spack.config._frozen_home = {}
     yield
+    spack.config._frozen_home = {}
+
+
+@pytest.fixture
+def set_home(working_env):
+    """Fixture to set HOME environment variable for both Windows and Linux."""
+
+    def _set_home(val):
+        # Clear some env vars that can interfere w/ expanduser(~) on Windows
+        os.environ.pop("USERPROFILE", None)
+        os.environ.pop("HOMEDRIVE", None)
+        os.environ["HOMEPATH"] = val
+
+        # For expanduser on Linux
+        os.environ["HOME"] = val
+
+    yield _set_home
 
 
 @pytest.fixture(autouse=True)
@@ -149,52 +310,39 @@ def write_file(filename, contents):
         f.write(contents)
 
 
-commit_counter = 0
+class _ConstantPath:
+    """Picklable stand-in for a ``spack.config.*_path()`` function.
+
+    Monkeypatched values are re-applied in ``spawn``-mode child processes through
+    ``spack.subprocess_context.TestPatches``, which pickles them, so a lambda will not do.
+    """
+
+    def __init__(self, path: str):
+        self.path = path
+
+    def __call__(self) -> str:
+        return self.path
 
 
 @pytest.fixture
-def override_git_repos_cache_path(tmp_path: Path):
-    saved = spack.paths.user_repos_cache_path
+def override_git_repos_cache_path(tmp_path: Path, monkeypatch):
     tmp_git_path = tmp_path / "git-repo-cache-path-for-tests"
     tmp_git_path.mkdir()
-    spack.paths.user_repos_cache_path = str(tmp_git_path)
-    yield
-    spack.paths.user_repos_cache_path = saved
+    monkeypatch.setattr(spack.config, "user_repos_cache_path", _ConstantPath(str(tmp_git_path)))
 
 
-@pytest.fixture
-def mock_git_version_info(git, tmp_path: Path, override_git_repos_cache_path):
-    """Create a mock git repo with known structure
-
-    The structure of commits in this repo is as follows::
-
-       | o fourth 1.x commit (1.2)
-       | o third 1.x commit
-       | |
-       o | fourth main commit (v2.0)
-       o | third main commit
-       | |
-       | o second 1.x commit (v1.1)
-       | o first 1.x commit
-       | /
-       |/
-       o second commit (v1.0)
-       o first commit
-
-    The repo consists of a single file, in which the GitVersion.std_version representation
-    of each commit is expressed as a string.
-
-    Important attributes of the repo for test coverage are: multiple branches,
-    version tags on multiple branches, and version order is not equal to time
-    order or topological order.
-    """
-    repo_dir = tmp_path / "git_version_info_repo"
+@pytest.fixture(scope="session")
+def _mock_git_version_info_template(git, tmp_path_factory: pytest.TempPathFactory):
+    """Session-scoped template repo for ``mock_git_version_info``: built once per
+    process with git, then copied into a fresh directory for each test."""
+    repo_dir = tmp_path_factory.mktemp("git_version_info_template") / "git_version_info_repo"
     repo_dir.mkdir()
     repo_path = str(repo_dir)
     filename = "file.txt"
+    commit_counter = 0
 
     def commit(message):
-        global commit_counter
+        nonlocal commit_counter
         git(
             "commit",
             "--no-gpg-sign",
@@ -264,40 +412,61 @@ def mock_git_version_info(git, tmp_path: Path, override_git_repos_cache_path):
         # The commits are ordered with the last commit first in the list
         commits = list(reversed(commits))
 
+    return repo_path, filename, commits
+
+
+@pytest.fixture
+def mock_git_version_info(
+    _mock_git_version_info_template, tmp_path: Path, override_git_repos_cache_path
+):
+    """Copy of a mock git repo with known structure
+
+    The structure of commits in this repo is as follows::
+
+       | o fourth 1.x commit (1.2)
+       | o third 1.x commit
+       | |
+       o | fourth main commit (v2.0)
+       o | third main commit
+       | |
+       | o second 1.x commit (v1.1)
+       | o first 1.x commit
+       | /
+       |/
+       o second commit (v1.0)
+       o first commit
+
+    The repo consists of a single file, in which the GitVersion.std_version representation
+    of each commit is expressed as a string.
+
+    Important attributes of the repo for test coverage are: multiple branches,
+    version tags on multiple branches, and version order is not equal to time
+    order or topological order.
+    """
+    template_path, filename, commits = _mock_git_version_info_template
+    repo_path = str(tmp_path / "git_version_info_repo")
+    shutil.copytree(template_path, repo_path)
+
     # Return the git directory to install, the filename used, and the commits
     yield repo_path, filename, commits
 
 
-@pytest.fixture
-def mock_git_package_changes(git, tmp_path: Path, override_git_repos_cache_path, monkeypatch):
-    """Create a mock git repo with known structure of package edits
-
-    The structure of commits in this repo is as follows::
-
-       o diff-test: add v2.1.7 and v2.1.8 (invalid duplicated checksum)
-       |
-       o diff-test: add v2.1.6 (from a git ref)
-       |
-       o diff-test: add v2.1.5 (from source tarball)
-       |
-       o diff-test: new package (testing multiple added versions)
-
-    The repo consists of a single package.py file for DiffTest.
-
-    Important attributes of the repo for test coverage are: multiple package
-    versions are added with some coming from a tarball and some from git refs.
-    """
+@pytest.fixture(scope="session")
+def _mock_git_package_changes_template(git, tmp_path_factory: pytest.TempPathFactory):
+    """Session-scoped template repo for ``mock_git_package_changes``: built once per
+    process with git, then copied into a fresh directory for each test."""
+    root = str(tmp_path_factory.mktemp("git_package_changes_template"))
     filename = "diff_test/package.py"
 
-    repo_path, _ = spack.repo.create_repo(str(tmp_path), namespace="myrepo")
-    cache_dir = tmp_path / "cache"
-    cache_dir.mkdir()
+    repo_path, _ = spack.repo.create_repo(root, namespace="myrepo")
+    cache_dir = tmp_path_factory.mktemp("git_package_changes_template_cache")
     repo_cache = spack.util.file_cache.FileCache(str(cache_dir))
 
     repo = spack.repo.Repo(repo_path, cache=repo_cache)
+    commit_counter = 0
 
     def commit(message):
-        global commit_counter
+        nonlocal commit_counter
         git(
             "commit",
             "--no-gpg-sign",
@@ -308,17 +477,35 @@ def mock_git_package_changes(git, tmp_path: Path, override_git_repos_cache_path,
         )
         commit_counter += 1
 
-    with working_dir(repo.packages_path):
+    def latest_commit():
+        return git("rev-list", "-n1", "HEAD", output=str, error=str).strip()
+
+    commits = []
+
+    # Create an environment and Gitlab CI config to mimic spack-packages, living
+    # alongside the packages subdirectory in the same git repo.
+    with working_dir(repo.root):
         git("init")
 
         git("config", "user.name", "Spack")
         git("config", "user.email", "spack@spack.io")
 
-        commits = []
+        env_dir = "env"
+        os.makedirs(env_dir)
+        with open(os.path.join(env_dir, "spack.yaml"), "w", encoding="utf-8") as fd:
+            fd.write("spack: {}")
 
-        def latest_commit():
-            return git("rev-list", "-n1", "HEAD", output=str, error=str).strip()
+        ci_dir = ".ci"
+        os.makedirs(ci_dir)
+        with open(os.path.join(ci_dir, "pipeline.yml"), "w", encoding="utf-8") as fd:
+            fd.write("some_job: { script: [echo 'Hello'] }")
 
+        git("add", "env/spack.yaml")
+        git("add", ".ci/pipeline.yml")
+        commit("ci: add stack")
+        commits.append(latest_commit())
+
+    with working_dir(repo.packages_path):
         os.makedirs(os.path.dirname(filename))
 
         # add diff-test as a new package to the repository
@@ -348,7 +535,48 @@ def mock_git_package_changes(git, tmp_path: Path, override_git_repos_cache_path,
         # The commits are ordered with the last commit first in the list
         commits = list(reversed(commits))
 
-    # Return the git directory to install, the filename used, and the commits
+    # Make filename relative to the git repo root (repo.root) and use POSIX path
+    # separators since that's what git reports.
+    filename = spack.util.path.convert_to_posix_path(
+        os.path.relpath(os.path.join(repo.packages_path, filename), repo.root)
+    )
+
+    return root, repo_path, filename, commits
+
+
+@pytest.fixture
+def mock_git_package_changes(_mock_git_package_changes_template, tmp_path: Path):
+    """Copy of a mock git repo with known structure of package edits
+
+    The structure of commits in this repo is as follows::
+
+       o diff-test: add v2.1.7 and v2.1.8 (invalid duplicated checksum)
+       |
+       o diff-test: add v2.1.6 (from a git ref)
+       |
+       o diff-test: add v2.1.5 (from source tarball)
+       |
+       o diff-test: new package (testing multiple added versions)
+       |
+       o ci: add stack
+
+    The repo consists of a single package.py file for DiffTest, plus an
+    ``env/spack.yaml`` environment and a ``.ci/pipeline.yml`` to mimic the
+    structure of spack-packages for testing ``stack_changed``.
+
+    Important attributes of the repo for test coverage are: multiple package
+    versions are added with some coming from a tarball and some from git refs.
+    """
+    template_root, template_repo_path, filename, commits = _mock_git_package_changes_template
+    root = str(tmp_path / "myrepo")
+    shutil.copytree(template_root, root)
+    repo_path = os.path.join(root, os.path.relpath(template_repo_path, template_root))
+
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    repo = spack.repo.Repo(repo_path, cache=spack.util.file_cache.FileCache(str(cache_dir)))
+
+    # Return the repo, the filename used, and the commits
     yield repo, filename, commits
 
 
@@ -375,15 +603,6 @@ def record_monkeypatch_setattr():
         _pytest.monkeypatch.MonkeyPatch.setattr = saved_setattr
 
 
-def _can_access(path, perms):
-    return False
-
-
-@pytest.fixture
-def no_path_access(monkeypatch):
-    monkeypatch.setattr(os, "access", _can_access)
-
-
 #
 # Disable any active Spack environment BEFORE all tests
 #
@@ -405,22 +624,21 @@ def clean_test_environment():
     ev.deactivate()
 
 
-def _host():
-    """Mock archspec host so there is no inconsistency on the Windows platform
-    This function cannot be local as it needs to be pickleable"""
-    return spack.vendor.archspec.cpu.Microarchitecture("x86_64", [], "generic", [], {}, 0)
-
-
-@pytest.fixture(scope="function")
-def archspec_host_is_spack_test_host(monkeypatch):
-    monkeypatch.setattr(spack.vendor.archspec.cpu, "host", _host)
-
-
 # Hooks to add command line options or set other custom behaviors.
 # They must be placed here to be found by pytest. See:
 #
 # https://docs.pytest.org/en/latest/writing_plugins.html
 #
+def pytest_configure(config):
+    # improve performance on macOS
+    if sys.platform == "darwin" and multiprocessing.get_start_method(allow_none=True) is None:
+        multiprocessing.set_start_method("forkserver")
+    # forkserver build subprocesses re-import this conftest, so preload it too
+    multiprocessing.set_forkserver_preload(
+        ["spack.main", "spack.package", "spack.installer", "spack.test.conftest"]
+    )
+
+
 def pytest_addoption(parser):
     group = parser.getgroup("Spack specific command line options")
     group.addoption(
@@ -444,12 +662,12 @@ def pytest_collection_modifyitems(config, items):
 
 
 @pytest.fixture(scope="function")
-def use_concretization_cache(mock_packages, mutable_config, tmp_path: Path):
+def use_concretization_cache(mock_packages, mutable_config: Configuration, tmp_path: Path):
     """Enables the use of the concretization cache"""
     conc_cache_dir = tmp_path / "concretization"
 
     # ensure we have an isolated concretization cache while using fixture
-    with spack.config.override(
+    with mutable_config.override(
         "concretizer:concretization_cache", {"enable": True, "url": str(conc_cache_dir)}
     ):
         yield conc_cache_dir
@@ -485,11 +703,24 @@ def onerror(func, path, error_info):
     func(path)
 
 
+class MockStageRoot:
+    """Stand-in for ``spack.stage.stage_root`` returning a fixed directory.
+
+    Defined at module level so that it can be pickled into spawned build processes.
+    """
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+
+    def __call__(self, config) -> str:
+        return self.path
+
+
 @pytest.fixture(scope="function", autouse=True)
 def mock_stage(tmp_path_factory: pytest.TempPathFactory, monkeypatch, request):
     """Establish the temporary build_stage for the mock archive."""
-    # The approach with this autouse fixture is to set the stage root
-    # instead of using spack.config.override() to avoid configuration
+    # The approach with this autouse fixture is to replace the stage root
+    # instead of using spack.config.CONFIG.override() to avoid configuration
     # conflicts with dozens of tests that rely on other configuration
     # fixtures, such as config.
 
@@ -505,7 +736,7 @@ def mock_stage(tmp_path_factory: pytest.TempPathFactory, monkeypatch, request):
     source_path = new_stage / spack.stage._source_path_subdir
     source_path.mkdir(parents=True, exist_ok=True)
 
-    monkeypatch.setattr(spack.stage, "_stage_root", str(new_stage))
+    monkeypatch.setattr(spack.stage, "stage_root", MockStageRoot(str(new_stage)))
 
     yield str(new_stage)
 
@@ -524,7 +755,7 @@ def mock_stage_for_database(tmp_path_factory: pytest.TempPathFactory, monkeypatc
     source_path = new_stage / spack.stage._source_path_subdir
     source_path.mkdir(parents=True, exist_ok=True)
 
-    monkeypatch_session.setattr(spack.stage, "_stage_root", str(new_stage))
+    monkeypatch_session.setattr(spack.stage, "stage_root", MockStageRoot(str(new_stage)))
 
     yield str(new_stage)
 
@@ -618,12 +849,17 @@ class MockCacheFetcher:
         return "[mock fetch cache]"
 
 
+def mock_fetch_cache_for(config) -> MockCache:
+    """Stand-in for ``spack.caches.fetch_cache``, at module level so that it can be pickled."""
+    return MockCache()
+
+
 @pytest.fixture(autouse=True)
 def mock_fetch_cache(monkeypatch):
-    """Substitutes spack.paths.FETCH_CACHE with a mock object that does nothing
+    """Substitutes spack.caches.fetch_cache with one returning a mock object that does nothing
     and raises on fetch.
     """
-    monkeypatch.setattr(spack.caches, "FETCH_CACHE", MockCache())
+    monkeypatch.setattr(spack.caches, "fetch_cache", mock_fetch_cache_for)
 
 
 @pytest.fixture()
@@ -633,7 +869,9 @@ def mock_binary_index(monkeypatch, tmp_path_factory: pytest.TempPathFactory):
     """
     tmpdir = tmp_path_factory.mktemp("mock_binary_index")
     index_path = tmpdir / "binary_index"
-    mock_index = spack.binary_distribution.BinaryIndexCache(str(index_path))
+    mock_index = spack.binary_distribution.BinaryIndexCache(
+        str(index_path), config=spack.config.CONFIG
+    )
     monkeypatch.setattr(spack.binary_distribution, "BINARY_INDEX", mock_index)
     yield
 
@@ -669,6 +907,15 @@ def _use_test_platform(test_platform):
         yield
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _load_clingo():
+    """Bootstrap clingo before tests monkeypatch the host target."""
+    try:
+        spack.solver.compat.clingo()
+    except ImportError:
+        pass
+
+
 #
 # Note on context managers used by fixtures
 #
@@ -698,6 +945,29 @@ def _use_test_platform(test_platform):
 @pytest.fixture(scope="session")
 def mock_packages_repo():
     yield spack.repo.from_path(spack.paths.mock_packages_path)
+
+
+@pytest.fixture
+def mock_git_packages_repo(tmp_path, mock_test_cache):
+    """Factory: url -> the builtin_mock repo constructed as a git checkout of ``url``, so
+    remote_info is populated."""
+
+    def _make(url: str) -> spack.repo.Repo:
+        descriptor = spack.repo.RemoteRepoDescriptor(
+            name="builtin_mock",
+            repository=url,
+            destination=spack.paths.test_repos_path,  # dir containing spack_repo/
+            relative_paths=["spack_repo/builtin_mock"],
+            branch=None,
+            tag=None,
+            commit=None,
+            lock=spack.util.lock.Lock(str(tmp_path / "repo.lock"), enable=False),
+        )
+        repo = next(iter(descriptor.construct(cache=mock_test_cache).values()))
+        assert isinstance(repo, spack.repo.Repo), repo
+        return repo
+
+    return _make
 
 
 def _pkg_install_fn(pkg, spec, prefix):
@@ -901,7 +1171,7 @@ def mock_targets(mock_uarch_configuration, monkeypatch):
 
 
 @pytest.fixture(scope="session")
-def configuration_dir(tmp_path_factory: pytest.TempPathFactory, linux_os):
+def configuration_dir(request, tmp_path_factory: pytest.TempPathFactory, linux_os):
     """Copies mock configuration files in a temporary directory. Returns the
     directory path.
     """
@@ -921,7 +1191,7 @@ def configuration_dir(tmp_path_factory: pytest.TempPathFactory, linux_os):
     # Create temporary 'defaults', 'site' and 'user' folders
     (tmp_path / "user").mkdir()
 
-    # Fill out config.yaml, compilers.yaml and modules.yaml templates.
+    # Fill out config.yaml, packages.yaml and modules.yaml templates.
     locks = sys.platform != "win32"
     config = tmp_path / "site" / "config.yaml"
     config_template = test_config / "config.yaml"
@@ -935,6 +1205,20 @@ def configuration_dir(tmp_path_factory: pytest.TempPathFactory, linux_os):
     modules = tmp_path / "site" / "modules.yaml"
     modules_template = test_config / "modules.yaml"
     modules.write_text(modules_template.read_text().format(tcl_root, lmod_root))
+
+    # The concretization cache is disabled unless --spack-concretization-cache=DIR is
+    # given, in which case all tests, xdist workers, and future pytest invocations share
+    # the cache in DIR. The entry limit stays above the ~1700 distinct problems of a full
+    # suite run so LRU pruning does not thrash within one invocation.
+    cache_url = spack.test.concretization_cache_plugin.cache_dir(request.config)
+    concretizer = tmp_path / "site" / "concretizer.yaml"
+    concretizer_template = test_config / "concretizer.yaml"
+    concretizer.write_text(
+        concretizer_template.read_text().format(
+            cache_enable=str(cache_url is not None).lower(),
+            cache_url=cache_url or str(tmp_path / "concretization-cache"),
+        )
+    )
 
     for scope in ("spack", "user", "site", "system"):
         scope_path = tmp_path / scope
@@ -993,10 +1277,21 @@ def mock_configuration_scopes(configuration_dir):
     yield _create_mock_configuration_scopes(configuration_dir)
 
 
+@contextlib.contextmanager
+def _use_configuration_and_store(*scopes):
+    """Activate config scopes and reset the store so it re-derives from them."""
+    with spack.config.use_configuration(*scopes) as cfg:
+        store_token = spack.store.reinitialize()
+        try:
+            yield cfg
+        finally:
+            spack.store.restore(store_token)
+
+
 @pytest.fixture(scope="function")
 def config(mock_configuration_scopes):
     """This fixture activates/deactivates the mock configuration."""
-    with spack.config.use_configuration(*mock_configuration_scopes) as config:
+    with _use_configuration_and_store(*mock_configuration_scopes) as config:
         yield config
 
 
@@ -1007,7 +1302,7 @@ def mutable_config(tmp_path_factory: pytest.TempPathFactory, configuration_dir):
     shutil.copytree(configuration_dir, mutable_dir)
 
     scopes = _create_mock_configuration_scopes(mutable_dir)
-    with spack.config.use_configuration(*scopes) as cfg:
+    with _use_configuration_and_store(*scopes) as cfg:
         yield cfg
 
 
@@ -1020,7 +1315,7 @@ def mutable_empty_config(tmp_path_factory: pytest.TempPathFactory, configuration
         for name in ["site", "system", "user"]
     ]
 
-    with spack.config.use_configuration(*scopes) as cfg:
+    with _use_configuration_and_store(*scopes) as cfg:
         yield cfg
 
 
@@ -1041,11 +1336,11 @@ def mock_wsdk_externals(monkeypatch):
 
 
 @pytest.fixture(scope="function")
-def concretize_scope(mutable_config, tmp_path: Path):
+def concretize_scope(mutable_config: Configuration, tmp_path: Path):
     """Adds a scope for concretization preferences"""
     concretize_dir = tmp_path / "concretize"
     concretize_dir.mkdir()
-    with spack.config.override(
+    with mutable_config.override(
         spack.config.DirectoryConfigScope("concretize", str(concretize_dir))
     ):
         yield str(concretize_dir)
@@ -1055,7 +1350,7 @@ def concretize_scope(mutable_config, tmp_path: Path):
 
 @pytest.fixture
 def no_packages_yaml(mutable_config):
-    """Creates a temporary configuration without compilers.yaml"""
+    """Creates a temporary configuration without packages.yaml"""
     for local_config in mutable_config.scopes.values():
         if not isinstance(local_config, spack.config.DirectoryConfigScope):
             continue
@@ -1154,13 +1449,9 @@ def _populate(mock_db):
 
 
 @pytest.fixture(scope="session")
-def _store_dir_and_cache(tmp_path_factory: pytest.TempPathFactory):
-    """Returns the directory where to build the mock database and
-    where to cache it.
-    """
-    store = tmp_path_factory.mktemp("mock_store")
-    cache = tmp_path_factory.mktemp("mock_store_cache")
-    return store, cache
+def _store_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Returns the directory where to build the mock database."""
+    return tmp_path_factory.mktemp("mock_store")
 
 
 @pytest.fixture(scope="session")
@@ -1168,7 +1459,7 @@ def mock_store(
     tmp_path_factory: pytest.TempPathFactory,
     mock_packages_repo,
     mock_configuration_scopes,
-    _store_dir_and_cache: Tuple[Path, Path],
+    _store_dir: Path,
     mock_stage_for_database,
 ):
     """Creates a read-only mock database with some packages installed note
@@ -1179,67 +1470,94 @@ def mock_store(
     ``database`` fixture for that.
 
     """
-    store_path, store_cache = _store_dir_and_cache
+    store_path = _store_dir
     _mock_wsdk_externals = spack.bootstrap.ensure_winsdk_external_or_raise
+
+    with spack.config.use_configuration(*mock_configuration_scopes):
+        with spack.store.use_store(str(store_path)) as store:
+            with spack.repo.use_repositories(mock_packages_repo):
+                try:
+                    spack.bootstrap.ensure_winsdk_external_or_raise = _return_none
+                    _populate(store.db)
+                finally:
+                    spack.bootstrap.ensure_winsdk_external_or_raise = _mock_wsdk_externals
 
     # Make the DB filesystem read-only to ensure constructors don't modify anything in it.
     # We want Spack to be able to point to a DB on a read-only filesystem easily.
     _recursive_chmod(store_path, 0o555)
 
-    # If the cache does not exist populate the store and create it
-    if not os.path.exists(str(store_cache / ".spack-db")):
-        with spack.config.use_configuration(*mock_configuration_scopes):
-            with spack.store.use_store(str(store_path)) as store:
-                with spack.repo.use_repositories(mock_packages_repo):
-                    # make the DB filesystem writable only while we populate it
-                    _recursive_chmod(store_path, 0o755)
-                    try:
-                        spack.bootstrap.ensure_winsdk_external_or_raise = _return_none
-                        _populate(store.db)
-                    finally:
-                        spack.bootstrap.ensure_winsdk_external_or_raise = _mock_wsdk_externals
-                    _recursive_chmod(store_path, 0o555)
-
-        _recursive_chmod(store_cache, 0o755)
-        copy_tree(str(store_path), str(store_cache))
-        _recursive_chmod(store_cache, 0o555)
-
     yield store_path
+
+    # Restore write permissions, or pytest cannot remove the tmp dir.
+    _recursive_chmod(store_path, 0o755)
+
+
+@pytest.fixture(scope="session")
+def _mock_store_tarball(mock_store) -> bytes:
+    """Pristine copy of the mock store as an in-memory uncompressed tarball, so that
+    ``mutable_database`` can restore the store without walking or reading a source tree."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        tar.add(str(mock_store), arcname=".")
+    return buf.getvalue()
 
 
 @pytest.fixture(scope="function")
-def database(mock_store, mock_packages, config):
-    """This activates the mock store, packages, AND config."""
+def database_store(mock_store: Store, mock_packages, config):
+    """This activates the mock store, packages, AND config. Yields the Store."""
     with spack.store.use_store(str(mock_store)) as store:
-        yield store.db
+        yield store
         # Force reading the database again between tests
         store.db.last_seen_verifier = ""
 
 
 @pytest.fixture(scope="function")
-def database_mutable_config(mock_store, mock_packages, mutable_config, monkeypatch):
-    """This activates the mock store, packages, AND config."""
+def database(database_store: Store):
+    """This activates the mock store, packages, AND config. Yields store.db."""
+    return database_store.db
+
+
+@pytest.fixture(scope="function")
+def database_mutable_config_store(mock_store: Store, mock_packages, mutable_config, monkeypatch):
+    """Like database_store, but with a mutable config. Yields the Store."""
     with spack.store.use_store(str(mock_store)) as store:
-        yield store.db
+        yield store
         store.db.last_seen_verifier = ""
 
 
 @pytest.fixture(scope="function")
-def mutable_database(database_mutable_config, _store_dir_and_cache: Tuple[Path, Path]):
-    """Writeable version of the fixture, restored to its initial state
-    after each test.
-    """
+def database_mutable_config(database_mutable_config_store: Store):
+    """This activates the mock store, packages, AND config. Yields store.db."""
+    return database_mutable_config_store.db
+
+
+@pytest.fixture(scope="function")
+def mutable_database_store(
+    database_mutable_config_store: Store, _store_dir: Path, _mock_store_tarball: bytes
+):
+    """Writeable version of database_store, restored to its initial state after each
+    test. Yields the Store."""
     # Make the database writeable, as we are going to modify it
-    store_path, store_cache = _store_dir_and_cache
+    store_path = _store_dir
     _recursive_chmod(store_path, 0o755)
 
-    yield database_mutable_config
+    yield database_mutable_config_store
 
-    # Restore the initial state by copying the content of the cache back into
-    # the store and making the database read-only
+    # Restore the initial state from the pristine tarball; modes recorded in the tar
+    # make the database read-only again.
     shutil.rmtree(store_path)
-    copy_tree(str(store_cache), str(store_path))
-    _recursive_chmod(store_path, 0o555)
+    store_path.mkdir()
+    with tarfile.open(fileobj=io.BytesIO(_mock_store_tarball), mode="r") as tar:
+        tar.extraction_filter = lambda member, path: member
+        tar.extractall(str(store_path))
+
+
+@pytest.fixture(scope="function")
+def mutable_database(mutable_database_store: Store):
+    """Writeable version of the fixture, restored to its initial state
+    after each test. Yields store.db.
+    """
+    return mutable_database_store.db
 
 
 @pytest.fixture()
@@ -1283,7 +1601,7 @@ def disable_compiler_output_cache(monkeypatch):
 def install_mockery(temporary_store: spack.store.Store, mutable_config, mock_packages):
     """Hooks a fake install directory, DB, and stage directory into Spack."""
     # We use a fake package, so temporarily disable checksumming
-    with spack.config.override("config:checksum", False):
+    with spack.config.CONFIG.override("config:checksum", False):
         yield
 
     # Wipe out any cached prefix failure locks (associated with the session-scoped mock archive)
@@ -1295,6 +1613,23 @@ def temporary_mirror(mutable_config, tmp_path_factory):
     mirror_dir = tmp_path_factory.mktemp("mirror")
     mirror_cmd("add", "test-mirror-func", mirror_dir.as_uri())
     yield str(mirror_dir)
+
+
+@pytest.fixture
+def bumped_db_version(
+    monkeypatch,
+) -> Tuple[spack.version.ConcreteVersion, spack.version.ConcreteVersion]:
+    """Pretend the DB format was bumped and the current index is readable without reindex.
+    Yields the (on disk, expected) versions."""
+    current = spack.database._DB_VERSION
+    next_version = spack.version.Version(f"{current[0] + 1}")
+    monkeypatch.setattr(spack.database, "_DB_VERSION", next_version)
+    monkeypatch.setattr(
+        spack.database,
+        "_REINDEX_NOT_NEEDED_ON_READ",
+        [*spack.database._REINDEX_NOT_NEEDED_ON_READ, (current, next_version)],
+    )
+    return current, next_version
 
 
 @pytest.fixture(scope="function")
@@ -1403,26 +1738,23 @@ def upstream_and_downstream_db(tmp_path: Path, gen_mock_layout):
 
     yield upstream_db, downstream_db
 
+    # Restore write permissions, or pytest cannot remove the tmp dir.
+    mock_db_root.chmod(0o755)
+
 
 class ConfigUpdate:
-    def __init__(self, root_for_conf, writer_mod, writer_key, monkeypatch):
+    def __init__(self, root_for_conf):
         self.root_for_conf = root_for_conf
-        self.writer_mod = writer_mod
-        self.writer_key = writer_key
-        self.monkeypatch = monkeypatch
 
     def __call__(self, filename):
         file = os.path.join(self.root_for_conf, filename + ".yaml")
         with open(file, encoding="utf-8") as f:
             config_settings = syaml.load_config(f)
-        spack.config.set("modules:default", config_settings)
-
-        conf_cls = getattr(self.writer_mod, self.writer_key.capitalize() + "Configuration")
-        self.monkeypatch.setattr(conf_cls, "_registry", {})
+        spack.config.CONFIG.set("modules:default", config_settings)
 
 
 @pytest.fixture()
-def module_configuration(monkeypatch, request, mutable_config):
+def module_configuration(request, mutable_config):
     """Reads the module configuration file from the mock ones prepared
     for tests and monkeypatches the right classes to hook it in.
     """
@@ -1437,7 +1769,33 @@ def module_configuration(monkeypatch, request, mutable_config):
 
     # ConfigUpdate, when called, will modify configuration, so we need to use
     # the mutable_config fixture
-    return ConfigUpdate(root_for_conf, writer_mod, writer_key, monkeypatch)
+    return ConfigUpdate(root_for_conf)
+
+
+@pytest.fixture()
+def modulefile_filename():
+    """Returns a function that writes the module file of a spec in the "default" module set
+    and returns its filename."""
+
+    def _impl(module_type, spec):
+        writer_cls = spack.modules.module_types[module_type]
+        writer = writer_cls.from_spec(spack.concretize.concretize_one(spec), "default")
+        writer.write()
+        return writer.layout.filename
+
+    return _impl
+
+
+@pytest.fixture()
+def tcl_module_filename(mutable_config, mock_modules_root):
+    """Enables tcl module files in the "default" module set, under a temporary root, and returns
+    a function that computes the module file name of a spec."""
+    mutable_config.set("modules:default:enable", ["tcl"])
+
+    def _impl(spec):
+        return spack.modules.TclModulefileWriter.from_spec(spec, "default").layout.filename
+
+    return _impl
 
 
 @pytest.fixture()
@@ -1849,9 +2207,9 @@ def mock_git_repository(git, tmp_path_factory: pytest.TempPathFactory):
 
 
 @pytest.fixture(scope="function")
-def mock_git_test_package(mock_git_repository, mutable_mock_repo, monkeypatch):
+def mock_git_test_package(mock_git_repository, mutable_mock_repo: RepoPath, monkeypatch):
     # install a fake git version in the package class
-    pkg_class = spack.repo.PATH.get_pkg_class("git-test")
+    pkg_class = mutable_mock_repo.get_pkg_class("git-test")
     monkeypatch.delattr(pkg_class, "git")
     monkeypatch.setitem(pkg_class.versions, spack.version.Version("git"), mock_git_repository.url)
     return pkg_class
@@ -2030,30 +2388,6 @@ repo:
     shutil.rmtree(str(repodir))
 
 
-@pytest.fixture(scope="function")
-def mock_clone_repo(tmp_path_factory: pytest.TempPathFactory):
-    """Create a cloned repository."""
-    repo_namespace = "mock_clone_repo"
-    repodir = tmp_path_factory.mktemp(repo_namespace)
-    yaml_path = repodir / "repo.yaml"
-    yaml_path.write_text(
-        """
-repo:
-    namespace: mock_clone_repo
-"""
-    )
-
-    shutil.copytree(
-        os.path.join(spack.paths.mock_packages_path, spack.repo.packages_dir_name),
-        os.path.join(str(repodir), spack.repo.packages_dir_name),
-    )
-
-    with spack.repo.use_repositories(str(repodir)) as repo:
-        yield repo, repodir
-
-    shutil.rmtree(str(repodir))
-
-
 ##########
 # Class and fixture to work around problems raising exceptions in directives,
 # which cause tests like test_from_list_url to hang for Python 2.x metaclass
@@ -2130,17 +2464,33 @@ def inode_cache():
 
 
 @pytest.fixture(autouse=True)
-def brand_new_binary_cache():
-    yield
-    spack.binary_distribution.BINARY_INDEX = spack.util.lang.Singleton(
-        spack.binary_distribution.BinaryIndexCache
+def mock_user_cache_path(tmp_path: Path, monkeypatch):
+    """Point $user_cache_path-derived locations (misc cache, BINARY_INDEX's persistent
+    index cache, etc.) at a per-test temporary directory instead of the real ~/.cache/spack.
+
+    Without this, every test process (and, under pytest-xdist, every worker) reads and
+    writes the same real, on-disk cache concurrently. `spack.config.replacements()`
+    resolves `$user_cache_path` lazily via `spack.config.user_cache_path()` on every
+    substitution, so patching that function here is picked up correctly regardless of
+    when `spack.config` was first imported.
+    """
+    monkeypatch.setattr(
+        spack.config, "user_cache_path", _ConstantPath(str(tmp_path / "user_cache"))
     )
 
 
-def _trivial_package_hash(spec: spack.spec.Spec) -> str:
+@pytest.fixture(autouse=True)
+def brand_new_binary_cache():
+    yield
+    spack.binary_distribution.BINARY_INDEX = spack.util.lang.Singleton(
+        spack.binary_distribution._binary_index
+    )
+
+
+def _trivial_content_hash(self, content=None, *, repo: spack.repo.RepoPath) -> str:
     """Return a trivial package hash for tests to avoid expensive AST parsing."""
     # Pad package name to consistent length and cap at 32 chars for realistic hash length
-    return base64.b32encode(f"{spec.name:<32}".encode()[:32]).decode().lower()
+    return base64.b32encode(f"{self.spec.name:<32}".encode()[:32]).decode().lower()
 
 
 @pytest.fixture(autouse=True)
@@ -2150,17 +2500,8 @@ def mock_package_hash_for_tests(request, monkeypatch):
     if "use_package_hash" in request.keywords:
         yield
         return
-    pkg_hash = spack.hash_types.package_hash
-    idx = spack.hash_types.HASHES.index(pkg_hash)
-    mock_pkg_hash = spack.hash_types.SpecHashDescriptor(
-        depflag=0, package_hash=True, name="package_hash", override=_trivial_package_hash
-    )
-    monkeypatch.setattr(spack.hash_types, "package_hash", mock_pkg_hash)
-    try:
-        spack.hash_types.HASHES[idx] = mock_pkg_hash
-        yield
-    finally:
-        spack.hash_types.HASHES[idx] = pkg_hash
+    monkeypatch.setattr(spack.package_base.PackageBase, "content_hash", _trivial_content_hash)
+    yield
 
 
 @pytest.fixture()
@@ -2266,7 +2607,7 @@ def mock_fetch_url_text(mock_config_data, monkeypatch):
 def mock_tty_stdout(monkeypatch):
     """Make sys.stdout.isatty() return True, while forcing no color output."""
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
-    with spack.llnl.util.tty.color.color_when("never"):
+    with spack.util.tty.color.color_when("never"):
         yield
 
 
@@ -2316,34 +2657,6 @@ def binary_with_rpaths(prefix_tmpdir: Path):
     return _factory
 
 
-@pytest.fixture(scope="session")
-def concretized_specs_cache():
-    """Cache for mock concrete specs"""
-    return {}
-
-
-@pytest.fixture
-def default_mock_concretization(
-    config, mock_packages, concretized_specs_cache
-) -> Callable[[str], spack.spec.Spec]:
-    """Return the default mock concretization of a spec literal, obtained using the mock
-    repository and the mock configuration.
-
-    This fixture is unsafe to call in a test when either the default configuration or mock
-    repository are not used or have been modified.
-    """
-
-    def _func(spec_str, tests=False):
-        key = spec_str, tests
-        if key not in concretized_specs_cache:
-            concretized_specs_cache[key] = spack.concretize.concretize_one(
-                spack.spec.Spec(spec_str), tests=tests
-            )
-        return concretized_specs_cache[key].copy()
-
-    return _func
-
-
 @pytest.fixture
 def shell_as(shell):
     if sys.platform != "win32":
@@ -2367,12 +2680,15 @@ def nullify_globals(request, monkeypatch):
     ensure_configuration_fixture_run_before(request)
     monkeypatch.setattr(spack.config, "CONFIG", None)
     monkeypatch.setattr(spack.caches, "MISC_CACHE", None)
-    monkeypatch.setattr(spack.caches, "FETCH_CACHE", None)
     monkeypatch.setattr(spack.repo, "PATH", None)
     monkeypatch.setattr(spack.store, "STORE", None)
 
 
 def pytest_runtest_setup(item):
+    # Tests redirect std fds (capfd, dup2) without going through spack code, so cached isatty()
+    # results from a previous test may be stale.
+    spack.util.tty.clear_isatty_cache()
+
     # Skip test marked "not_on_windows" if they're run on Windows
     not_on_windows_marker = item.get_closest_marker(name="not_on_windows")
     if not_on_windows_marker and sys.platform == "win32":
@@ -2382,6 +2698,22 @@ def pytest_runtest_setup(item):
     only_windows_marker = item.get_closest_marker(name="only_windows")
     if only_windows_marker and sys.platform != "win32":
         pytest.skip(*only_windows_marker.args)
+
+    if item.get_closest_marker(name="requires_symlinks") and not _can_symlink():
+        pytest.skip("this process cannot create symlinks")
+
+
+@spack.util.lang.memoized
+def _can_symlink() -> bool:
+    """Whether ``os.symlink`` works here: always on POSIX, on Windows only with Developer
+    Mode or elevation. Checked once per session with a real link, including a dangling one,
+    which is what a migration test may need to make."""
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            os.symlink("nowhere", os.path.join(tmp, "link"))
+            return os.path.islink(os.path.join(tmp, "link"))
+        except (OSError, NotImplementedError):
+            return False
 
 
 @pytest.fixture(autouse=True)
@@ -2427,7 +2759,7 @@ def _true(x):
     return True
 
 
-def _libc_from_python(self):
+def _libc_from_python(*args):
     return spack.spec.Spec("glibc@=2.28", external_path="/some/path")
 
 
@@ -2442,9 +2774,12 @@ def _c_compiler_always_exists():
     spack.solver.asp.c_compiler_runs = _true
     mthd = spack.compilers.libraries.CompilerPropertyDetector.default_libc
     spack.compilers.libraries.CompilerPropertyDetector.default_libc = _libc_from_python
+    host_libc = spack.util.libc.libc_from_current_python_process
+    spack.util.libc.libc_from_current_python_process = _libc_from_python
     yield
     spack.solver.asp.c_compiler_runs = fn
     spack.compilers.libraries.CompilerPropertyDetector.default_libc = mthd
+    spack.util.libc.libc_from_current_python_process = host_libc
 
 
 @pytest.fixture(scope="session")
@@ -2500,11 +2835,6 @@ class MockHTTPResponse(io.IOBase):
 
 
 @pytest.fixture()
-def mock_runtimes(config, mock_packages):
-    return mock_packages.packages_with_tags("runtime")
-
-
-@pytest.fixture()
 def write_config_file(tmp_path: Path):
     """Returns a function that writes a config file."""
 
@@ -2517,10 +2847,6 @@ def write_config_file(tmp_path: Path):
         return config_yaml
 
     return _write
-
-
-def _include_cache_root():
-    return join_path(str(tempfile.mkdtemp()), "user_cache", "includes")
 
 
 @pytest.fixture()
@@ -2616,9 +2942,7 @@ def reset_extension_paths():
 @pytest.fixture(params=["old", "new"])
 def installer_variant(request):
     """Parametrize a test over the old and new installer."""
-    if request.param == "new" and sys.platform == "win32":
-        pytest.skip("New installer not supported on Windows")
-    with spack.config.override("config:installer", request.param):
+    with spack.config.CONFIG.override("config:installer", request.param):
         yield request.param
 
 

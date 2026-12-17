@@ -9,7 +9,6 @@ from .core import (
     ensure_clingo_importable_or_raise,
     ensure_core_dependencies,
     ensure_gpg_in_path_or_raise,
-    ensure_patchelf_in_path_or_raise,
     ensure_winsdk_external_or_raise,
 )
 from .environment import BootstrapEnvironment, ensure_environment_dependencies
@@ -23,7 +22,6 @@ __all__ = [
     "ensure_core_dependencies",
     "ensure_environment_dependencies",
     "ensure_gpg_in_path_or_raise",
-    "ensure_patchelf_in_path_or_raise",
     "ensure_winsdk_external_or_raise",
     "is_bootstrapping",
     "status_message",

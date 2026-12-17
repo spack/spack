@@ -22,7 +22,10 @@ Packaging Guide: advanced topics
 
 This section of the packaging guide covers a few advanced topics.
 
-.. _multiple_build_systems:
+.. index::
+   single: build system; multiple
+   single: directive; build_system
+   :name: multiple_build_systems
 
 Multiple build systems
 ----------------------
@@ -181,6 +184,7 @@ For instance, let's assume we want to add a new version to the ``silo`` package:
 
    from spack_repo.builtin.packages.silo.package import Silo as BuiltinSilo
 
+
    class Silo(BuiltinSilo):
        # Version not in builtin.silo
        version("special_version")
@@ -191,6 +195,7 @@ If we need to customize the builder too, we just have to inherit from it, like a
 .. code-block:: python
 
    from spack_repo.builtin.packages.silo.package import CMakeBuilder as SiloCMakeBuilder
+
 
    class CMakeBuilder(SiloCMakeBuilder):
        def cmake_args(self):
@@ -501,7 +506,11 @@ For instance the ``detection_test.yaml`` for ``myrepo.llvm`` might look like:
 
 This YAML file instructs Spack to run the detection tests defined in ``builtin.llvm`` in addition to those locally defined in the file.
 
-.. _abi_compatibility:
+.. index::
+   single: ABI compatibility
+   single: directive; can_splice
+   single: splicing; in package.py
+   :name: abi_compatibility
 
 Specifying ABI Compatibility
 ----------------------------

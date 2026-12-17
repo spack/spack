@@ -1,3 +1,3 @@
 # Mock GPG directory
 
-This directory contains keys and data used in the testing Spack.
+This directory contains keys used to test Spack.

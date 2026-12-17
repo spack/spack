@@ -47,9 +47,6 @@ import pytest
 import spack.util.lock as lk
 from spack.util.filesystem import getuid, touch, working_dir
 
-if sys.platform != "win32":
-    import fcntl
-
 pytestmark = pytest.mark.not_on_windows("does not run on windows")
 
 
@@ -209,7 +206,7 @@ def lock_path(lock_dir):
 
 def test_poll_interval_generator():
     interval_iter = iter(lk.Lock._poll_interval_generator(_wait_times=[1, 2, 3]))
-    intervals = list(next(interval_iter) for i in range(100))
+    intervals = [next(interval_iter) for i in range(100)]
     assert intervals == [1] * 20 + [2] * 40 + [3] * 40
 
 
@@ -582,6 +579,33 @@ def test_read_lock_on_read_only_lockfile(lock_dir, lock_path):
         with pytest.raises(lk.LockROFileError):
             with lk.WriteTransaction(lock):
                 pass
+
+
+def test_read_lock_on_read_only_filesystem(tmp_path: pathlib.Path, monkeypatch):
+    """A read lock still succeeds when open() fails with EROFS (read-only filesystem)."""
+    lockfile = tmp_path / "lockfile"
+    touch(str(lockfile))
+
+    real_open = os.open
+
+    def _open(path, flags, *args, **kwargs):
+        if path == str(lockfile) and (flags & os.O_RDWR):
+            raise OSError(errno.EROFS, "Read-only file system")
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", _open)
+
+    lock = lk.Lock(str(lockfile))
+
+    with lk.ReadTransaction(lock):
+        pass
+    assert isinstance(lock.backend, lk.PosixBackend)
+    assert lock.backend._file_ref is not None
+    assert lock.backend._file_ref.fh.mode == "rb"
+
+    with pytest.raises(lk.LockROFileError):
+        with lk.WriteTransaction(lock):
+            pass
 
 
 def test_read_lock_read_only_dir_writable_lockfile(lock_dir, lock_path):
@@ -1159,6 +1183,43 @@ def test_try_transaction_with_exception(lock_path):
     assert lock._reads == 0 and lock._writes == 0
 
 
+@pytest.mark.parametrize(
+    "transaction",
+    [lk.ReadTransaction, lk.WriteTransaction, lk.TryReadTransaction, lk.TryWriteTransaction],
+)
+def test_transaction_acquire_fn_raises(lock_path, transaction):
+    """An exception in the acquire function releases the lock without running the release
+    function, and the lock can be used again afterwards."""
+    # counters for acquire and release
+    num_acquired, num_released = 0, 0
+
+    def acquire_raise_on_first_call():
+        nonlocal num_acquired
+        num_acquired += 1
+        if num_acquired == 1:
+            raise ValueError()
+
+    def release(t, v, tb):
+        nonlocal num_released
+        num_released += 1
+
+    lock = lk.Lock(lock_path)
+
+    with pytest.raises(ValueError):
+        with transaction(lock, acquire=acquire_raise_on_first_call, release=release):
+            pass
+
+    assert num_released == 0
+    assert lock._reads == 0 and lock._writes == 0
+
+    with transaction(lock, acquire=acquire_raise_on_first_call, release=release):
+        pass
+
+    assert num_acquired == 2
+    assert num_released == 1
+    assert lock._reads == 0 and lock._writes == 0
+
+
 def test_try_transaction_nested(lock_path):
     """Nested try-transactions acquire, but do not re-run the acquire function, and the release
     function only runs when the outermost write lock is released."""
@@ -1326,35 +1387,20 @@ def test_downgrade_write_fails(tmp_path: pathlib.Path):
         lock.release_read()
 
 
-@pytest.mark.parametrize(
-    "err_num,err_msg",
-    [
-        (errno.EACCES, "Fake EACCES error"),
-        (errno.EAGAIN, "Fake EAGAIN error"),
-        (errno.ENOENT, "Fake ENOENT error"),
-    ],
-)
-def test_poll_lock_exception(tmp_path: pathlib.Path, monkeypatch, err_num, err_msg):
-    """Test poll lock exception handling."""
-
-    def _lockf(fd, cmd, len, start, whence):
-        raise OSError(err_num, err_msg)
-
-    with working_dir(str(tmp_path)):
-        lockfile = "lockfile"
-        lock = lk.Lock(lockfile)
+@pytest.mark.skipif(getuid() == 0, reason="user is root")
+def test_poll_lock_raises_errors_other_than_contention(lock_dir, lock_path):
+    """Tests that polling raises errors that do not mean the lock is held elsewhere."""
+    touch(lock_path)
+    with read_only(lock_path):
+        lock = lk.Lock(lock_path)
         lock.acquire_read()
-
-        monkeypatch.setattr(fcntl, "lockf", _lockf)
-
-        if err_num in [errno.EAGAIN, errno.EACCES]:
-            assert not lock.backend.poll(fcntl.LOCK_EX)
-        else:
-            with pytest.raises(OSError, match=err_msg):
-                lock.backend.poll(fcntl.LOCK_EX)
-
-        monkeypatch.undo()
-        lock.release_read()
+        try:
+            # A write lock on a file opened read-only fails with EBADF
+            with pytest.raises(OSError) as exc_info:
+                lock.backend.poll(lk.LockType.WRITE)
+            assert exc_info.value.errno == errno.EBADF
+        finally:
+            lock.release_read()
 
 
 def test_upgrade_read_okay(tmp_path: pathlib.Path):

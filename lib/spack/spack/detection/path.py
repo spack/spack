@@ -15,28 +15,21 @@ import traceback
 import warnings
 from typing import Dict, Iterable, List, Optional, Set, Tuple, Type
 
+import spack.config
 import spack.error
-import spack.llnl.util.tty
+import spack.operating_systems.windows_os as winOs
+import spack.repo
 import spack.spec
 import spack.util.elf as elf_utils
 import spack.util.environment
-import spack.util.environment as environment
 import spack.util.filesystem
 import spack.util.lang
 import spack.util.ld_so_conf
 import spack.util.parallel
+import spack.util.tty
+from spack.util import environment
 
-from .common import (
-    WindowsCompilerExternalPaths,
-    WindowsKitExternalPaths,
-    _convert_to_iterable,
-    compute_windows_program_path_for_package,
-    compute_windows_user_path_for_package,
-    executable_prefix,
-    find_win32_additional_install_paths,
-    library_prefix,
-    path_to_dict,
-)
+from .common import _convert_to_iterable, executable_prefix, library_prefix, path_to_dict
 
 #: Timeout used for package detection (seconds)
 DETECTION_TIMEOUT = 60
@@ -51,14 +44,21 @@ def common_windows_package_paths(pkg_cls=None) -> List[str]:
     """
     if sys.platform != "win32":
         return []
-    paths = WindowsCompilerExternalPaths.find_windows_compiler_bundled_packages()
-    paths.extend(find_win32_additional_install_paths())
-    paths.extend(WindowsKitExternalPaths.find_windows_kit_bin_paths())
-    paths.extend(WindowsKitExternalPaths.find_windows_kit_reg_installed_roots_paths())
-    paths.extend(WindowsKitExternalPaths.find_windows_kit_reg_sdk_paths())
+    paths = winOs.VisualStudioLayout.find_cmake_paths()
+    paths.extend(winOs.VisualStudioLayout.find_ninja_paths())
+    paths.extend(
+        winOs.find_win32_additional_install_paths(
+            spack.config.CONFIG.get("config:additional_external_search_paths", default=[])
+        )
+    )
+    paths.extend(winOs.WindowsKitExternalPaths.find_windows_kit_bin_paths())
+    paths.extend(winOs.WindowsKitExternalPaths.find_windows_kit_reg_installed_roots_paths())
+    paths.extend(winOs.WindowsKitExternalPaths.find_windows_kit_reg_sdk_paths())
+    paths.extend(winOs.VisualStudioLayout.find_llvm_paths())
+    paths.extend(winOs.VisualStudioLayout.find_sdk_bin_paths())
     if pkg_cls:
-        paths.extend(compute_windows_user_path_for_package(pkg_cls))
-        paths.extend(compute_windows_program_path_for_package(pkg_cls))
+        paths.extend(winOs.compute_windows_user_path_for_package(pkg_cls))
+        paths.extend(winOs.compute_windows_program_path_for_package(pkg_cls))
     return paths
 
 
@@ -206,10 +206,15 @@ def libraries_in_windows_paths(path_hints: Optional[List[str]] = None) -> Dict[s
     search_paths.extend(spack.util.filesystem.search_paths_for_executables(*search_hints))
     if path_hints is None:
         # if no user provided path was given, add defaults to the search
-        search_paths.extend(WindowsKitExternalPaths.find_windows_kit_lib_paths())
+        search_paths.extend(winOs.WindowsKitExternalPaths.find_windows_kit_lib_paths())
         # SDK and WGL should be handled by above, however on occasion the WDK is in an atypical
         # location, so we handle that case specifically.
-        search_paths.extend(WindowsKitExternalPaths.find_windows_driver_development_kit_paths())
+        search_paths.extend(
+            winOs.WindowsKitExternalPaths.find_windows_driver_development_kit_paths()
+        )
+        # SDKs installed via the VS Installer may not appear in the system-wide
+        # registry keys queried above; probe VS instance metadata to cover that case.
+        search_paths.extend(winOs.VisualStudioLayout.find_sdk_lib_paths())
     return path_to_dict(search_paths)
 
 
@@ -294,12 +299,18 @@ class Finder:
 
             if not specs:
                 files = ", ".join(_convert_to_iterable(items_in_prefix))
-                spack.llnl.util.tty.debug(
+                spack.util.tty.debug(
                     f"The following files in {candidate_path} were decidedly not "
                     f"part of the package {pkg.name}: {files}"
                 )
 
             for spec in specs:
+                try:
+                    spack.spec.substitute_abstract_variants(spec, repo=repo_path)
+                except Exception as e:
+                    spack.util.tty.debug(f'Invalid detected spec "{spec}" [{e}]')
+                    continue
+
                 prefix = self.prefix_from_path(path=candidate_path)
                 if not prefix:
                     continue
@@ -375,7 +386,7 @@ class ExecutablesFinder(Finder):
         result = executable_prefix(path)
         if not result:
             msg = f"no bin/ dir found in {path}. Cannot add it as a Spack package"
-            spack.llnl.util.tty.debug(msg)
+            spack.util.tty.debug(msg)
         return result
 
 
@@ -408,13 +419,14 @@ class LibrariesFinder(Finder):
         result = library_prefix(path)
         if not result:
             msg = f"no lib/ or lib64/ dir found in {path}. Cannot add it as a Spack package"
-            spack.llnl.util.tty.debug(msg)
+            spack.util.tty.debug(msg)
         return result
 
 
 def by_path(
     packages_to_search: Iterable[str],
     *,
+    repo: spack.repo.RepoPath,
     path_hints: Optional[List[str]] = None,
     max_workers: Optional[int] = None,
 ) -> Dict[str, List["spack.spec.Spec"]]:
@@ -424,18 +436,17 @@ def by_path(
     Args:
         packages_to_search: list of packages to be detected. Each package can be either unqualified
             of fully qualified
+        repo: repository used to retrieve the package classes
         path_hints: initial list of paths to be searched
         max_workers: maximum number of workers to search for packages in parallel
     """
-    from spack.repo import PATH, partition_package_name
-
     # TODO: Packages should be able to define both .libraries and .executables in the future
     # TODO: determine_spec_details should get all relevant libraries and executables in one call
     executables_finder, libraries_finder = ExecutablesFinder(), LibrariesFinder()
     detected_specs_by_package: Dict[str, Tuple[concurrent.futures.Future, ...]] = {}
 
     result = collections.defaultdict(list)
-    repository = spack.util.lang.ensure_unwrapped(PATH)
+    repository = spack.util.lang.ensure_unwrapped(repo)
 
     executor: concurrent.futures.Executor
     if max_workers == 1:
@@ -463,14 +474,14 @@ def by_path(
                 try:
                     detected = future.result(timeout=DETECTION_TIMEOUT)
                     if detected:
-                        _, unqualified_name = partition_package_name(pkg_name)
+                        _, unqualified_name = spack.repo.partition_package_name(pkg_name)
                         result[unqualified_name].extend(detected)
                 except concurrent.futures.TimeoutError:
-                    spack.llnl.util.tty.debug(
+                    spack.util.tty.debug(
                         f"[EXTERNAL DETECTION] Skipping {pkg_name}: timeout reached"
                     )
                 except Exception:
-                    spack.llnl.util.tty.debug(
+                    spack.util.tty.debug(
                         f"[EXTERNAL DETECTION] Skipping {pkg_name}: {traceback.format_exc()}"
                     )
 

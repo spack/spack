@@ -10,7 +10,7 @@ import pathlib
 import shutil
 import stat
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 import pytest
 
@@ -590,6 +590,22 @@ def test_filter_files_start_stop(tmp_path: pathlib.Path):
         assert all("X" == line.strip() for line in f.readlines())
 
 
+def _raise_on_replacement(match):
+    raise ZeroDivisionError("boom")
+
+
+def test_filter_file_restores_original_on_error(tmp_path: pathlib.Path):
+    path = tmp_path / "file.txt"
+    path.write_text("hello world\n", encoding="utf-8")
+
+    with pytest.raises(ZeroDivisionError):
+        fs.filter_file("world", _raise_on_replacement, str(path))
+
+    assert path.read_text(encoding="utf-8") == "hello world\n"
+    # the copy taken before filtering is the file that was put back
+    assert [p.name for p in tmp_path.iterdir()] == ["file.txt"]
+
+
 # Each test input is a tuple of entries which prescribe
 # - the 'subdirs' to be created from tmp_path
 # - the 'files' in that directory
@@ -760,28 +776,24 @@ def test_temp_cwd_restores_working_dir_on_exception():
     assert os.path.realpath(os.getcwd()) == previous_dir
 
 
+@pytest.mark.not_on_windows("Windows removes read-only entries through readonly_file_handler")
+@pytest.mark.skipif(fs.getuid() == 0, reason="user is root")
 @pytest.mark.parametrize("ignore_cleanup_errors", [True, False])
-def test_temp_cwd_cleanup_args(monkeypatch, ignore_cleanup_errors):
-
-    expected_ignore_errors = False if sys.platform == "win32" else ignore_cleanup_errors
-
-    def mock_rmtree(path, **kwargs):
-        assert kwargs["ignore_errors"] is expected_ignore_errors
-
-    def mock_readonly_file_handler(ignore_errors=False):
-        # always true when called in this context on Windows
-        # should not be called on other platforms
-        assert ignore_errors is True
-        assert sys.platform == "win32"
-
-    real_rmtree = shutil.rmtree
-    monkeypatch.setattr(shutil, "rmtree", mock_rmtree)
-    monkeypatch.setattr(fs, "readonly_file_handler", mock_readonly_file_handler)
-
-    with fs.temp_cwd(ignore_cleanup_errors=ignore_cleanup_errors):
-        pass
-    # need to restore rmtree to avoid breaking teardown
-    monkeypatch.setattr(shutil, "rmtree", real_rmtree)
+def test_temp_cwd_cleanup_errors(ignore_cleanup_errors):
+    """Tests that temp_cwd raises when it cannot remove its directory, unless told to ignore it."""
+    expect_error = suppress() if ignore_cleanup_errors else pytest.raises(PermissionError)
+    tmp_dir = None
+    try:
+        with expect_error:
+            with fs.temp_cwd(ignore_cleanup_errors=ignore_cleanup_errors) as tmp_dir:
+                os.mkdir("locked")
+                fs.touch(os.path.join("locked", "file"))
+                os.chmod("locked", 0o500)
+    finally:
+        # mkdtemp creates the directory outside of the test's tmp_path
+        if tmp_dir is not None:
+            os.chmod(os.path.join(tmp_dir, "locked"), 0o700)
+            shutil.rmtree(tmp_dir)
 
 
 def test_temporary_dir_context_manager():
@@ -789,6 +801,38 @@ def test_temporary_dir_context_manager():
     with fs.temporary_dir() as tmp_dir:
         assert previous_dir != os.path.realpath(os.getcwd())
         assert os.path.realpath(str(tmp_dir)) == os.path.realpath(os.getcwd())
+
+
+@pytest.mark.not_on_windows("Tests behavior that relies on bits to determine executability")
+def test_is_exe(tmp_path: pathlib.Path):
+    """See ``test/util/executable.py`` for how paths are resolved to executables."""
+    script = tmp_path / "script"
+    script.touch()
+
+    # a regular file is only an executable once it has executable permissions
+    assert not fs.is_exe(str(script))
+    fs.set_executable(str(script))
+    assert fs.is_exe(str(script))
+
+    # directories and missing files are not executables
+    assert not fs.is_exe(str(tmp_path))
+    assert not fs.is_exe(str(tmp_path / "does-not-exist"))
+
+
+@pytest.mark.only_windows("Test is for Windows specific behavior")
+def test_is_exe_windows(tmp_path: pathlib.Path):
+    """Windows determines whether a file is executable from its extension, not its permissions."""
+    (tmp_path / "script.exe").touch()
+    (tmp_path / "notes.txt").touch()
+
+    assert fs.is_exe(str(tmp_path / "script.exe"))
+    # the extension may be omitted
+    assert fs.is_exe(str(tmp_path / "script"))
+
+    # files without an executable extension, directories and missing files are not executables
+    assert not fs.is_exe(str(tmp_path / "notes.txt"))
+    assert not fs.is_exe(str(tmp_path))
+    assert not fs.is_exe(str(tmp_path / "does-not-exist"))
 
 
 @pytest.mark.not_on_windows("No shebang on Windows")
@@ -1067,6 +1111,43 @@ def test_rename_dest_exists(tmp_path: pathlib.Path):
         assert os.path.exists(link2)
         assert os.path.realpath(str(link2)) == str(a)
         shutil.rmtree(str(f_dir))
+
+
+def test_touchp(tmp_path: pathlib.Path):
+    with fs.working_dir(tmp_path):
+        # Check that no base is required
+        fs.touchp("no-parent")
+        fs.touchp("subdir/t")
+
+    assert (tmp_path / "no-parent").is_file()
+    assert (tmp_path / "subdir" / "t").is_file()
+
+
+def test_force_symlink_replaces_existing(tmp_path: pathlib.Path):
+    target, other = tmp_path / "target", tmp_path / "other"
+    target.write_text("target", encoding="utf-8")
+    other.write_text("other", encoding="utf-8")
+
+    # over a regular file
+    link = tmp_path / "link"
+    link.write_text("stale", encoding="utf-8")
+    fs.force_symlink(str(target), str(link))
+    assert link.read_text(encoding="utf-8") == "target"
+
+    # over an existing link
+    fs.force_symlink(str(other), str(link))
+    assert link.read_text(encoding="utf-8") == "other"
+
+
+@pytest.mark.not_on_windows("the Windows symlink shim raises its own error type here")
+def test_force_symlink_propagates_other_errors(tmp_path: pathlib.Path):
+    """Only "the link exists" is retried; other errors propagate."""
+    target = tmp_path / "target"
+    target.write_text("target", encoding="utf-8")
+    with pytest.raises(FileNotFoundError) as exc_info:
+        fs.force_symlink(str(target), str(tmp_path / "missing" / "link"))
+    # the symlink call reports its src argument as filename
+    assert exc_info.value.filename == str(target)
 
 
 @pytest.mark.only_windows("Test is for Windows specific behavior")
@@ -1408,3 +1489,22 @@ def test_write_tmp_and_move_permissions(tmp_path: pathlib.Path):
         assert dst.read_text() == "updated"
     finally:
         os.umask(old_umask)
+
+
+# This test won't fail on posix, but it is only testing anything interesting on windows
+@pytest.mark.only_windows("os.stat reports no group (st_gid == 0) only on Windows")
+def test_mkdirp_parents_perms_without_a_group(tmp_path: pathlib.Path):
+    """``default_perms="parents"`` must not try to chgrp (unsupported on Windows) when the
+    nearest existing parent reports no group, for intermediate directories as well as the
+    leaf."""
+    fs.mkdirp(str(tmp_path / "a" / "b" / "c"), default_perms="parents")
+    assert (tmp_path / "a" / "b" / "c").is_dir()
+
+
+@pytest.mark.only_windows("readonly_file_handler is used only on Windows")
+@pytest.mark.parametrize("ignore_cleanup_errors", [True, False])
+def test_temp_cwd_removes_read_only_files_on_windows(ignore_cleanup_errors):
+    with fs.temp_cwd(ignore_cleanup_errors=ignore_cleanup_errors) as tmp_dir:
+        fs.touch("file")
+        os.chmod("file", stat.S_IREAD)
+    assert not os.path.exists(tmp_dir)

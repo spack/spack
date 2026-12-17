@@ -17,12 +17,12 @@ import enum
 import functools
 import io
 import re
-from typing import IO, Any, Callable, Dict, List, Optional, Union
+from typing import IO, Any, Callable, Dict, List, Optional, Set, Union
 
 from spack.vendor.ruamel.yaml import YAML, comments, constructor, emitter, error, representer
 
 import spack.error
-from spack.llnl.util.tty.color import cextra, clen, colorize
+from spack.util.tty.color import cextra, clen, colorize
 
 # Only export load and dump
 __all__ = ["load", "dump", "SpackYAMLError"]
@@ -96,7 +96,7 @@ def deepcopy_as_builtin(obj: Any, *, line_info: bool = False) -> Any:
             }
         )
         if line_info:
-            result.line_info = _line_info(obj)
+            result.line_info = source_location(obj)
         return result
     elif isinstance(obj, list):
         return [deepcopy_as_builtin(x, line_info=line_info) for x in obj]
@@ -161,13 +161,21 @@ class OrderedLineConstructor(constructor.RoundTripConstructor):
     # and fill in with mappings later.  We preserve this behavior.
     #
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        #: ids of the nodes that are keys of a mapping
+        self._key_nodes: Set[int] = set()
+
+    def construct_mapping(self, node, maptyp, deep=False):
+        self._key_nodes.update(id(key_node) for key_node, _ in node.value)
+        return super().construct_mapping(node, maptyp, deep=deep)
+
     def construct_yaml_str(self, node):
         value = super().construct_yaml_str(node)
-        # There is no specific marker to indicate that we are parsing a key,
-        # so this assumes we are talking about a Spack config override key if
-        # it ends with a ':' and does not contain a '@' (which can appear
-        # in config values that refer to Spack specs)
-        if value and value.endswith(":") and "@" not in value:
+        # Only mapping keys can be Spack config overrides (``key::``). Values are kept as is, so
+        # that e.g. the target range in ``when: "target=x86_64:"`` is not turned into an exact
+        # target. Keys containing '@' are not overrides: they can be specs with version ranges.
+        if id(node) in self._key_nodes and value and value.endswith(":") and "@" not in value:
             value = syaml_str(value[:-1])
             value.override = True
         else:
@@ -277,14 +285,14 @@ def dump(data, stream=None, default_flow_style=False):
     return handler.dump(data, stream=stream)
 
 
-def _line_info(obj):
-    """Format a mark as <file>:<line> information."""
+def source_location(obj) -> str:
+    """Return the source location "<file>:<line>" of a YAML object as a string."""
     m = get_mark_from_yaml_data(obj)
     if m is None:
         return ""
-    if m.line:
-        return f"{m.name}:{m.line:d}"
-    return m.name
+    if m.line is None:
+        return m.name
+    return f"{m.name}:{m.line + 1:d}"
 
 
 #: Global for interactions between LineAnnotationDumper and dump_annotated().
@@ -329,7 +337,7 @@ class LineAnnotationEmitter(emitter.Emitter):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         del _ANNOTATIONS[:]
-        self.colors = "KgrbmcyGRBMCY"
+        self.colors = "grbmcyGRBMCY"
         self.filename_colors = {}
 
     def process_scalar(self):
@@ -340,7 +348,7 @@ class LineAnnotationEmitter(emitter.Emitter):
     def write_line_break(self, data=None):
         super().write_line_break(data)
         if self.saved is None:
-            _ANNOTATIONS.append(colorize("@K{---}"))
+            _ANNOTATIONS.append(colorize("@#{---}"))
             return
 
         # append annotations at the end of each line

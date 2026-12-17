@@ -14,16 +14,17 @@ import spack.util.git
 __version__ = "1.3.0.dev0"
 spack_version = __version__
 
-#: The current Package API version implemented by this version of Spack. The Package API defines
-#: the Python interface for packages as well as the layout of package repositories. The minor
-#: version is incremented when the package API is extended in a backwards-compatible way. The major
-#: version is incremented upon breaking changes. This version is changed independently from the
-#: Spack version.
-package_api_version = (2, 5)
+#: The Package API version implemented by the running version of Spack.
+#: The Package API defines the Python interface for packages as well as the layout of
+#: package repositories. This version is changed independently from the Spack version.
+#:
+#: * Minor version is incremented when the package API is extended in a backward-compatible way.
+#: * Major version is incremented when there are breaking, backward-incompatible changes.
+package_api_version = (2, 8)
 
-#: The minimum Package API version that this version of Spack is compatible with. This should
-#: always be a tuple of the form ``(major, 0)``, since compatibility with vX.Y implies
-#: compatibility with vX.0.
+#: The minimum Package API version that the running version of Spack supports.
+#: This is always a tuple of the form ``(major, 0)``, since compatibility
+#: with vX.Y implies compatibility with vX.0.
 min_package_api_version = (1, 0)
 
 

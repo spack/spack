@@ -6,7 +6,7 @@
 # file to keep it current.
 #
 # Users can override these settings by editing
-# `$SPACK_ROOT/etc/spack/concretizer.yaml`, `~/.spack/concretizer.yaml`,
+# `$SPACK_ROOT/etc/spack/concretizer.yaml`, `~/.config/spack/concretizer.yaml`,
 # or by adding a `concretizer:` section to an environment.
 # -------------------------------------------------------------------------
 concretizer:
@@ -51,9 +51,12 @@ concretizer:
       c: 2
       cxx: 2
       fortran: 1
+      nmake: 2
       # Regular packages
+      bazel: 2
       cmake: 2
       gmake: 2
+      jom: 2
       python: 2
       python-venv: 2
       py-cython: 2
@@ -97,6 +100,8 @@ concretizer:
 
   # If enabled, concretizations are cached in the misc_cache. The cache is keyed by the hash
   # of solver inputs, so we only need to run setup (not solve) if there is a cache hit.
+  # The cache is per-user by default, but can be shared -- see the documentation for
+  # concretization_cache:url for how to set that up.
   concretization_cache:
     enable: true
 

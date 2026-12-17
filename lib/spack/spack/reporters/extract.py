@@ -5,8 +5,8 @@ import re
 import xml.sax.saxutils
 from datetime import datetime
 
-import spack.llnl.util.tty as tty
 from spack.install_test import TestStatus
+from spack.util import tty
 
 # The keys here represent the only recognized (ctest/cdash) status values
 completed = {
@@ -17,7 +17,6 @@ completed = {
 }
 
 log_regexp = re.compile(r"^==> \[([0-9:.\-]*)(?:, [0-9]*)?\] (.*)")
-returns_regexp = re.compile(r"\[([0-9 ,]*)\]")
 
 skip_msgs = ["Testing package", "Results for", "Detected the following", "Warning:"]
 skip_regexps = [re.compile(r"{0}".format(msg)) for msg in skip_msgs]

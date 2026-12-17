@@ -8,19 +8,20 @@ import sys
 from typing import List, Optional, Tuple
 
 import spack.binary_distribution
-import spack.cmd as cmd
 import spack.config
+import spack.context
 import spack.environment as ev
-import spack.llnl.util.tty as tty
-import spack.llnl.util.tty.color as color
 import spack.repo
 import spack.solver.reuse
 import spack.spec
 import spack.store
 import spack.util.lang
+from spack import cmd
+from spack.active_environment import active_environment
 from spack.cmd.common import arguments
-from spack.externals_config import create_external_parser, external_config_with_implicit_externals
-from spack.llnl.util.tty.color import colorize
+from spack.util import tty
+from spack.util.tty import color
+from spack.util.tty.color import colorize
 
 from ..enums import InstallRecordStatus
 
@@ -220,7 +221,7 @@ def query_arguments(args):
     q_args = {"installed": installed, "predicate_fn": predicate_fn, "explicit": explicit}
 
     install_tree = args.install_tree
-    upstreams = spack.config.get("upstreams", {})
+    upstreams = spack.config.CONFIG.get("upstreams", {})
     if install_tree in upstreams.keys():
         install_tree = upstreams[install_tree]["install_tree"]
     q_args["install_tree"] = install_tree
@@ -245,7 +246,7 @@ def make_env_decorator(env):
         if any(spec.dag_hash() == r.dag_hash() for r in roots):
             return color.colorize(f"@*{{{fmt}}}")
         elif spec in removed:
-            return color.colorize(f"@K{{{fmt}}}")
+            return color.colorize(f"@#{{{fmt}}}")
         else:
             return fmt
 
@@ -264,7 +265,7 @@ def display_env(env, args, decorator, results, status_fn=None):
     tty.msg(f"In environment {env.name} ({root_spec_str})")
 
     concrete_specs = {x.root: env.specs_by_hash[x.hash] for x in env.concretized_roots}
-    _status_fn = status_fn if status_fn is not None else spack.spec.Spec.install_status
+    _status_fn = ev.install_status_fn(env, status_fn)
 
     def root_decorator(spec, string):
         """Decorate root specs with their install status if needed"""
@@ -281,7 +282,7 @@ def display_env(env, args, decorator, results, status_fn=None):
         status = status[:-2]
 
         if args.long or args.very_long:
-            hash = color.colorize(f"@K{{{hash[: 7 if args.long else None]}}}")
+            hash = color.colorize(f"@#{{{hash[: 7 if args.long else None]}}}")
             return f"{status} {hash} {string}"
         else:
             return f"{status} {string}"
@@ -316,7 +317,7 @@ def display_env(env, args, decorator, results, status_fn=None):
             )
             print()
 
-    if env.included_concrete_env_root_dirs:
+    if env.included_envs.root_dirs:
         tty.msg("Included specs")
 
         # Root specs cannot be displayed with prefixes, since those are not
@@ -327,7 +328,7 @@ def display_env(env, args, decorator, results, status_fn=None):
         # Roots are displayed with variants, etc. so that we can see
         # specifically what the user asked for.
         cmd.display_specs(
-            env.included_user_specs,
+            env.included_envs.user_specs(),
             root_args,
             decorator=lambda s, f: color.colorize("@*{%s}" % f),
             namespace=True,
@@ -344,14 +345,7 @@ def _find_query(
     q_args = query_arguments(args)
     concretized_but_not_installed = []
     if args.show_configured_externals:
-        packages_with_externals = external_config_with_implicit_externals(spack.config.CONFIG)
-        completion_mode = spack.config.CONFIG.get("concretizer:externals:completion")
-        results = spack.solver.reuse.spec_filter_from_packages_yaml(
-            external_parser=create_external_parser(packages_with_externals, completion_mode),
-            packages_with_externals=packages_with_externals,
-            include=[],
-            exclude=[],
-        ).selected_specs()
+        results = spack.solver.reuse.reusable_external_specs(spack.context.default())
     elif env:
         all_env_specs = env.all_specs()
         if args.constraint:
@@ -366,7 +360,7 @@ def _find_query(
         results = list()
         with spack.store.STORE.db.read_transaction():
             for spec in env_specs:
-                if not spec.installed:
+                if not spack.store.STORE.db.installed(spec):
                     concretized_but_not_installed.append(spec)
                 if spec in specs_meeting_q_args:
                     results.append(spec)
@@ -403,7 +397,7 @@ def _find_query(
 
 
 def find(parser, args):
-    env = ev.active_environment()
+    env = active_environment()
 
     if not env and args.only_roots:
         args.subparser.error("-r / --only-roots requires an active environment")
@@ -419,7 +413,9 @@ def find(parser, args):
 
     if args.install_status or args.show_concretized:
         spack.binary_distribution.load_buildcache_index()
-        status_fn = cmd.buildcache_status_fn(spack.binary_distribution.BINARY_INDEX)
+        status_fn = ev.install_status_fn(
+            env, cmd.buildcache_status_fn(spack.binary_distribution.BINARY_INDEX)
+        )
     else:
         status_fn = None
 

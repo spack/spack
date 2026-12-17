@@ -13,14 +13,16 @@ import spack.cmd
 import spack.config
 import spack.environment as ev
 import spack.installer_dispatch
-import spack.paths
+import spack.modules
 import spack.spec
 import spack.store
 import spack.util.filesystem as fs
+from spack.active_environment import active_environment
 from spack.cmd.common import arguments
+from spack.concretize_ui import TerminalUI
 from spack.error import InstallError, SpackError
-from spack.installer import InstallPolicy
-from spack.llnl.util import tty
+from spack.old_installer import InstallPolicy
+from spack.util import tty
 from spack.util.string import plural
 
 description = "build and install packages"
@@ -55,6 +57,7 @@ def install_kwargs_from_args(args):
         "restage": not args.dont_restage,
         "install_source": args.install_source,
         "verbose": args.verbose or args.install_verbose,
+        "show_log_on_error": args.show_log_on_error,
         "fake": args.fake,
         "dirty": args.dirty,
         "root_policy": cache_opt(pkg_use_bc, default),
@@ -231,7 +234,7 @@ def default_log_file(spec):
     the corresponding directory if not present
     """
     basename = spec.format_path("test-{name}-{version}-{hash}.xml")
-    dirname = fs.os.path.join(spack.paths.reports_path, "junit")
+    dirname = fs.os.path.join(spack.config.reports_path(), "junit")
     fs.mkdirp(dirname)
     return fs.os.path.join(dirname, basename)
 
@@ -314,7 +317,7 @@ def install(parser, args):
         return
 
     if args.no_checksum:
-        spack.config.set("config:checksum", False, scope="command_line")
+        spack.config.CONFIG.set("config:checksum", False, scope="command_line")
 
     if args.log_file and not args.log_format:
         msg = "the '--log-format' must be specified when using '--log-file'"
@@ -324,7 +327,7 @@ def install(parser, args):
 
     reporter = args.reporter() if args.log_format else None
     install_kwargs = install_kwargs_from_args(args)
-    env = ev.active_environment()
+    env = active_environment()
 
     if not env and not args.spec:
         _die_require_env(args.subparser)
@@ -335,7 +338,8 @@ def install(parser, args):
         else:
             install_without_active_env(args, install_kwargs, reporter)
     except InstallError as e:
-        if args.show_log_on_error:
+        # The new installer dumps the logs itself; its error has no package attached.
+        if args.show_log_on_error and e.pkg is not None:
             _dump_log_on_error(e)
         raise
 
@@ -357,11 +361,13 @@ def _maybe_add_and_concretize(args, env, specs):
 
         # `spack concretize`
         tests = compute_tests_install_kwargs(env.user_specs, args.test)
-        concretized_specs = env.concretize(tests=tests)
+        concretized_specs = env.concretize(tests=tests, ui=TerminalUI())
         if concretized_specs:
             tty.msg(f"Concretized {plural(len(concretized_specs), 'spec')}")
             spack.binary_distribution.load_buildcache_index()
-            status_fn = spack.cmd.buildcache_status_fn(spack.binary_distribution.BINARY_INDEX)
+            status_fn = ev.install_status_fn(
+                env, spack.cmd.buildcache_status_fn(spack.binary_distribution.BINARY_INDEX)
+            )
             ev.display_specs([concrete for _, concrete in concretized_specs], status_fn=status_fn)
 
         # save view regeneration for later, so that we only do it
@@ -380,7 +386,8 @@ def install_with_active_env(env: ev.Environment, args, install_kwargs, reporter)
 
     # Now we're doing `spack install --only-concrete`.
     if args.add or not specs:
-        specs_to_install = env.concrete_roots()
+        env.warn_skipped_roots()
+        specs_to_install = env.installable_roots()
         if not specs_to_install:
             tty.msg(f"{env.name} environment has no specs to install")
             return
@@ -404,9 +411,15 @@ def install_with_active_env(env: ev.Environment, args, install_kwargs, reporter)
 
     try:
         report_file = report_filename(args, specs_to_install)
-        install_kwargs["report_file"] = report_file
-        install_kwargs["reporter"] = reporter
-        env.install_specs(specs_to_install, **install_kwargs)
+        installer = env.create_installer(
+            specs_to_install, create_reports=reporter is not None, **install_kwargs
+        )
+        try:
+            installer.install()
+        finally:
+            spack.modules.write_module_files(installer.recorded_specs)
+            if reporter:
+                reporter.build_report(report_file, list(installer.reports.values()))
     finally:
         if env.views:
             with env.write_transaction():
@@ -443,12 +456,13 @@ def install_without_active_env(args, install_kwargs, reporter):
     installs = [s.package for s in concrete_specs]
     install_kwargs["explicit"] = [s.dag_hash() for s in concrete_specs]
 
+    installer = spack.installer_dispatch.create_installer(
+        installs, create_reports=reporter is not None, **install_kwargs
+    )
     try:
-        builder = spack.installer_dispatch.create_installer(
-            installs, create_reports=reporter is not None, **install_kwargs
-        )
-        builder.install()
+        installer.install()
     finally:
+        spack.modules.write_module_files(installer.recorded_specs)
         if reporter:
             report_file = report_filename(args, concrete_specs)
-            reporter.build_report(report_file, list(builder.reports.values()))
+            reporter.build_report(report_file, list(installer.reports.values()))

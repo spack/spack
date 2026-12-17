@@ -36,11 +36,12 @@ import re
 from typing import Any, Dict, Optional, Sequence, Tuple, Union
 
 import spack.error
+import spack.util.parallel
 import spack.util.url
 import spack.util.web
 import spack.version
-from spack.llnl.util.tty.color import cescape, colorize
 from spack.util.path import convert_to_posix_path
+from spack.util.tty.color import cescape, colorize
 
 #
 # Note: We call the input to most of these functions a "path" but the functions
@@ -656,7 +657,8 @@ def find_versions_of_archive(
     list_urls |= additional_list_urls
 
     # Grab some web pages to scrape.
-    _, links = spack.util.web.spider(list_urls, depth=list_depth, concurrency=concurrency)
+    with spack.util.parallel.make_concurrent_executor(concurrency) as executor:
+        _, links = spack.util.web.spider(list_urls, depth=list_depth, executor=executor)
 
     # Scrape them for archive URLs
     regexes = []

@@ -8,9 +8,9 @@ import time
 import urllib.parse
 
 import spack.error
+import spack.store
 import spack.util.spack_json as sjson
-from spack.llnl.util import tty
-from spack.store import STORE
+from spack.util import tty
 
 
 def get_license(pkg):
@@ -85,16 +85,77 @@ def get_git_commit(spec):
 def get_download_location(spec):
     pkg = spec.package
 
-    try:
-        return str(pkg.url_for_version(spec.version))
-    except spack.error.NoURLError:
-        pass
+    # Versions resolved via a git ref (a plain git version, or a "normal" version pinned
+    # to a commit/tag/branch) don't have a URL that url_for_version() can compute: that
+    # method is only meaningful for versions with a package-supplied url/urls scheme, and
+    # some packages' custom url_for_version() implementations assume purely numeric version
+    # components and raise arbitrary exceptions (not just NoURLError) when handed one of
+    # these. Go straight to the git remote for those instead of calling url_for_version().
+    # See https://github.com/spack/spack/issues/52864.
+    if not pkg.needs_commit(spec.version):
+        try:
+            return str(pkg.url_for_version(spec.version))
+        except spack.error.NoURLError:
+            pass
 
     git_url = pkg.version_or_package_attr("git", spec.version, default=None)
     if git_url and pkg.needs_commit(spec.version):
         return str(git_url)
 
     return None
+
+
+def generate_external_refs(spec):
+    """Generate external references for a spec.
+
+    Args:
+        spec: The package spec
+
+    Returns:
+        A list of external references in JSON format.
+
+    Note: Only PackageURL (PURL) is currently supported.
+    """
+
+    # SPDX Specification v3.0.1
+    # Annex E
+    # Package URL specification v1 (Normative)
+    # How to produce and consume purl data
+    # spdx.github.io/spdx-spec/v3.0.1/annexes/pkg-url-specification
+
+    scheme = "pkg:"
+
+    # This is our unique name registered with the PURL spec
+    # https://github.com/package-url/purl-spec
+    type = "spack"
+
+    # E.4.3 Rules for namespace
+    # Abstract specs may not have a namespace
+    namespace = urllib.parse.quote(spec.namespace.lstrip("/").rstrip("/").encode("utf-8"))
+
+    # E.4.4 Rules for name
+    name = urllib.parse.quote(spec.name.encode("utf-8"))
+
+    # E.4.5 Rules for version
+    # If this is a git SHA, the PURL will be conformant but unlikely to be
+    # in any vulnerability database.
+    version = "@" + urllib.parse.quote(str(spec.version).encode("utf-8"))
+
+    # E.4.6 Rules for qualifiers
+    # E.6 Known qualifiers key/value pairs
+    #  'checksum' is a known qualifier, so name it 'daghash'.
+    qualifier = f"?daghash={spec.dag_hash()}"
+
+    # 'referenceCategory' was removed from the spec in v3.0.1
+    # Since spack advertises support for 2.3, it is added here.
+    # https://spdx.github.io/spdx-spec/v2.3.1/external-repository-identifiers/
+    return [
+        {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceType": "purl",
+            "referenceLocator": f"{scheme}{type}/{namespace}/{name}{version}{qualifier}",  # noqa: E501
+        }
+    ]
 
 
 def make_spdx_2_3_package_entry(spec):
@@ -108,7 +169,8 @@ def make_spdx_2_3_package_entry(spec):
         "filesAnalyzed": False,
         "licenseDeclared": get_license(pkg) or "NOASSERTION",
         "licenseConcluded": "NOASSERTION",
-        "checksum": get_checksums(spec),
+        "checksums": get_checksums(spec),
+        "externalRefs": generate_external_refs(spec),
     }
 
 
@@ -122,7 +184,7 @@ def sbom_path(spec, sbom_type="spdx-2.3"):
     Returns:
         Path to the SBOM file
     """
-    sbom_dir = os.path.join(STORE.layout.metadata_path(spec), "sbom")
+    sbom_dir = os.path.join(spack.store.STORE.layout.metadata_path(spec), "sbom")
     return os.path.join(sbom_dir, f"{sbom_type}.json")
 
 
@@ -152,7 +214,7 @@ def generate_spdx_2_3(spec):
     deps = []
     relationships = [
         {
-            "spdxElementId": f"SPDXRef-DOCUMENT-{spec.name}-{str(spec.version)}",
+            "spdxElementId": "SPDXRef-DOCUMENT",
             "relationshipType": "DESCRIBES",
             "relatedSpdxElement": f"SPDXRef-PACKAGE-{spec.name}-{spec.version}",
         }
@@ -174,7 +236,7 @@ def generate_spdx_2_3(spec):
     sbom = {
         "spdxVersion": "SPDX-2.3",
         "dataLicense": "CC0-1.0",
-        "SPDXID": f"SPDXRef-DOCUMENT-{spec.name}-{str(spec.version)}",
+        "SPDXID": "SPDXRef-DOCUMENT",
         "documentNamespace": document_namespace,
         "creationInfo": {
             "created": created_time,

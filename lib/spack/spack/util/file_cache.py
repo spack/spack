@@ -12,7 +12,7 @@ from typing import IO, Dict, Iterator, Optional, Tuple, Union
 
 from spack.error import SpackError
 from spack.util.filesystem import rename
-from spack.util.lock import Lock
+from spack.util.lock import Lock, LockPermissionError
 
 
 def _maybe_open(path: Union[str, pathlib.Path]) -> Optional[IO[str]]:
@@ -62,13 +62,13 @@ class WriteContextManager:
 
     def __enter__(self) -> Tuple[Optional[IO[str]], IO[str]]:
         """Return (old_file, new_file) file objects, where old_file is optional."""
+        self.old_file = _maybe_open(self.path)
         try:
-            self.old_file = _maybe_open(self.path)
             self.new_file, self.tmp_path = _open_temp(os.path.dirname(self.path))
-        except PermissionError:
+        except OSError as e:
             if self.old_file:
                 self.old_file.close()
-            raise CacheError(f"Insufficient permissions to write to file cache at {self.path}")
+            raise CacheError(f"Cannot write to file cache at {self.path}: {e}") from e
         return self.old_file, self.new_file
 
     def __exit__(self, type, value, traceback):
@@ -96,7 +96,7 @@ class FileCache:
 
     """
 
-    def __init__(self, root: Union[str, pathlib.Path], timeout=120):
+    def __init__(self, root: Union[str, pathlib.Path], timeout=120, *, enable_lock: bool = True):
         """Create a file cache object.
 
         This will create the cache directory if it does not exist yet.
@@ -107,6 +107,8 @@ class FileCache:
             timeout: when there is contention among multiple Spack processes
                 for cache files, this specifies how long Spack should wait
                 before assuming that there is a deadlock.
+
+            enable_lock: if False, all lock operations are no-ops.
         """
         if isinstance(root, str):
             root = pathlib.Path(root)
@@ -116,6 +118,7 @@ class FileCache:
         self.lock_path = self.root / ".lock"
         self._locks: Dict[str, Lock] = {}
         self.lock_timeout = timeout
+        self._enable_lock = enable_lock
 
     def destroy(self):
         """Remove all files under the cache root."""
@@ -149,6 +152,7 @@ class FileCache:
                 length=length,
                 default_timeout=self.lock_timeout,
                 desc=f"key:{key_str}",
+                enable=self._enable_lock,
             )
         return self._locks[key_str]
 
@@ -188,8 +192,8 @@ class FileCache:
         lock = self._get_lock(key)
         try:
             lock.acquire_write()
-        except PermissionError:
-            raise CacheError(f"Insufficient permissions to write to file cache at {path}")
+        except LockPermissionError as e:
+            raise CacheError(f"Cannot write to file cache at {path}: {e}") from e
         try:
             with WriteContextManager(str(path)) as (old, new):
                 yield old, new

@@ -7,7 +7,11 @@
    :description lang=en:
       Learn how to generate and run automated build pipelines in Spack for CI instances, enabling the building and deployment of binaries and reporting to CDash.
 
-.. _pipelines:
+.. index::
+   single: CI pipeline; generating
+   single: GitLab pipeline
+   single: spack ci
+   :name: pipelines
 
 CI Pipelines
 ============
@@ -55,7 +59,7 @@ Here's the ``.gitlab-ci.yml`` file from that example that builds and runs the pi
    variables:
      SPACK_REPOSITORY: "https://github.com/spack/spack.git"
      SPACK_REF: "develop-2024-10-06"
-     SPACK_USER_CONFIG_PATH: ${CI_PROJECT_DIR}
+     SPACK_CONFIG_HOME: ${CI_PROJECT_DIR}
      SPACK_BACKTRACE: 1
 
    generate-pipeline:
@@ -125,7 +129,7 @@ And here's the Spack environment built by the pipeline represented as a ``spack.
            - cd spack && git checkout ${SPACK_REF} && cd ../
            - . "./spack/share/spack/setup-env.sh"
            - spack --version
-           - export SPACK_USER_CONFIG_PATH=${CI_PROJECT_DIR}
+           - export SPACK_CONFIG_HOME=${CI_PROJECT_DIR}
            - spack config blame mirrors
 
 
@@ -246,8 +250,8 @@ Note that ``--tests`` is passed to ``spack ci rebuild`` as part of the ``build-j
         - spack env activate --without-view .
         - spack config add "config:install_tree:projections:${SPACK_JOB_SPEC_PKG_NAME}:'morepadding/{architecture.platform}-{architecture.target}/{name}-{version}-{hash}'"
         - mkdir -p ${SPACK_ARTIFACTS_ROOT}/user_data
-        - if [[ -r /mnt/key/intermediate_ci_signing_key.gpg ]]; then spack gpg trust /mnt/key/intermediate_ci_signing_key.gpg; fi
-        - if [[ -r /mnt/key/spack_public_key.gpg ]]; then spack gpg trust /mnt/key/spack_public_key.gpg; fi
+        - if [[ -r /mnt/key/intermediate_ci_signing_key.gpg ]]; then spack gpg trust -y /mnt/key/intermediate_ci_signing_key.gpg; fi
+        - if [[ -r /mnt/key/spack_public_key.gpg ]]; then spack gpg trust -y /mnt/key/spack_public_key.gpg; fi
         - spack -d ci rebuild --tests > >(tee ${SPACK_ARTIFACTS_ROOT}/user_data/pipeline_out.txt) 2> >(tee ${SPACK_ARTIFACTS_ROOT}/user_data/pipeline_err.txt >&2)
 
     broken-tests-packages:

@@ -8,8 +8,10 @@ import sys
 import pytest
 
 import spack.config
-import spack.llnl.util.tty as tty
+import spack.store
 import spack.util.path as sup
+from spack.config import Configuration
+from spack.util import tty
 
 #: Some lines with lots of placeholders
 padded_lines = [
@@ -27,6 +29,34 @@ fixed_lines = [
     "rm -f /Users/gamblin2/padding-log-test/opt/[padded-to-512-chars]/darwin-bigsur-skylake/apple-clang-12.0.5/zlib-1.2.11-74mwnxgn6nujehpyyalhwizwojwn5zga/lib/libz.a",  # noqa: E501
     "rm -f /Users/gamblin2/padding-log-test/opt/[padded-to-91-chars]/darwin-bigsur-skylake/apple-clang-12.0.5/zlib-1.2.11-74mwnxgn6nujehpyyalhwizwojwn5zga/lib/libz.a",  # noqa: E501
 ]
+
+
+@pytest.mark.only_windows("Windows path")
+@pytest.mark.parametrize(
+    "path,expected",
+    [
+        (r"\\?\C:\spack\opt", r"C:\spack\opt"),
+        (r"\\?\UNC\server\share\spack", r"\\server\share\spack"),
+        (r"\\?\unc\server\share\spack", r"\\server\share\spack"),
+        # drive relative path after the prefix
+        (r"\\?\C:spack\opt", r"C:spack\opt"),
+        # no drive after the prefix: removing it would break the path, so keep it
+        (
+            r"\\?\Volume{0b1f7c2e-3a4d-4e5f-8a9b-0c1d2e3f4a5b}\spack",
+            r"\\?\Volume{0b1f7c2e-3a4d-4e5f-8a9b-0c1d2e3f4a5b}\spack",
+        ),
+        (r"\\?\spack\opt", r"\\?\spack\opt"),
+        # paths without the extended-length prefix are returned unchanged
+        (r"\\server\share\spack", r"\\server\share\spack"),
+        (r"C:\spack\opt", r"C:\spack\opt"),
+        (r"C:spack\opt", r"C:spack\opt"),
+        (r"spack\opt", r"spack\opt"),
+        (r"?dir\file", r"?dir\file"),
+        ("", ""),
+    ],
+)
+def test_sanitize_win_longpath(path, expected):
+    assert sup.sanitize_win_longpath(path) == expected
 
 
 def test_sanitize_filename():
@@ -82,33 +112,33 @@ class TestPathPadding:
 
 
 @pytest.mark.not_on_windows("Padding functionality unsupported on Windows")
-def test_output_filtering(capfd, install_mockery, mutable_config):
+def test_output_filtering(capfd, install_mockery, mutable_config: Configuration):
     """Test filtering padding out of tty messages."""
     long_path = "/" + "/".join([sup.SPACK_PATH_PADDING_CHARS] * 200)
     padding_string = "[padded-to-%d-chars]" % len(long_path)
 
     # test filtering when padding is enabled
-    with spack.config.override("config:install_tree", {"padded_length": 256}):
+    with mutable_config.override("config:install_tree", {"padded_length": 256}):
         # tty.msg with filtering on the first argument
-        with sup.filter_padding():
+        with spack.store.filter_padding():
             tty.msg("here is a long path: %s/with/a/suffix" % long_path)
         out, err = capfd.readouterr()
         assert padding_string in out
 
         # tty.msg with filtering on a laterargument
-        with sup.filter_padding():
+        with spack.store.filter_padding():
             tty.msg("here is a long path:", "%s/with/a/suffix" % long_path)
         out, err = capfd.readouterr()
         assert padding_string in out
 
         # tty.error with filtering on the first argument
-        with sup.filter_padding():
+        with spack.store.filter_padding():
             tty.error("here is a long path: %s/with/a/suffix" % long_path)
         out, err = capfd.readouterr()
         assert padding_string in err
 
         # tty.error with filtering on a later argument
-        with sup.filter_padding():
+        with spack.store.filter_padding():
             tty.error("here is a long path:", "%s/with/a/suffix" % long_path)
         out, err = capfd.readouterr()
         assert padding_string in err
@@ -144,5 +174,19 @@ def test_path_debug_padded_filter(debug, monkeypatch):
     )
 
     monkeypatch.setattr(tty, "_debug", debug)
-    with spack.config.override("config:install_tree", {"padded_length": 128}):
+    with spack.config.CONFIG.override("config:install_tree", {"padded_length": 128}):
         assert expected == sup.debug_padded_filter(string)
+
+
+@pytest.mark.parametrize(
+    "path,expected",
+    [
+        ("/opt/spack", "$spack"),
+        ("/opt/spack/etc/spack", os.path.join("$spack", "etc", "spack")),
+        ("/opt/spack-other", "/opt/spack-other"),
+        ("/home/user", "/home/user"),
+    ],
+)
+@pytest.mark.not_on_windows("Uses POSIX paths")
+def test_replace_prefix(path, expected):
+    assert sup.replace_prefix(path, "/opt/spack", "$spack") == expected

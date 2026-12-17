@@ -10,7 +10,7 @@ import spack.util.executable
 
 from ._common import _executables_in_store, _python_import, _try_import_from_store
 from .config import ensure_bootstrap_configuration
-from .core import clingo_root_spec, gnupg_root_spec, patchelf_root_spec
+from .core import clingo_root_spec, gnupg_root_spec
 from .environment import BootstrapEnvironment, mypy_root_spec, pytest_root_spec, ruff_root_spec
 
 ExecutablesType = Union[str, Sequence[str]]
@@ -88,16 +88,6 @@ def _buildcache_requirements() -> List[RequiredResponseType]:
             _missing("gpg2", "required to sign/verify buildcaches", False),
         )
     ]
-
-    # Patchelf - only needed on Linux, used for binary relocation
-    if sys.platform == "linux":
-        result.append(
-            _required_executable(
-                "patchelf",
-                patchelf_root_spec(),
-                _missing("patchelf", "required to relocate binaries", False),
-            )
-        )
 
     return result
 

@@ -10,35 +10,32 @@ import re
 import subprocess
 import sys
 import textwrap
-from collections import Counter
 from typing import Callable, Container, Generator, List, Optional, Sequence, Union
 
 import spack.concretize
 import spack.config
 import spack.environment as ev
+import spack.environment.environment
 import spack.error
 import spack.extensions
-import spack.hash_lookup
-import spack.llnl.util.tty as tty
 import spack.paths
-import spack.repo
 import spack.spec
 import spack.spec_parser
 import spack.store
-import spack.traverse as traverse
 import spack.user_environment as uenv
 import spack.util.spack_json as sjson
 import spack.util.spack_yaml as syaml
 import spack.util.string
-from spack.llnl.util.tty.colify import colify
-from spack.llnl.util.tty.color import colorize
+from spack import traverse
+from spack.active_environment import active_environment
+from spack.concretize_ui import ConcretizerUI, TerminalUI
+from spack.util import tty
 from spack.util.filesystem import join_path
 from spack.util.lang import attr_setdefault, index_by
+from spack.util.tty.colify import colify
+from spack.util.tty.color import colorize
 
 from ..enums import InstallRecordStatus
-
-# cmd has a submodule called "list" so preserve the python list module
-python_list = list
 
 # Patterns to ignore in the commands directory when looking for commands.
 ignore_files = r"^\.|^__init__.py$|^#"
@@ -101,15 +98,6 @@ def all_commands():
     return _all_commands
 
 
-def remove_options(parser, *options):
-    """Remove some options from a parser."""
-    for option in options:
-        for action in parser._actions:
-            if vars(action)["option_strings"][0] == option:
-                parser._handle_conflict_resolve(None, [(option, action)])
-                break
-
-
 def get_module(cmd_name):
     """Imports the module for a particular command name and returns it.
 
@@ -156,19 +144,30 @@ def get_command(cmd_name):
 
 
 def quote_kvp(string: str) -> str:
-    """For strings like ``name=value`` or ``name==value``, quote and escape the value if needed.
+    """For strings like ``name=value`` or ``name==value``, quote the value if needed.
 
     This is a compromise to respect quoting of key-value pairs on the CLI. The shell
     strips quotes from quoted arguments, so we cannot know *exactly* how CLI arguments
-    were quoted. To compensate, we re-add quotes around anything staritng with ``name=``
-    or ``name==``, and we assume the rest of the argument is the value. This covers the
-    common cases of passign flags, e.g., ``cflags="-O2 -g"`` on the command line.
-    """
+    were quoted. To compensate, we re-add quotes around anything starting with ``name=``
+    or ``name==`` whose value cannot be parsed as it is, and we assume the rest of the
+    argument is the value. This covers the common cases of passing flags, e.g.,
+    ``cflags="-O2 -g"`` on the command line.
+
+    There are many edge cases here, e.g. `when=@1.0` should not be quoted, cause it can be part
+    of a when condition instead of a key-value pair `when='@1.0'`. Therefore, use the parser to
+    decide if the value needs quoting."""
     match = spack.spec_parser.SPLIT_KVP.match(string)
     if not match:
         return string
 
     key, delim, value = match.groups()
+    try:
+        tokens = spack.spec_parser.SpecParser(string, spack.spec.Spec).tokens()
+    except spack.error.SpecSyntaxError:
+        pass
+    else:
+        if "".join(text for _, text, _ in tokens) == string:
+            return string
     return f"{key}{delim}{spack.spec_parser.quote_if_needed(value)}"
 
 
@@ -176,6 +175,7 @@ def parse_specs(
     args: Union[str, List[str]],
     concretize: bool = False,
     tests: spack.concretize.TestsType = False,
+    ui: Optional[ConcretizerUI] = None,
 ) -> List[spack.spec.Spec]:
     """Convenience function for parsing arguments from specs.  Handles common
     exceptions and dies if there are errors.
@@ -184,70 +184,14 @@ def parse_specs(
     arg_string = " ".join([quote_kvp(arg) for arg in args])
 
     toolchains = spack.config.CONFIG.get("toolchains", {})
-    specs = spack.spec_parser.parse(arg_string, toolchains=toolchains)
+    specs = spack.spec.parse(arg_string, toolchains=toolchains)
     if not concretize:
         return specs
 
     to_concretize: List[spack.concretize.SpecPairInput] = [(s, None) for s in specs]
-    return _concretize_spec_pairs(to_concretize, tests=tests)
-
-
-def _concretize_spec_pairs(
-    to_concretize: List[spack.concretize.SpecPairInput], tests: spack.concretize.TestsType = False
-) -> List[spack.spec.Spec]:
-    """Helper method that concretizes abstract specs from a list of abstract,concrete pairs.
-
-    Any spec with a concrete spec associated with it will concretize to that spec. Any spec
-    with ``None`` for its concrete spec will be newly concretized. This method respects unification
-    rules from config."""
-    unify = spack.config.get("concretizer:unify", False)
-
-    # Special case for concretizing a single spec
-    if len(to_concretize) == 1:
-        abstract, concrete = to_concretize[0]
-        return [concrete or spack.concretize.concretize_one(abstract, tests=tests)]
-
-    # Special case if every spec is either concrete or has an abstract hash
-    if all(
-        concrete or abstract.concrete or abstract.abstract_hash
-        for abstract, concrete in to_concretize
-    ):
-        # Get all the concrete specs
-        ret = [
-            concrete
-            or (abstract if abstract.concrete else spack.hash_lookup.lookup_hash(abstract))
-            for abstract, concrete in to_concretize
-        ]
-
-        # If unify: true, check that specs don't conflict
-        # Since all concrete, "when_possible" is not relevant
-        if unify is True:  # True, "when_possible", False are possible values
-            runtimes = spack.repo.PATH.packages_with_tags("runtime")
-            specs_per_name = Counter(
-                spec.name
-                for spec in traverse.traverse_nodes(
-                    ret, deptype=("link", "run"), key=traverse.by_dag_hash
-                )
-                if spec.name not in runtimes  # runtimes are allowed multiple times
-            )
-
-            conflicts = sorted(name for name, count in specs_per_name.items() if count > 1)
-            if conflicts:
-                raise spack.error.SpecError(
-                    "Specs conflict and `concretizer:unify` is configured true.",
-                    f"    specs depend on multiple versions of {', '.join(conflicts)}",
-                )
-        return ret
-
-    # Standard case
-    concretize_method = spack.concretize.concretize_separately  # unify: false
-    if unify is True:
-        concretize_method = spack.concretize.concretize_together
-    elif unify == "when_possible":
-        concretize_method = spack.concretize.concretize_together_when_possible
-
-    concretized = concretize_method(to_concretize, tests=tests)
-    return [concrete for _, concrete in concretized]
+    return spack.concretize.concretize_spec_pairs(
+        to_concretize, tests=tests, ui=ui or TerminalUI()
+    )
 
 
 def matching_spec_from_env(spec):
@@ -256,7 +200,7 @@ def matching_spec_from_env(spec):
     If no matching spec is found in the environment (or if no environment is
     active), this will return the given spec but concretized.
     """
-    env = ev.active_environment()
+    env = active_environment()
     if env:
         return env.matching_spec(spec) or spack.concretize.concretize_one(spec)
     else:
@@ -271,12 +215,14 @@ def matching_specs_from_env(specs):
     matching spec is found, this will return the given spec but concretized in the
     context of the active environment and other given specs, with unification rules applied.
     """
-    env = ev.active_environment()
+    env = active_environment()
     spec_pairs = [(spec, env.matching_spec(spec) if env else None) for spec in specs]
     additional_concrete_specs = (
         [(concrete, concrete) for _, concrete in env.concretized_specs()] if env else []
     )
-    return _concretize_spec_pairs(spec_pairs + additional_concrete_specs)[: len(spec_pairs)]
+    return spack.concretize.concretize_spec_pairs(
+        spec_pairs + additional_concrete_specs, ui=TerminalUI()
+    )[: len(spec_pairs)]
 
 
 def disambiguate_spec(
@@ -341,7 +287,7 @@ def ensure_single_spec_or_die(spec, matching_specs):
     )
     args = ["%s matches multiple packages." % spec, "Matching packages:"]
     args += [
-        colorize("  @K{%s} " % s.dag_hash(7)) + s.cformat(format_string) for s in matching_specs
+        colorize("  @#{%s} " % s.dag_hash(7)) + s.cformat(format_string) for s in matching_specs
     ]
     args += ["Use a more specific spec (e.g., prepend '/' to the hash)."]
     tty.die(*args)
@@ -352,7 +298,7 @@ def gray_hash(spec, length):
         # default to maximum hash length
         length = 32
     h = spec.dag_hash(length) if spec.concrete else "-" * length
-    return colorize("@K{%s}" % h)
+    return colorize("@#{%s}" % h)
 
 
 def buildcache_status_fn(
@@ -366,7 +312,7 @@ def buildcache_status_fn(
     """
 
     def _status_fn(spec: "spack.spec.Spec") -> "spack.spec.InstallStatus":
-        status = spec.install_status()
+        status = spack.store.STORE.db.install_status(spec)
         if (
             status in (spack.spec.InstallStatus.absent, spack.spec.InstallStatus.missing)
             and spec.dag_hash() in available_hashes
@@ -510,7 +456,7 @@ def display_specs(specs, args=None, **kwargs):
         if flags:
             ffmt += " {compiler_flags}"
         vfmt = "{variants}" if variants else ""
-        hfmt = "{/abstract_hash}"
+        hfmt = "{ /abstract_hash}"
         format_string = nfmt + "{@version}" + vfmt + ffmt + hfmt
 
     if specfile_format:
@@ -674,7 +620,7 @@ def require_active_env(parser):
     Returns:
         (spack.environment.Environment): the active environment
     """
-    env = ev.active_environment()
+    env = active_environment()
     if env:
         return env
     parser.error(
@@ -684,6 +630,53 @@ def require_active_env(parser):
         "  or use:\n"
         "      spack -e ENV %s ..." % parser.prog.partition(" ")[2]
     )
+
+
+def _migrated_copy_of(env_path: str) -> Optional[str]:
+    """The copy at the current environments root of a pre-migration environment path.
+
+    After the migration, ``$spack/var/spack/environments/<name>`` is a stale copy of an
+    environment that now lives under the current environments root. Returns the path of the
+    live copy if ``env_path`` is such a stale copy, otherwise ``None``.
+    """
+    old_root = os.path.realpath(spack.paths.old_envs_path)
+    new_root = os.path.realpath(spack.environment.environment.env_root_path())
+    if old_root == new_root:
+        return None
+
+    env_real = os.path.realpath(os.path.expanduser(env_path))
+    try:
+        rel = os.path.relpath(env_real, old_root)
+    except ValueError:  # different drives on Windows
+        return None
+    if rel.startswith(".."):
+        return None  # not under the old environments root
+
+    new_path = os.path.join(new_root, rel)
+    if not os.path.isdir(new_path):
+        return None  # this environment was not migrated; keep using the old copy
+    tty.debug(f"Using migrated copy {new_path} of {env_path}")
+    return new_path
+
+
+def _maybe_rewrite_spack_env_after_migration(args: argparse.Namespace) -> None:
+    """Rewrite SPACK_ENV if it points at the pre-migration copy of a migrated environment,
+    so that this command reads and writes the live environment rather than the stale one.
+
+    ``spack env deactivate`` is left alone: the shell's PATH and friends still hold the
+    old copy's view, so that is the environment to deactivate. So is ``spack env
+    activate``, which deactivates the current environment before activating the new one.
+    """
+    spack_env = os.environ.get(ev.spack_env_var)
+    if not spack_env:
+        return
+    # args.command is the unparsed remainder, e.g. ["env", "deactivate", "--sh"]
+    command = getattr(args, "command", None) or []
+    if command[:1] == ["env"] and command[1:2] in (["activate"], ["deactivate"]):
+        return
+    new_spack_env = _migrated_copy_of(spack_env)
+    if new_spack_env:
+        os.environ[ev.spack_env_var] = new_spack_env
 
 
 def find_environment(args: argparse.Namespace) -> Optional[ev.Environment]:
@@ -715,6 +708,7 @@ def find_environment(args: argparse.Namespace) -> Optional[ev.Environment]:
 
         # if no argument, look for the environment variable
         if not env:
+            _maybe_rewrite_spack_env_after_migration(args)
             env = os.environ.get(ev.spack_env_var)
 
             # nothing was set; there's no active environment
@@ -724,6 +718,9 @@ def find_environment(args: argparse.Namespace) -> Optional[ev.Environment]:
     # if we get here, env isn't the name of a spack environment; it has
     # to be a path to an environment, or there is something wrong.
     if ev.is_env_dir(env):
+        # `spack -e <path>`/`-D <path>` naming the pre-migration copy of a migrated env
+        if args.env or args.env_dir:
+            env = _migrated_copy_of(env) or env
         return ev.Environment(env)
 
     raise ev.SpackEnvironmentError("no environment in %s" % env)

@@ -8,8 +8,8 @@ import sys
 
 import pytest
 
-import spack.util.environment as environment
 from spack.paths import spack_root
+from spack.util import environment
 from spack.util.environment import (
     AppendPath,
     EnvironmentModifications,
@@ -572,3 +572,67 @@ def test_exclude_modules_variables():
     assert not any(x.startswith("BASH_FUNC_ml") for x in modifications)
     assert not any(x.startswith("BASH_FUNC_module") for x in modifications)
     assert not any(x.startswith("BASH_FUNC__module_raw") for x in modifications)
+
+
+@pytest.mark.not_on_windows("Test relies on POSIX shell quoting rules")
+@pytest.mark.regression("14261")
+def test_sourcing_file_with_spaces(tmp_path):
+    """Sourcing a file works when its path, and the arguments passed to it, contain spaces."""
+    directory = tmp_path / "dir with space"
+    directory.mkdir()
+    script = directory / "sourceme.sh"
+    script.write_text('export FROM_SPACED_PATH=yes\nexport FROM_SPACED_ARG="$1"\n')
+
+    env = environment.environment_after_sourcing_files((str(script), "arg with space"))
+
+    assert env["FROM_SPACED_PATH"] == "yes"
+    assert env["FROM_SPACED_ARG"] == "arg with space"
+
+
+@pytest.mark.parametrize(
+    "before,after",
+    [
+        # The script prepends an entry that is already there
+        (["vendor", "a", "b"], ["vendor", "vendor", "a", "b"]),
+        # The script moves an entry to the front
+        (["a", "vendor", "b"], ["vendor", "a", "b"]),
+        # The script inserts an entry between two existing ones
+        (["a", "b"], ["a", "vendor", "b"]),
+        # The script replaces the whole value
+        (["a", "b"], ["vendor", "x"]),
+        # The script removes an entry written with a trailing separator
+        (["a", "b" + os.sep], ["a"]),
+    ],
+)
+def test_from_environment_diff_reproduces_script(before, after):
+    """Tests that the modifications computed from sourcing a vendor script, applied to the value
+    before sourcing, give the value the script produced.
+    """
+    expected = make_pathlist(after)
+    env = {"PATH_LIST": make_pathlist(before)}
+    EnvironmentModifications.from_environment_diff(
+        env, {"PATH_LIST": expected}
+    ).apply_modifications(env)
+    assert env["PATH_LIST"] == expected
+
+
+@pytest.mark.not_on_windows("Backslash is a path separator on Windows")
+@pytest.mark.parametrize(
+    "before,after",
+    [
+        # The script prepends a directory with a backslash in its name
+        (["/opt/c"], ["/opt/x\\y", "/opt/c"]),
+        # The script removes a directory whose name differs from a kept one only by a backslash
+        (["/opt/a\\b", "/opt/a/b"], ["/opt/a\\b"]),
+    ],
+)
+def test_from_environment_diff_keeps_backslashes(before, after):
+    """Tests that a backslash in an entry of a path variable is kept as part of the name on
+    POSIX systems, where it is a valid file name character.
+    """
+    expected = ":".join(after)
+    env = {"PATH_LIST": ":".join(before)}
+    EnvironmentModifications.from_environment_diff(
+        env, {"PATH_LIST": expected}
+    ).apply_modifications(env)
+    assert env["PATH_LIST"] == expected

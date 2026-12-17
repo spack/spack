@@ -73,6 +73,7 @@ If you're new to Spack and want to start using it, see :doc:`getting_started`, o
    :caption: Configuration
 
    configuration
+   where_spack_writes_data
    config_yaml
    packages_yaml
    toolchains_yaml
@@ -97,6 +98,8 @@ If you're new to Spack and want to start using it, see :doc:`getting_started`, o
    pipelines
    signing
    gpu_configuration
+   glossary
+   genindex
 
 .. toctree::
    :maxdepth: 2
@@ -110,6 +113,7 @@ If you're new to Spack and want to start using it, see :doc:`getting_started`, o
    roles_and_responsibilities
    contribution_guide
    developer_guide
+   file_formats
    package_review_guide
 
 .. toctree::
@@ -129,6 +133,7 @@ If you're new to Spack and want to start using it, see :doc:`getting_started`, o
 Indices and tables
 ------------------
 
+* :doc:`glossary`
 * :ref:`genindex`
 * :ref:`modindex`
 * :ref:`search`

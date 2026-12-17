@@ -47,11 +47,11 @@ from spack.vendor import jsonschema
 import spack
 import spack.error
 import spack.paths
+import spack.platforms
 import spack.schema
 import spack.schema.bootstrap
 import spack.schema.cdash
 import spack.schema.ci
-import spack.schema.compilers
 import spack.schema.concretizer
 import spack.schema.config
 import spack.schema.definitions
@@ -73,8 +73,7 @@ import spack.util.hash
 import spack.util.remote_file_cache as rfc_util
 import spack.util.spack_json as sjson
 import spack.util.spack_yaml as syaml
-from spack.llnl.util import tty
-from spack.util import filesystem, lang
+from spack.util import filesystem, lang, tty
 from spack.util.cpus import cpus_available
 from spack.util.spack_yaml import get_mark_from_yaml_data
 
@@ -82,7 +81,6 @@ from .enums import ConfigScopePriority
 
 #: Dict from section names -> schema for that section
 SECTION_SCHEMAS: Dict[str, Any] = {
-    "compilers": spack.schema.compilers.schema,
     "concretizer": spack.schema.concretizer.schema,
     "definitions": spack.schema.definitions.schema,
     "env_vars": spack.schema.env_vars.schema,
@@ -123,7 +121,8 @@ CONFIG_DEFAULTS = {
         "dirty": False,
         "build_jobs": min(16, cpus_available()),
         "build_stage": "$tempdir/spack-stage",
-        "license_dir": spack.paths.default_license_dir,
+        "license_dir": "$data_home/licenses",
+        "misc_cache": "$cache_home/$spack_instance_id/cache",
     },
     "concretizer": {"externals": {"completion": "default_variants"}},
 }
@@ -143,6 +142,38 @@ MAX_RECURSIVE_INCLUDES = 100
 
 # placeholder object for unspecified default for get methods
 default_sigil = object()
+
+#: configurable config vars -- these cannot be used by include paths
+#: nor by other paths that can affect config values
+CONFIGURABLE_VARS = ("state_home", "cache_home", "data_home", "user_cache_path")
+_CVARS_RE = "|".join(CONFIGURABLE_VARS)
+CONFIGURABLE_VARS_REGEX = r"(\$(" + _CVARS_RE + r")\b)|(\$\{(" + _CVARS_RE + r")\})"
+
+
+def substitute_include_path(path, context):
+    """Substitute path variables in include paths, with validation.
+
+    Args:
+        path: path string that may contain variables
+        context: context string for error messages
+
+    Returns:
+        Substituted path string
+
+    Raises:
+        ValueError: if path contains prohibited configurable variables
+    """
+    banned_var = re.search(CONFIGURABLE_VARS_REGEX, path)
+    if banned_var:
+        msg = (
+            "Included scope is defined in terms of prohibited config variable."
+            f" ({banned_var.group(0)}): {path}"
+            f"\n    Context: {context}"
+            "\n\n    Include config paths may not refer to configurable config variables."
+        )
+        raise ValueError(msg)
+
+    return substitute_path_variables(path)
 
 
 class ConfigScope:
@@ -169,7 +200,7 @@ class ConfigScope:
 
                 # Do not include duplicate scopes
                 for included_scope in included_scopes:
-                    if any([included_scope.name == scope.name for scope in self._included_scopes]):
+                    if any(included_scope.name == scope.name for scope in self._included_scopes):
                         warnings.warn(f"Ignoring duplicate included scope: {included_scope.name}")
                         continue
 
@@ -196,7 +227,7 @@ class ConfigScope:
     def transitive_includes(self, _names: Optional[Set[str]] = None) -> Set[str]:
         """Get name of this scope and names of its transitively included scopes."""
         if _names is None:
-            _names = _set()
+            _names = set()
         _names.add(self.name)
         for scope in self.included_scopes:
             _names |= scope.transitive_includes(_names=_names)
@@ -620,13 +651,22 @@ class Configuration:
         scope = next(s for s in self.scopes.reversed_values() if s.writable)
 
         # if a scope prefers that we edit another, respect that.
-        while scope:
-            preferred = scope
-            scope = next(
-                (s for s in scope.included_scopes if s.writable and s.prefer_modify), None
-            )
+        # Search recursively through the tree to find prefer_modify scopes
+        def find_preferred(s: ConfigScope) -> Optional[ConfigScope]:
+            for included in s.included_scopes:
+                if included.writable and included.prefer_modify:
+                    # This scope is marked prefer_modify, but check if it delegates further
+                    deeper = find_preferred(included)
+                    return deeper if deeper else included
+                elif included.writable:
+                    # Not prefer_modify itself, but might have prefer_modify descendants
+                    deeper = find_preferred(included)
+                    if deeper:
+                        return deeper
+            return None
 
-        return preferred
+        preferred = find_preferred(scope)
+        return preferred if preferred else scope
 
     def matching_scopes(self, reg_expr) -> List[ConfigScope]:
         """
@@ -788,16 +828,16 @@ class Configuration:
         if i < 0:
             return scopes  # no overrides
 
-        keep = _set(s.name for s in scopes[i:])
-        keep |= _set(s.name for s in self.scopes.priority_values(ConfigScopePriority.DEFAULTS))
+        keep = set(s.name for s in scopes[i:])
+        keep |= set(s.name for s in self.scopes.priority_values(ConfigScopePriority.DEFAULTS))
 
         if not includes:
             # For all sections except for the include section:
             # non-included scopes are still active, as are scopes included
             # from the overriding scope
             # Transitive scopes from the overriding scope are not included
-            keep |= _set([s.name for s in scopes[i].included_scopes])
-            keep |= _set([s.name for s in scopes if not s.included])
+            keep |= set([s.name for s in scopes[i].included_scopes])
+            keep |= set([s.name for s in scopes if not s.included])
 
         # return scopes to keep, with order preserved
         return [s for s in scopes if s.name in keep]
@@ -882,11 +922,11 @@ class Configuration:
         Accepts a path syntax that allows us to grab nested config map
         entries.  Getting the ``config`` section would look like::
 
-            spack.config.get("config")
+            spack.config.CONFIG.get("config")
 
         and the ``dirty`` section in the ``config`` scope would be::
 
-            spack.config.get("config:dirty")
+            spack.config.CONFIG.get("config:dirty")
 
         We use ``:`` as the separator, like YAML objects.
         """
@@ -986,46 +1026,190 @@ class Configuration:
         except (syaml.SpackYAMLError, OSError) as e:
             raise spack.error.ConfigError(f"cannot read '{section}' configuration") from e
 
+    @contextlib.contextmanager
+    def override(
+        self, path_or_scope: Union[ConfigScope, str], value: Optional[Any] = None
+    ) -> Generator["Configuration", None, None]:
+        """Temporarily override a single option or push a scope, then restore.
 
-@contextlib.contextmanager
-def override(
-    path_or_scope: Union[ConfigScope, str], value: Optional[Any] = None
-) -> Generator[Configuration, None, None]:
-    """Simple way to override config settings within a context.
-
-    Arguments:
-        path_or_scope (ConfigScope or str): scope or single option to override
-        value (object or None): value for the single option
-
-    Temporarily push a scope on the current configuration, then remove it
-    after the context completes. If a single option is provided, create
-    an internal config scope for it and push/pop that scope.
-
-    """
-    if isinstance(path_or_scope, ConfigScope):
-        overrides = path_or_scope
-        CONFIG.push_scope(path_or_scope, priority=None)
-    else:
-        base_name = _OVERRIDES_BASE_NAME
-        # Ensure the new override gets a unique scope name
-        current_overrides = [s.name for s in CONFIG.matching_scopes(rf"^{base_name}")]
-        num_overrides = len(current_overrides)
-        while True:
-            scope_name = f"{base_name}{num_overrides}"
-            if scope_name in current_overrides:
+        See the module-level ``override`` for the argument semantics.
+        """
+        path: Optional[str]
+        if isinstance(path_or_scope, ConfigScope):
+            overrides, path = path_or_scope, None
+        else:
+            # Ensure the new override gets a unique scope name
+            existing = {s.name for s in self.matching_scopes(rf"^{_OVERRIDES_BASE_NAME}")}
+            num_overrides = len(existing)
+            while f"{_OVERRIDES_BASE_NAME}{num_overrides}" in existing:
                 num_overrides += 1
+            overrides = InternalConfigScope(f"{_OVERRIDES_BASE_NAME}{num_overrides}")
+            path = path_or_scope
+
+        self.push_scope(overrides, priority=None)
+        try:
+            if path is not None:
+                self.set(path, value, scope=overrides.name)
+            yield self
+        finally:
+            scope = self.remove_scope(overrides.name)
+            assert scope is overrides
+
+    def add_from_file(self, filename: str, scope: Optional[str] = None) -> None:
+        """Add updates to a config from a filename"""
+        # Extract internal attributes, if we are dealing with an environment
+        data = read_config_file(filename)
+        if data is None:
+            return
+
+        if spack.schema.env.TOP_LEVEL_KEY in data:
+            data = data[spack.schema.env.TOP_LEVEL_KEY]
+
+        msg = (
+            "unexpected 'None' value when retrieving configuration. "
+            "Please submit a bug-report at https://github.com/spack/spack/issues"
+        )
+        assert data is not None, msg
+
+        # update all sections from config dict
+        # We have to iterate on keys to keep overrides from the file
+        for section in data.keys():
+            if section in SECTION_SCHEMAS.keys():
+                # Special handling for compiler scope difference
+                # Has to be handled after we choose a section
+                if scope is None:
+                    scope = self.default_modify_scope(section)
+
+                value = data[section]
+                existing = self.get(section, scope=scope)
+                new = spack.schema.merge_yaml(existing, value)
+
+                self.set(section, new, scope)
+
+    def add(self, fullpath: str, scope: Optional[str] = None) -> None:
+        """Add the given configuration to the specified config scope.
+        Add accepts a path. If you want to add from a filename, use add_from_file"""
+        components = process_config_path(fullpath)
+
+        has_existing_value = True
+        path = ""
+        override = False
+        value = components[-1]
+        if not isinstance(value, syaml.syaml_str):
+            value = syaml.load_config(value)
+        for idx, name in enumerate(components[:-1]):
+            # First handle double colons in constructing path
+            colon = "::" if override else ":" if path else ""
+            path += colon + name
+            if getattr(name, "override", False):
+                override = True
             else:
+                override = False
+
+            # Test whether there is an existing value at this level
+            existing = self.get(path, scope=scope)
+
+            if existing is None:
+                has_existing_value = False
+                # We've nested further than existing config, so we need the
+                # type information for validation to know how to handle bare
+                # values appended to lists.
+                existing = get_default_from_schema(path)
+
+                # construct value from this point down
+                for component in reversed(components[idx + 1 : -1]):
+                    value: Dict[str, str] = {component: value}  # type: ignore[no-redef]
                 break
 
-        overrides = InternalConfigScope(scope_name)
-        CONFIG.push_scope(overrides, priority=None)
-        CONFIG.set(path_or_scope, value, scope=scope_name)
+        if override:
+            path += "::"
 
-    try:
-        yield CONFIG
-    finally:
-        scope = CONFIG.remove_scope(overrides.name)
-        assert scope is overrides
+        if has_existing_value:
+            existing = self.get(path, scope=scope)
+
+        # append values to lists
+        if isinstance(existing, list) and not isinstance(value, list):
+            value: List[str] = [value]  # type: ignore[no-redef]
+
+        # merge value into existing
+        new = spack.schema.merge_yaml(existing, value)
+        self.set(path, new, scope)
+
+    def writable_scope_names(self) -> List[str]:
+        """Names of writable scopes, highest priority first."""
+        return [s.name for s in self.scopes.values() if s.writable][::-1]
+
+    def existing_scope_names(self) -> List[str]:
+        """Names of existing scopes, highest priority first."""
+        return [s.name for s in self.scopes.values() if s.exists][::-1]
+
+    def default_modify_scope(self, section: str = "config") -> str:
+        """Return the config scope that commands should modify by default.
+
+        Commands that modify configuration by default modify the *highest*
+        priority scope.
+
+        Arguments:
+            section (bool): Section for which to get the default scope.
+        """
+        return self.highest_precedence_scope().name
+
+    def matched_config(self, cfg_path: str) -> List[Tuple[str, Any]]:
+        return [(scope, self.get(cfg_path, scope=scope)) for scope in self.writable_scope_names()]
+
+    def change_or_add(
+        self, section_name: str, find_fn: Callable[[str], bool], update_fn: Callable[[str], None]
+    ) -> None:
+        """Change or add a subsection of config, with additional logic to
+        select a reasonable scope where the change is applied.
+
+        Search through config scopes starting with the highest priority:
+        the first matching a criteria (determined by ``find_fn``) is updated;
+        if no such config exists, find the first config scope that defines
+        any config for the named section; if no scopes define any related
+        config, then update the highest-priority config scope.
+        """
+        configs_by_section = self.matched_config(section_name)
+        found = False
+        for scope, section in configs_by_section:
+            found = find_fn(section)
+            if found:
+                break
+
+        if found:
+            update_fn(section)
+            self.set(section_name, section, scope=scope)
+            return
+
+        # If no scope meets the criteria specified by ``find_fn``,
+        # then look for a scope that has any content (for the specified
+        # section name)
+        for scope, section in configs_by_section:
+            if section:
+                update_fn(section)
+                found = True
+                break
+
+        if found:
+            self.set(section_name, section, scope=scope)
+            return
+
+        # If no scopes define any config for the named section, then
+        # modify the highest-priority scope.
+        scope, section = configs_by_section[0]
+        update_fn(section)
+        self.set(section_name, section, scope=scope)
+
+    def update_all(self, section_name: str, change_fn: Callable[[str], bool]) -> None:
+        """Change a config section, which may have details duplicated
+        across multiple scopes.
+        """
+        configs_by_section = self.matched_config("develop")
+
+        for scope, section in configs_by_section:
+            modified = change_fn(section)
+            if modified:
+                self.set(section_name, section, scope=scope)
 
 
 #: Class for the relevance of an optional path conditioned on a limited
@@ -1258,11 +1442,36 @@ class IncludePath(OptionalInclude):
 
         super().__init__(entry)
         path_override_env_var = entry.get("path_override_env_var", "")
-        if path_override_env_var and path_override_env_var in os.environ:
-            path = os.environ[path_override_env_var]
-        else:
+
+        # Support both string and list for path_override_env_var
+        path_candidates = []
+        if isinstance(path_override_env_var, str):
+            path_candidates = [path_override_env_var] if path_override_env_var else []
+        elif isinstance(path_override_env_var, list):
+            path_candidates = path_override_env_var
+
+        # Try each candidate in order, use first one that resolves to non-empty string
+        path = None
+        for candidate in path_candidates:
+            if "$" in candidate:
+                # Contains variable syntax like $XDG_CONFIG_HOME/spack
+                if _check_all_vars_resolve(candidate, spack_vars=False):
+                    path = os.path.expandvars(candidate)
+                    assert "$" not in path
+                    break
+            else:
+                # Simple env var name like SPACK_USER_CONFIG_PATH
+                if candidate in os.environ and os.environ[candidate]:
+                    path = os.environ[candidate]
+                    break
+
+        # Fall back to path field if no candidate resolved
+        if path is None:
             path = entry.get("path", "")
-        self.path = substitute_path_variables(path)
+
+        context_prefix = f"({self.name}) " if self.name else ""
+        context = f"{context_prefix}{path}"
+        self.path = substitute_include_path(path, context)
 
         self.sha256 = entry.get("sha256", "")
         self.remote = "sha256" in entry
@@ -1310,6 +1519,7 @@ class IncludePath(OptionalInclude):
         canonical_path = canonicalize_path(self.path, base)
         config_path = rfc_util.local_path(canonical_path, self.sha256, base)
         assert config_path
+
         self.destination = config_path
 
         scope = self._scope(self.path, self.destination, parent_scope)
@@ -1579,110 +1789,8 @@ def create() -> Configuration:
 #: This is the singleton configuration instance for Spack.
 CONFIG = cast(Configuration, lang.Singleton(create_incremental))
 
-
-def add_from_file(filename: str, scope: Optional[str] = None) -> None:
-    """Add updates to a config from a filename"""
-    # Extract internal attributes, if we are dealing with an environment
-    data = read_config_file(filename)
-    if data is None:
-        return
-
-    if spack.schema.env.TOP_LEVEL_KEY in data:
-        data = data[spack.schema.env.TOP_LEVEL_KEY]
-
-    msg = (
-        "unexpected 'None' value when retrieving configuration. "
-        "Please submit a bug-report at https://github.com/spack/spack/issues"
-    )
-    assert data is not None, msg
-
-    # update all sections from config dict
-    # We have to iterate on keys to keep overrides from the file
-    for section in data.keys():
-        if section in SECTION_SCHEMAS.keys():
-            # Special handling for compiler scope difference
-            # Has to be handled after we choose a section
-            if scope is None:
-                scope = default_modify_scope(section)
-
-            value = data[section]
-            existing = get(section, scope=scope)
-            new = spack.schema.merge_yaml(existing, value)
-
-            # We cannot call config.set directly (set is a type)
-            CONFIG.set(section, new, scope)
-
-
-def add(fullpath: str, scope: Optional[str] = None) -> None:
-    """Add the given configuration to the specified config scope.
-    Add accepts a path. If you want to add from a filename, use add_from_file"""
-    components = process_config_path(fullpath)
-
-    has_existing_value = True
-    path = ""
-    override = False
-    value = components[-1]
-    if not isinstance(value, syaml.syaml_str):
-        value = syaml.load_config(value)
-    for idx, name in enumerate(components[:-1]):
-        # First handle double colons in constructing path
-        colon = "::" if override else ":" if path else ""
-        path += colon + name
-        if getattr(name, "override", False):
-            override = True
-        else:
-            override = False
-
-        # Test whether there is an existing value at this level
-        existing = get(path, scope=scope)
-
-        if existing is None:
-            has_existing_value = False
-            # We've nested further than existing config, so we need the
-            # type information for validation to know how to handle bare
-            # values appended to lists.
-            existing = get_default_from_schema(path)
-
-            # construct value from this point down
-            for component in reversed(components[idx + 1 : -1]):
-                value: Dict[str, str] = {component: value}  # type: ignore[no-redef]
-            break
-
-    if override:
-        path += "::"
-
-    if has_existing_value:
-        existing = get(path, scope=scope)
-
-    # append values to lists
-    if isinstance(existing, list) and not isinstance(value, list):
-        value: List[str] = [value]  # type: ignore[no-redef]
-
-    # merge value into existing
-    new = spack.schema.merge_yaml(existing, value)
-    CONFIG.set(path, new, scope)
-
-
-def get(path: str, default: Any = default_sigil, scope: Optional[str] = None) -> Any:
-    """Module-level wrapper for ``Configuration.get()``."""
-    return CONFIG.get(path, default, scope)
-
-
-_set = set  #: save this before defining set -- maybe config.set was ill-advised :)
-
-
-def set(path: str, value: Any, scope: Optional[str] = None) -> None:
-    """Convenience function for setting single values in config files.
-
-    Accepts the path syntax described in ``get()``.
-    """
-    result = CONFIG.set(path, value, scope)
-    return result
-
-
-def scopes() -> lang.PriorityOrderedMapping[str, ConfigScope]:
-    """Convenience function to get list of configuration scopes."""
-    return CONFIG.scopes
+#: Many cached config values depend on the current platform, so drop them when it changes.
+spack.platforms.on_host_changed.append(lambda: CONFIG.clear_caches())
 
 
 def writable_scopes() -> List[ConfigScope]:
@@ -1692,82 +1800,29 @@ def writable_scopes() -> List[ConfigScope]:
     return scopes
 
 
-def existing_scopes() -> List[ConfigScope]:
-    """Return list of existing scopes. Scopes where Spack is
-    aware of said scope, and the scope has a representation
-    on the filesystem or are internal scopes.
-    Higher-priority scopes come first in the list."""
-    scopes = [x for x in CONFIG.scopes.values() if x.exists]
-    scopes.reverse()
-    return scopes
+def flattened_configuration(manifest: Optional[YamlConfigDict] = None) -> YamlConfigDict:
+    """Return every configuration section, merged across scopes, as a single document.
 
+    The sections are written under the top level key of an environment manifest, so that the
+    result can be read back by the same code that reads a ``spack.yaml``.
 
-def writable_scope_names() -> List[str]:
-    return list(x.name for x in writable_scopes())
-
-
-def existing_scope_names() -> List[str]:
-    return list(x.name for x in existing_scopes())
-
-
-def matched_config(cfg_path: str) -> List[Tuple[str, Any]]:
-    return [(scope, get(cfg_path, scope=scope)) for scope in writable_scope_names()]
-
-
-def change_or_add(
-    section_name: str, find_fn: Callable[[str], bool], update_fn: Callable[[str], None]
-) -> None:
-    """Change or add a subsection of config, with additional logic to
-    select a reasonable scope where the change is applied.
-
-    Search through config scopes starting with the highest priority:
-    the first matching a criteria (determined by ``find_fn``) is updated;
-    if no such config exists, find the first config scope that defines
-    any config for the named section; if no scopes define any related
-    config, then update the highest-priority config scope.
+    Args:
+        manifest: content of an environment manifest to merge the sections into. Its other
+            keys, like ``specs`` and ``view``, are kept as they are. Passing the manifest of
+            the active environment is what makes the result describe that environment.
     """
-    configs_by_section = matched_config(section_name)
-    found = False
-    for scope, section in configs_by_section:
-        found = find_fn(section)
-        if found:
-            break
+    top_level_key = spack.schema.env.TOP_LEVEL_KEY
+    if manifest is not None:
+        flattened = manifest.copy()
+        flattened[top_level_key] = manifest[top_level_key].copy()
+    else:
+        flattened = syaml.syaml_dict()
+        flattened[top_level_key] = syaml.syaml_dict()
 
-    if found:
-        update_fn(section)
-        CONFIG.set(section_name, section, scope=scope)
-        return
+    for section in SECTION_SCHEMAS:
+        flattened[top_level_key][section] = CONFIG.get(section)
 
-    # If no scope meets the criteria specified by ``find_fn``,
-    # then look for a scope that has any content (for the specified
-    # section name)
-    for scope, section in configs_by_section:
-        if section:
-            update_fn(section)
-            found = True
-            break
-
-    if found:
-        CONFIG.set(section_name, section, scope=scope)
-        return
-
-    # If no scopes define any config for the named section, then
-    # modify the highest-priority scope.
-    scope, section = configs_by_section[0]
-    update_fn(section)
-    CONFIG.set(section_name, section, scope=scope)
-
-
-def update_all(section_name: str, change_fn: Callable[[str], bool]) -> None:
-    """Change a config section, which may have details duplicated
-    across multiple scopes.
-    """
-    configs_by_section = matched_config("develop")
-
-    for scope, section in configs_by_section:
-        modified = change_fn(section)
-        if modified:
-            CONFIG.set(section_name, section, scope=scope)
+    return flattened
 
 
 def _validate_section_name(section: str) -> None:
@@ -1840,6 +1895,20 @@ def read_config_file(
 
     except syaml.SpackYAMLError as e:
         raise ConfigFileError(str(e)) from e
+
+
+def write_config_file(path: str, data: Dict[str, Any]) -> None:
+    """Write a configuration file, creating its directory if needed.
+
+    A newly written scope should be as readable as the directory it is created in rather than as
+    readable as the current umask happens to allow. The directory inherits the permission bits of
+    its nearest existing parent, and the file gets the directory's bits without the execute bits.
+    """
+    directory = os.path.dirname(path)
+    filesystem.mkdirp(directory, default_perms="parents")
+    with open(path, "w", encoding="utf-8") as f:
+        syaml.dump_config(data, f)
+    os.chmod(path, os.stat(directory).st_mode & 0o666)
 
 
 def _mark_internal(data, name):
@@ -2109,21 +2178,6 @@ def process_config_path(path: str) -> List[str]:
     return ConfigPath.process(path)
 
 
-#
-# Settings for commands that modify configuration
-#
-def default_modify_scope(section: str = "config") -> str:
-    """Return the config scope that commands should modify by default.
-
-    Commands that modify configuration by default modify the *highest*
-    priority scope.
-
-    Arguments:
-        section (bool): Section for which to get the default scope.
-    """
-    return CONFIG.highest_precedence_scope().name
-
-
 def _update_in_memory(data: YamlConfigDict, section: str) -> bool:
     """Update the format of the configuration data in memory.
 
@@ -2255,7 +2309,6 @@ def determine_number_of_jobs(
 
 def architecture():
     # break circular import
-    import spack.platforms
     import spack.spec
 
     host_platform = spack.platforms.host()
@@ -2283,15 +2336,194 @@ def get_user():
 NOMATCH = object()
 
 
+_frozen_home: Dict[str, str] = {}
+_resolving_location_vars: Set[str] = set()
+
+
+def freeze(home_vars):
+    global _frozen_home
+
+    _frozen_home = home_vars
+
+
+def collect():
+    return {
+        "data": _resolve_location_var("data"),
+        "state": _resolve_location_var("state"),
+        "cache": _resolve_location_var("cache"),
+    }
+
+
+def _resolve_location_var(location_key, config: Optional["Configuration"] = None):
+    """Resolve a config:locations entry to a concrete path.
+
+    Args:
+        location_key: one of 'data', 'cache', or 'state'
+        config: Configuration to use. Defaults to CONFIG
+
+    Returns:
+        A resolved path string or None
+    """
+    if _frozen_home and location_key in _frozen_home:
+        return _frozen_home[location_key]
+
+    # Detect recursion early before it accumulates nested paths.
+    # Must use global state because recursion happens through lambda callbacks:
+    # substitute_config_variables -> re.sub -> lambda in replacements() -> _resolve_location_var
+    # The lambda is called by re.sub with no way to pass a recursion-tracking parameter.
+    if location_key in _resolving_location_vars:
+        raise spack.error.ConfigError(f"Recursive reference to ${location_key}_home")
+
+    _resolving_location_vars.add(location_key)
+    try:
+        return _resolve_location_var_impl(location_key, config=config)
+    finally:
+        _resolving_location_vars.discard(location_key)
+
+
+def _check_all_vars_resolve(
+    path: str, config: Optional["Configuration"] = None, spack_vars: bool = True
+):
+    """Returns true iff all variables in path are set to non-empty."""
+    env_vars_regex = r"\${([^}]+)}|\$([a-zA-Z_][a-zA-Z0-9_]*)"
+    if sys.platform == "win32":
+        env_vars_regex = r"\${([^}]+)}|\$([a-zA-Z_][a-zA-Z0-9_]*)|%([^%]+)%"
+
+    matches = re.findall(env_vars_regex, path)
+    if not matches:
+        return True
+
+    if spack_vars:
+        config = config if config is not None else CONFIG
+        repl = replacements(config)
+
+    for group in matches:
+        for var in group:
+            # The groups that didn't match will return ""
+            if not var:
+                continue
+
+            # If it's a spack variable and we're checking spack variables,
+            # check replacements for it.
+            # spack variables are case-insensitive
+            key = var.lower()
+            if spack_vars and key in repl:
+                value = repl[key]()
+                if value is NOMATCH or not str(value):
+                    return False
+            # Otherwise treat as an env var
+            elif not os.environ.get(var, None):
+                return False
+
+    return True
+
+
+def _resolve_location_var_impl(location_key, config=None):
+    """Implementation of _resolve_location_var without recursion tracking."""
+    config = config if config is not None else CONFIG
+    location_list = config.get(f"config:locations:{location_key}", default=[])
+
+    if isinstance(location_list, str):
+        # Schema allows specifying a single item as a string in place of list
+        location_list = [location_list]
+
+    for item in location_list:
+        # If the entry is empty or doesn't resolve, skip it
+        if not item or not item.strip() or not _check_all_vars_resolve(item, config):
+            continue
+
+        # Attempt to resolve all variables in the entry
+        candidate = os.path.normpath(substitute_path_variables(item))
+
+        # Reject relative paths in locations - they resolve inconsistently
+        if not os.path.isabs(candidate):
+            raise spack.error.ConfigError(
+                f"config:locations:{location_key} entry '{item}' resolved to relative path "
+                f"'{candidate}'. All location entries must resolve to absolute paths."
+            )
+        return candidate
+
+    # If the user has locations config for this key and none resolved, error
+    if location_list:
+        raise spack.error.ConfigError(
+            f"config:locations:{location_key} is defined but all entries failed to resolve."
+        )
+
+    # Fallback to XDG defaults if nothing in config matched (e.g. if a user set
+    # config::)
+    expanded_home = os.path.expanduser("~")
+    if location_key == "data":
+        return os.path.join(expanded_home, ".local", "share", "spack")
+    elif location_key == "state":
+        return os.path.join(expanded_home, ".local", "state", "spack")
+    elif location_key == "cache":
+        return os.path.join(expanded_home, ".cache", "spack")
+    else:
+        raise ValueError(f"Unexpected request: {location_key}")
+
+
+# Paths that depend on configuration. These used to be constants in spack.paths, derived from
+# ~/.spack; they now follow config:locations and the corresponding config:* settings.
+
+
+def user_cache_path() -> str:
+    """Root for per-user caches (``$cache_home``)."""
+    return _resolve_location_var("cache")
+
+
+def reports_path() -> str:
+    """junit, cdash, etc. reports about builds."""
+    return os.path.join(_resolve_location_var("state"), "reports")
+
+
+def default_test_path() -> str:
+    """Default for ``config:test_stage``: installation test (``spack test``) output."""
+    return os.path.join(_resolve_location_var("state"), "test-stage")
+
+
+def user_repos_cache_path() -> str:
+    """Git repositories fetched to compare commits to versions."""
+    return os.path.join(user_cache_path(), "git_repos")
+
+
+def package_repos_path() -> str:
+    """Default location where remote package repositories are cloned."""
+    return os.path.join(_resolve_location_var("data"), "package_repos")
+
+
+def _configured_data_path(key: str, default_subdir: str) -> str:
+    value = CONFIG.get(key, None)
+    if value:
+        return canonicalize_path(value)
+    # Fallback if the defaults scope is not loaded (e.g. ``config::`` in user config)
+    return os.path.join(_resolve_location_var("data"), default_subdir)
+
+
+def gpg_path() -> str:
+    """GPG home directory (``config:gpg_path``)."""
+    return _configured_data_path("config:gpg_path", "gpg")
+
+
+def gpg_keys_path() -> str:
+    """Directory of pre-imported public keys (``config:gpg_keys_path``)."""
+    return _configured_data_path("config:gpg_keys_path", "gpg-keys")
+
+
+def default_fetch_cache_path() -> str:
+    """Source cache directory (``config:source_cache``)."""
+    return _configured_data_path("config:source_cache", "downloads")
+
+
 # Substitutions to perform
-def replacements():
+def replacements(config: Optional["Configuration"] = None):
     arch = architecture()
+    config = config if config is not None else CONFIG
 
     return {
         "spack": lambda: spack.paths.prefix,
         "user": lambda: get_user(),
         "tempdir": lambda: tempfile.gettempdir(),
-        "user_cache_path": lambda: spack.paths.user_cache_path,
+        "user_cache_path": lambda: user_cache_path(),
         "spack_instance_id": lambda: spack.paths.spack_instance_id,
         "architecture": lambda: arch,
         "arch": lambda: arch,
@@ -2301,12 +2533,15 @@ def replacements():
         "target": lambda: arch.target,
         "target_family": lambda: arch.target.family,
         "date": lambda: __import__("datetime").date.today().strftime("%Y-%m-%d"),
-        "env": lambda: CONFIG.env_path or NOMATCH,
+        "env": lambda: config.env_path or NOMATCH,
         "spack_short_version": lambda: spack.get_short_version(),
+        "data_home": lambda: _resolve_location_var("data", config=config),
+        "cache_home": lambda: _resolve_location_var("cache", config=config),
+        "state_home": lambda: _resolve_location_var("state", config=config),
     }
 
 
-def substitute_config_variables(path):
+def substitute_config_variables(path, config: Optional["Configuration"] = None):
     """Substitute placeholders into paths.
 
     Spack allows paths in configs to have some placeholders, as follows:
@@ -2315,7 +2550,7 @@ def substitute_config_variables(path):
     - $spack               The Spack instance's prefix
     - $tempdir             Default temporary directory returned by tempfile.gettempdir()
     - $user                The current user's username
-    - $user_cache_path     The user cache directory (~/.spack, unless overridden)
+    - $user_cache_path     The user cache directory (alias for $cache_home)
     - $spack_instance_id   Hash that distinguishes Spack instances on the filesystem
     - $architecture        The spack architecture triple for the current system
     - $arch                The spack architecture triple for the current system
@@ -2326,13 +2561,16 @@ def substitute_config_variables(path):
     - $target_family       The family of the target detected for the system
     - $date                The current date (YYYY-MM-DD)
     - $spack_short_version The spack short version
+    - $data_home           Default location for permanent important data (e.g. installs)
+    - $state_home          Default location for important caches (e.g. provider index)
+    - $cache_home          Backup location for temporary caches (e.g. staging)
 
     These are substituted case-insensitively into the path, and users can
     use either ``$var`` or ``${var}`` syntax for the variables. $env is only
     replaced if there is an active environment, and should only be used in
     environment yaml files.
     """
-    _replacements = replacements()
+    _replacements = replacements(config)
 
     # Look up replacements
     def repl(match):
@@ -2345,15 +2583,17 @@ def substitute_config_variables(path):
     return re.sub(r"(\$\w+\b|\$\{\w+\})", repl, path)
 
 
-def substitute_path_variables(path):
+def substitute_path_variables(path, config: Optional["Configuration"] = None):
     """Substitute config vars, expand environment vars, expand user home."""
-    path = substitute_config_variables(path)
+    path = substitute_config_variables(path, config)
     path = os.path.expandvars(path)
     path = os.path.expanduser(path)
     return path
 
 
-def canonicalize_path(path: str, default_wd: Optional[str] = None) -> str:
+def canonicalize_path(
+    path: str, default_wd: Optional[str] = None, *, config: Optional["Configuration"] = None
+) -> str:
     """Same as substitute_path_variables, but also take absolute path.
 
     If the string is a yaml object with file annotations, make absolute paths
@@ -2378,7 +2618,7 @@ def canonicalize_path(path: str, default_wd: Optional[str] = None) -> str:
         filename = os.path.dirname(path._start_mark.name)  # type: ignore[attr-defined]
         assert path._start_mark.name == path._end_mark.name  # type: ignore[attr-defined]
 
-    path = substitute_path_variables(path)
+    path = substitute_path_variables(path, config)
 
     # Ensure properly process a Windows path
     win_path = pathlib.PureWindowsPath(path)
@@ -2408,7 +2648,7 @@ def canonicalize_path(path: str, default_wd: Optional[str] = None) -> str:
 
     # Prepend the default, if provided, or current working directory.
     base = default_wd or os.getcwd()
-    import spack.llnl.util.tty as tty
+    from spack.util import tty
 
     tty.debug(f"Using working directory {base} as base for abspath")
     return os.path.normpath(os.path.join(base, path))

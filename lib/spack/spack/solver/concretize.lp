@@ -33,6 +33,14 @@ duplicate_penalty(node(ID1, Package), 1, "version")
    ID2 = ID1 + 1, Weight2 < Weight1,
    max_dupes(Virtual, X), X > 1, ID2 < X.
 
+% Symmetry-breaking rule. Two nodes of a language virtual, each with one provider
+% of the same package, are numbered like their providers
+:- provider(node(ProviderID1, Provider), node(ID1, Language)),
+   provider(node(ProviderID2, Provider), node(ID2, Language)),
+   language(Language), ID1 < ID2, ProviderID2 < ProviderID1,
+   not multiple_providers(node(ID1, Language)),
+   not multiple_providers(node(ID2, Language)).
+
 % Anonymous variables that appear only in negative body literals like `not
 % foo(..., _, ...)` are projected implicitly by clingo v5, but not in clingo
 % v6. Each predicate below is the explicit projection of an existing predicate
@@ -48,7 +56,6 @@ has_provider_weight_config(Virtual, Provider) :- provider_weight_from_config(Vir
 virtual_has_incoming_edges(Virtual) :- attr("virtual_on_incoming_edges", _, Virtual).
 virtual_is_a_root(Virtual) :- attr("virtual_root", node(_, Virtual)).
 has_virtual_on_edge_to(ParentNode, ChildPkg, Virtual) :- attr("virtual_on_edge", ParentNode, node(_, ChildPkg), Virtual).
-pkg_has_virtual_on_any_edge(PackageNode, Virtual) :- attr("virtual_on_edge", PackageNode, _, Virtual).
 
 node_has_namespace(PackageNode) :- attr("namespace", PackageNode, _).
 node_has_namespace_set(PackageNode) :- attr("namespace_set", PackageNode, _).
@@ -62,7 +69,6 @@ has_requirement_message(Package, X) :- requirement_message(Package, X, _).
 
 node_has_any_compiler(PackageNode) :- node_compiler(_, PackageNode).
 pkg_has_any_compiler(PkgName) :- node_compiler(_, node(_, PkgName)).
-compiler_used_as_lib(PkgName, Hash) :- compiler_used_as_a_library(node(_, PkgName), Hash).
 
 has_concrete_build_dep(ParentNode, BuildDep) :- attr("concrete_build_dependency", ParentNode, BuildDep, _).
 is_self_build_req(PackageNode) :- self_build_requirement(_, PackageNode).
@@ -251,7 +257,6 @@ build_set_used(ID) :- build_set_id(_, ID).
 node_attributes_with_custom_rules("depends_on").
 node_attributes_with_custom_rules("virtual_on_edge").
 node_attributes_with_custom_rules("provider_set").
-node_attributes_with_custom_rules("concrete_variant_set").
 node_attributes_with_custom_rules("concrete_variant_request").
 node_attributes_with_custom_rules("closure").
 
@@ -331,6 +336,7 @@ error(10000, no_value_error, Attribute, Package)
 % Error when multiple attr need to be selected
 error(100, multiple_values_error, Attribute, Package)
   :- attr("node", node(ID, Package)),
+     not multiple_values_explained(node(ID, Package), Attribute),
      attr_single_value(Attribute),
      2 { attr(Attribute, node(ID, Package), Value) }.
 
@@ -366,18 +372,6 @@ version_constraint_satisfied(node(ID,Package), Constraint) :-
 
 attr("version", node(ID, Package), Version) :- choose_version(node(ID, Package), Version).
 
-% If we select a deprecated version, mark the package as deprecated
-attr("deprecated", node(ID, Package), Version) :-
-     attr("version", node(ID, Package), Version),
-     not external(node(ID, Package)),
-     pkg_fact(Package, deprecated_version(Version)).
-
-error(100, "Package '{0}' needs the deprecated version '{1}', and this is not allowed", Package, Version)
-  :- deprecated_versions_not_allowed(),
-     attr("version", node(ID, Package), Version),
-     build(node(ID, Package)),
-     pkg_fact(Package, deprecated_version(Version)).
-
 % we can't use a weight from an installed spec if we are building it
 % and vice-versa
 
@@ -396,13 +390,6 @@ version_weight(node(ID, Package), Weight)
   :- attr("version", node(ID, Package), Version),
      attr("node", node(ID, Package)),
      pkg_fact(Package, version_declared(Version, Weight)).
-
-version_deprecation_penalty(node(ID, Package), Penalty)
-  :- pkg_fact(Package, deprecated_version(Version)),
-     pkg_fact(Package, version_deprecation_penalty(Penalty)),
-     attr("node", node(ID, Package)),
-     attr("version", node(ID, Package), Version),
-     not external(node(ID, Package)).
 
 % More specific error message if the version cannot satisfy some constraint
 % Otherwise covered by `no_version_error` and `versions_conflict_error`.
@@ -430,7 +417,65 @@ error(10, "Commit '{0}' must match package.py value '{1}' for '{2}@={3}'", Vsha,
      pkg_fact(Package, version_has_commit(Version, Psha)),
      Vsha != Psha.
 
-#defined deprecated_versions_not_allowed/0.
+% Which nodes are subject to the deprecation policy, per the global 'deprecation_scope':
+% 'all' checks every node in the DAG, 'runtime' checks the root unification set, i.e. the
+% non-build closure of the roots (link, run, and test edges), plus anything that would be built.
+%
+% This uses the already-computed 'root' unification set rather than a dedicated link/run
+% closure, which avoids the extra grounding cost. The only difference is 'test' edges, so
+% under 'runtime' scope concretization is slightly stricter than the install-time gate, which
+% walks link/run only.
+node_in_deprecation_scope(node(ID, Package)) :-
+    attr("node", node(ID, Package)), deprecation_scope("all").
+
+node_in_deprecation_scope(node(ID, Package)) :-
+    unification_set("root", node(ID, Package)), deprecation_scope("runtime").
+
+% Under 'runtime' also gate what we would compile; reused nodes are concrete, hence not 'build'
+node_in_deprecation_scope(node(ID, Package)) :-
+    build(node(ID, Package)), deprecation_scope("runtime").
+
+% Labels fixed on a node by the patches applied to it
+
+deprecation_label_fixed(node(ID, Package), Label) % same recipe patch()
+  :- pkg_fact(Package, deprecation_fix(CondID, Label)),
+     condition_holds(CondID, node(ID, Package)),
+     build(node(ID, Package)).
+
+deprecation_label_fixed(node(ID, Package), Label) % depends_on(..., patches=...)
+  :- pkg_fact(Parent, dependency_deprecation_fix(ParentCondID, Package, CondID, Label)),
+     condition_holds(ParentCondID, node(ParentID, Parent)),
+     depends_on(node(ParentID, Parent), node(ID, Package)),
+     condition_holds(CondID, node(ID, Package)),
+     build(node(ID, Package)).
+
+deprecation_label_fixed(node(ID, Package), Label)  % reused node
+  :- attr("hash", node(ID, Package), Hash),
+     reused_deprecation_fix(Hash, Label).
+
+% Only the directives and labels the policy refuses are emitted.
+% A directive without labels is an error on every node it matches,
+% one with labels is an error for each label not fixed by a patch
+deprecated_node(node(ID, Package), DeprecationID)
+  :- pkg_fact(Package, deprecation_directive(DeprecationID, CondID)),
+     condition_holds(CondID, node(ID, Package)),
+     not external(node(ID, Package)),
+     node_in_deprecation_scope(node(ID, Package)).
+
+deprecation_has_labels(Package, DeprecationID)
+  :- pkg_fact(Package, deprecation_label(DeprecationID, _)).
+
+error(1, "deprecated_error", Package, DeprecationID)
+  :- deprecated_node(node(ID, Package), DeprecationID),
+     not deprecation_has_labels(Package, DeprecationID).
+
+error(1, "deprecated_error", Package, DeprecationID, Label)
+  :- deprecated_node(node(ID, Package), DeprecationID),
+     pkg_fact(Package, deprecation_label(DeprecationID, Label)),
+     not deprecation_label_fixed(node(ID, Package), Label).
+
+#defined reused_deprecation_fix/2.
+#defined deprecation_scope/1.
 
 %-----------------------------------------------------------------------------
 % Spec conditions and imposed constraints
@@ -714,20 +759,6 @@ provider(ProviderNode, VirtualNode) :- attr("provider_set", ProviderNode, Virtua
   :- impose(ID, node(X, A1)),
      imposed_constraint(ID, "depends_on", A1, A2, A3).
 
-% A1-keyed existence projection for the concrete_variant_set constraint specifically
-% (the generic 5-arg projection is non-empty, so it would not prune this rule).
-concrete_variant_set_imposed_pkg(A1) :- imposed_constraint(_, "concrete_variant_set", A1, _, _).
-
-% For := we must keep track of the origin of the fact, since we need to check
-% each condition separately, i.e. foo:=a,b in one place and foo:=c in another
-% should not make foo:=a,b,c possible
-attr("concrete_variant_set", node(X, A1), Variant, Value, ID)
-  :- impose(ID, PackageNode),
-     imposed_nodes(PackageNode, node(X, A1)),
-     imposed_constraint(ID, "concrete_variant_set", A1, Variant, Value),
-     concrete_variant_set_imposed_pkg(A1).
-
-
 % depends_on imposed constraints projected on the condition id and on the parent package
 % A1. Used as guards on the cross-edge depends_on rule below.
 imposed_constraint_depends_on_id(ID)  :- imposed_constraint(ID, "depends_on", _, _, _).
@@ -796,6 +827,25 @@ error(100, "Cannot satisfy the request on {0} to have {1}={2}", BuildDependency,
    attr("concrete_build_dependency", ParentNode, BuildDependency, BuildDependencyHash),
    not hash_attr(BuildDependencyHash, "variant_value", BuildDependency, Variant, Value).
 
+error(100, "Cannot satisfy the request on {0} to have {1}:={2}", BuildDependency, Variant, Value)
+:- attr("direct_dependency", ParentNode, node_requirement("concrete_variant_set", BuildDependency, Variant, Value, _)),
+   concrete_build_requirement(ParentNode, BuildDependency),
+   attr("concrete_build_dependency", ParentNode, BuildDependency, BuildDependencyHash),
+   not hash_attr(BuildDependencyHash, "variant_value", BuildDependency, Variant, Value).
+
+error(100, "The variant {1} in package {0} specified as := has the extra value {2}", BuildDependency, Variant, Value)
+:- attr("direct_dependency", ParentNode, node_requirement("concrete_variant_set", BuildDependency, Variant, _, Origin)),
+   concrete_build_requirement(ParentNode, BuildDependency),
+   attr("concrete_build_dependency", ParentNode, BuildDependency, BuildDependencyHash),
+   hash_attr(BuildDependencyHash, "variant_value", BuildDependency, Variant, Value),
+   not attr("direct_dependency", ParentNode, node_requirement("concrete_variant_set", BuildDependency, Variant, Value, Origin)).
+
+error(100, "Cannot satisfy the request on {0} to have {1}={2}", BuildDependency, FlagType, Flag)
+:- attr("direct_dependency", ParentNode, node_requirement("node_flag_set", BuildDependency, node_flag(FlagType, Flag, _, _))),
+   concrete_build_requirement(ParentNode, BuildDependency),
+   attr("concrete_build_dependency", ParentNode, BuildDependency, BuildDependencyHash),
+   not hash_imposes_node_flag(BuildDependencyHash, BuildDependency, FlagType, Flag).
+
 error(100, "Cannot satisfy the request on {0} to have the target set to {1}", BuildDependency, Target)
 :- attr("direct_dependency", ParentNode, node_requirement("node_target_set", BuildDependency, Target)),
    concrete_build_requirement(ParentNode, BuildDependency),
@@ -847,45 +897,7 @@ build_requirement(ParentNode, ProviderNode)  :-
   not attr("depends_on", ParentNode, ProviderNode, "run"),
   attr("depends_on", ParentNode, ProviderNode, "build").
 
-% From cli we can have literal expressions like:
-%
-% root %gcc@12.0 ^dep %gcc@11.2
-%
-% Adding a "direct_dependency" is a way to discriminate between the incompatible
-% version constraints on "gcc" in the "imposed_constraint".
-attr("node_version_satisfies", node(X, BuildDependency), Constraint) :-
-  attr("direct_dependency", ParentNode, node_requirement("node_version_satisfies", BuildDependency, Constraint)),
-  build_requirement(ParentNode, node(X, BuildDependency)).
-
-% Account for properties on the build requirements
-%
-% root %gcc@12.0 <properties for gcc> ^dep
-%
-attr("variant_set", node(X, BuildDependency), Variant, Value) :-
-  attr("direct_dependency", ParentNode, node_requirement("variant_set", BuildDependency, Variant, Value)),
-  build_requirement(ParentNode, node(X, BuildDependency)).
-
 attr("depends_on",  node(X, Parent), node(Y, BuildDependency), "build") :- build_requirement(node(X, Parent), node(Y, BuildDependency)).
-
-attr("node_target_set", node(X, BuildDependency), Target) :-
-  attr("direct_dependency", ParentNode, node_requirement("node_target_set", BuildDependency, Target)),
-  build_requirement(ParentNode, node(X, BuildDependency)).
-
-attr("node_os_set", node(X, BuildDependency), NodeOS) :-
-  attr("direct_dependency", ParentNode, node_requirement("node_os_set", BuildDependency, NodeOS)),
-  build_requirement(ParentNode, node(X, BuildDependency)).
-
-attr("node_platform_set", node(X, BuildDependency), NodePlatform) :-
-  attr("direct_dependency", ParentNode, node_requirement("node_platform_set", BuildDependency, NodePlatform)),
-  build_requirement(ParentNode, node(X, BuildDependency)).
-
-attr("node_flag_set", node(X, BuildDependency), NodeFlag) :-
-  attr("direct_dependency", ParentNode, node_requirement("node_flag_set", BuildDependency, NodeFlag)),
-  build_requirement(ParentNode, node(X, BuildDependency)).
-
-attr("hash", node(X, BuildDependency), BuildHash) :-
-  attr("direct_dependency", ParentNode, node_requirement("hash", BuildDependency, BuildHash)),
-  build_requirement(ParentNode, node(X, BuildDependency)).
 
 % For a spec like `hdf5 %cxx=gcc` we need to ensure that
 % 1. gcc is a provider for cxx
@@ -902,7 +914,7 @@ error(10, "{0} cannot have a dependency on {1}", Package, Virtual)
 % For a spec like `hdf5 %cxx` we need to ensure that the virtual is needed on a direct edge
 error(10, "{0} cannot have a dependency on {1}", Package, Virtual)
   :- attr("direct_dependency", node(ID, Package), node_requirement("virtual_node", Virtual)),
-     not pkg_has_virtual_on_any_edge(node(ID, Package), Virtual).
+     not attr("uses_virtual", node(ID, Package), Virtual).
 
 % Reconstruct virtual dependencies for reused specs
 attr("virtual_on_edge", node(X, A1), node(Y, A2), Virtual)
@@ -916,9 +928,7 @@ virtual_condition_holds(node(Y, A2), Virtual)
      attr("virtual_on_edge", node(X, A1), node(Y, A2), Virtual),
      concrete(node(X, A1)).
 
-% Simplified virtual information for conditionl requirements in
-% conditional dependencies
-% Most specs track virtuals on edges
+% A node uses a virtual on one of its edges, including the build-only edges of reused specs
 attr("uses_virtual", PackageNode, Virtual) :-
   attr("virtual_on_edge", PackageNode, _, Virtual).
 
@@ -1140,9 +1150,11 @@ error(100, "Cannot find valid provider for virtual {0}", Virtual)
   :- attr("virtual_node", node(X, Virtual)),
      not has_provider(node(X, Virtual)).
 
-error(100, "Cannot select a single provider for virtual '{0}'", Virtual)
+multiple_providers(VirtualNode) :- has_provider(VirtualNode), 2 { provider(P, VirtualNode) }.
+
+error(100, "Multiple providers are required for the same '{0}' virtual", Virtual)
   :- attr("virtual_node", node(X, Virtual)),
-     2 { provider(P, node(X, Virtual)) }.
+     multiple_providers(node(X, Virtual)).
 
 % virtual roots imply virtual nodes, and that one provider is a root
 attr("virtual_node", VirtualNode) :- attr("virtual_root", VirtualNode).
@@ -1153,7 +1165,7 @@ attr("root", PackageNode) :- attr("virtual_root", VirtualNode), provider(Package
 
 % The provider is selected among the nodes for which the virtual condition holds
 1 { provider(PackageNode, node(X, Virtual)) :
-    attr("node", PackageNode), virtual_condition_holds(PackageNode, Virtual) } 1
+    attr("node", PackageNode), virtual_condition_holds(PackageNode, Virtual) }
   :- attr("virtual_node", node(X, Virtual)).
 
 % The provider provides the virtual if some provider condition holds.
@@ -1169,14 +1181,15 @@ do_not_impose(EffectID, node(X, Package))
      pkg_fact(Package, condition_effect(ID, EffectID)),
      not is_provider_of_virtual(node(X, Package), Virtual).
 
-% Choose the provider among root specs, if possible
-:- provider(ProviderNode, node(min_dupe_id, Virtual)),
-   virtual_condition_holds(_, PossibleProvider, Virtual),
-   PossibleProvider != ProviderNode,
-   explicitly_requested_root(PossibleProvider),
-   not self_build_requirement(PossibleProvider, ProviderNode),
-   not explicitly_requested_root(ProviderNode),
-   not language(Virtual).
+% Penalize the fact that a root could provide the virtual, but is not the provider
+provider_not_among_roots(ProviderNode, Virtual)
+  :- provider(ProviderNode, node(min_dupe_id, Virtual)),
+     virtual_condition_holds(_, PossibleProvider, Virtual),
+     PossibleProvider != ProviderNode,
+     explicitly_requested_root(PossibleProvider),
+     not self_build_requirement(PossibleProvider, ProviderNode),
+     not explicitly_requested_root(ProviderNode),
+     not language(Virtual).
 
 % A package cannot be the actual provider for a virtual if it does not
 % fulfill the conditions to provide that virtual
@@ -1574,7 +1587,8 @@ error(100, "No valid value for variant '{1}' of package '{0}'", Package, Variant
 % if a variant is set to anything, it is considered 'set'.
 attr("variant_set", PackageNode, Variant) :- attr("variant_set", PackageNode, Variant, _).
 
-% Setting a concrete variant implies setting a variant
+% Setting a concrete variant implies setting a variant. The origin is the set of values requested,
+% so that foo:=a,b in one place and foo:=c in another do not allow foo:=a,b,c
 concrete_variant_value(PackageNode, Variant, Value, Origin) :- attr("concrete_variant_set", PackageNode, Variant, Value, Origin).
 
 attr("variant_set", PackageNode, Variant, Value) :- attr("concrete_variant_set", PackageNode, Variant, Value, _).
@@ -1597,6 +1611,13 @@ error(10, "'Spec({1}={2})' is not a valid value for '{0}' variant '{1}'", Packag
  :- attr("variant_value", node(ID, Package), Variant, Value),
     not variant_possible_value(node(ID, Package), Variant, Value),
     build(node(ID, Package)).
+
+% Taking a conditional value imposes the condition attached to it.
+% The condition should not be imposed on concrete packages.
+do_not_impose(EffectID, node(ID, Package))
+  :- pkg_fact(Package, conditional_value_condition(ConditionID)),
+     pkg_fact(Package, condition_effect(ConditionID, EffectID)),
+     concrete(node(ID, Package)).
 
 % Some multi valued variants accept multiple values from disjoint sets. Ensure that we
 % respect that constraint and we don't pick values from more than one set at once
@@ -1796,23 +1817,37 @@ error(100, "{0} and {1} cannot both propagate compiler flags '{2}' to {3}", Sour
 % Compiler constraints
 %----
 
-% If a node is built, impose constraints on the compiler coming from dependents
-attr("node_version_satisfies", node(Y, Compiler), VersionRange) :-
-   propagate(node(X, Package), node_version_satisfies(Compiler, VersionRange)),
+% If a node is built, its compiler must satisfy the version bounds propagated by its dependents.
+% The weight is lower than that of other version errors, so that the bound is reported as the
+% cause when breaking it makes the problem satisfiable.
+error(10, "a package that links or runs {0} requires it to be compiled with {1}@{2}", Package, Compiler, VersionRange) :-
+   propagate(node(X, Package), node_version_satisfies(Compiler, VersionRange), _),
    attr("depends_on", node(X, Package), node(Y, Compiler), "build"),
+   not version_constraint_satisfied(node(Y, Compiler), VersionRange),
    not runtime(Package).
 
-attr("node_version_satisfies", node(X, Runtime), VersionRange) :-
-   attr("node", node(X, Runtime)),
+% A concrete node constrains only the runtimes in its own unification set
+runtime_bound_in_set(SetID, Runtime, VersionRange) :-
    attr("compatible_runtime", PackageNode, Runtime, VersionRange),
-   concrete(PackageNode).
+   concrete(PackageNode),
+   unification_set(SetID, PackageNode).
 
-% If a compiler package is depended on with type link, it's used as a library
-compiler_used_as_a_library(node(X, Child), Hash) :-
+attr("node_version_satisfies", node(X, Runtime), VersionRange) :-
+   runtime_bound_in_set(SetID, Runtime, VersionRange),
+   unification_set(SetID, node(X, Runtime)).
+
+% If a compiler package is depended on with type link, it imposes its link dependencies
+compiler_imposes_link_deps(Child, Hash) :-
   concrete(node(X, Child)),
   attr("hash", node(X, Child), Hash),
   compiler_package(Child), % Used to restrict grounding for this rule
   attr("depends_on", _, node(X, Child), "link").
+
+% If a compiler package is a root, it imposes its link dependencies
+compiler_imposes_link_deps(Child, Hash) :-
+  attr("root", node(X, Child)),
+  attr("hash", node(X, Child), Hash),
+  compiler_package(Child).
 
 % If a compiler is used for C on a package, it must provide C++ too, if need be, and vice-versa
 :-  attr("virtual_on_edge", PackageNode, CompilerNode1, "c"),
@@ -1902,6 +1937,15 @@ will_build_packages() :- build(X).
 1 { attr("node_platform", PackageNode, Platform) : allowed_platform(Platform) } 1
   :- attr("node", PackageNode).
 
+error(100, "'{0} platform={1}' is not compatible with this machine (platform={2})", Package, Platform, Allowed)
+  :- attr("node_platform", node(X, Package), Platform),
+     not allowed_platform(Platform),
+     allowed_platform(Allowed).
+
+% The error above explains the situation; the generic multiple-values error would only add noise.
+multiple_values_explained(node(X, Package), "node_platform")
+  :- attr("node_platform", node(X, Package), Platform), not allowed_platform(Platform).
+
 % setting platform on a node is a hard constraint
 attr("node_platform", PackageNode, Platform)
  :- attr("node", PackageNode), attr("node_platform_set", PackageNode, Platform).
@@ -1942,11 +1986,13 @@ attr("node_os", PackageNode, OS) :- attr("node_os_set", PackageNode, OS), attr("
 % Each node has only one target chosen among the known targets
 1 { attr("node_target", PackageNode, Target) : target(Target) } 1 :- attr("node", PackageNode).
 
-% If a node must satisfy a target constraint, enforce it
+% If a node must satisfy a target constraint, enforce it. A target unknown to this machine is
+% reported by a dedicated error below, so don't repeat the mismatch for it here.
 error(10, "'{0} target={1}' cannot satisfy constraint 'target={2}'", Package, Target, Constraint)
   :- attr("node_target", node(X, Package), Target),
      attr("node_target_satisfies", node(X, Package), Constraint),
-     not target_satisfies(Constraint, Target).
+     not target_satisfies(Constraint, Target),
+     not multiple_values_explained(node(X, Package), "node_target").
 
 % If a node has a target and the target satisfies a constraint, then the target
 % associated with the node satisfies the same constraint
@@ -2020,6 +2066,10 @@ error(100, "'{0} target={1}' is not compatible with this machine", Package, Targ
      attr("node_target", node(X, Package), Target),
      not target(Target).
 
+% The error above explains the situation; the generic multiple-values error would only add noise.
+multiple_values_explained(node(X, Package), "node_target")
+  :- attr("node_target", node(X, Package), Target), not target(Target).
+
 %-----------------------------------------------------------------------------
 % Compiler flags
 %-----------------------------------------------------------------------------
@@ -2052,8 +2102,17 @@ error(100, "Cannot set multiple {0} values for {1} from cli", FlagType, Package)
   attr("node", node(ID, PackageName)).
 % you can't choose an installed hash for a dev spec
 :- attr("hash", PackageNode, Hash), attr("variant_value", PackageNode, "dev_path", _).
-% You can't install a hash, if it is not installed
-:- attr("hash", node(ID, Package), Hash), not installed_hash(Package, Hash).
+% You can't install a hash, if it is not installed, or imposable by a spec being reused
+:- attr("hash", node(ID, Package), Hash),
+   not installed_hash(Package, Hash),
+   not imposable_hash(Package, Hash).
+
+% Hashes the solver knows about only because they belong to the DAG of a spec that can be
+% reused. Since they are not in the choice rule above, they cannot be selected by an arbitrary
+% node, but the spec owning them can still impose them. This is what keeps the dependencies of
+% a compiler available when "concretizer:reuse" excludes them: compilers installed by Spack are
+% always reusable, their dependencies are not reusable on their own.
+#defined imposable_hash/2.
 
 % hash_attrs are versions, but can_splice_attr are usually node_version_satisfies
 hash_attr(Hash, "node_version_satisfies", PackageName, Constraint) :-
@@ -2078,14 +2137,14 @@ imposed_constraint(Hash, Attr, PackageName, A1, A2) :-
 imposed_constraint(Hash, Attr, PackageName, A1, A2, A3) :- hash_attr(Hash, Attr, PackageName, A1, A2, A3).
 imposed_constraint(Hash, "hash", PackageName, Hash) :- installed_hash(PackageName, Hash).
 
-% If a compiler is not used as a library, we just enforce "run" dependency, so we
-% can get by with a much smaller search space.
+% If a compiler does not need to impose its link dependencies, we just enforce "run"
+% dependency, so we can get by with a much smaller search space.
 avoid_link_dependency(Hash, DepName) :-
   hash_attr(Hash, "depends_on", PackageName, DepName, "link"),
   not hash_attr(Hash, "depends_on", PackageName, DepName, "run"),
   hash_attr(Hash, "hash", DepName, DepHash),
   compiler_package(PackageName),
-  not compiler_used_as_lib(PackageName, Hash).
+  not compiler_imposes_link_deps(PackageName, Hash).
 
 % When a compiler is not used as a library, its transitive run-type dependencies are unified in the
 % build environment (they appear in PATH etc.), but their pure link-type dependencies are NOT. This
@@ -2096,7 +2155,7 @@ avoid_link_dependency(Hash, DepName) :-
 % Base case: direct run dep of a non-library compiler
 compiler_non_lib_run_dep(DepHash, DepName) :-
   compiler_package(CompilerName),
-  not compiler_used_as_lib(CompilerName, CompilerHash),
+  not compiler_imposes_link_deps(CompilerName, CompilerHash),
   hash_attr(CompilerHash, "depends_on", CompilerName, DepName, "run"),
   hash_attr(CompilerHash, "hash", DepName, DepHash).
 
@@ -2151,8 +2210,14 @@ impose(Hash, PackageNode) :- attr("hash", PackageNode, Hash), attr("node", Packa
 % If there is not a hash for a package, we build it.
 build(PackageNode) :- attr("node", PackageNode), not concrete(PackageNode).
 
-% Minimizing builds is tricky. We want a minimizing criterion
+% This statement, which is a hidden feature of clingo, let us avoid cycles in the DAG
+#edge (A, B) : depends_on(A, B).
 
+%-----------------------------------------------------------------------------------------
+% Optimization
+%-----------------------------------------------------------------------------------------
+%
+% Minimizing builds is tricky. We want a minimizing criterion
 % because we want to reuse what is available, but
 % we also want things that are built to stick to *default preferences* from
 % the package and from the user. We therefore treat built specs differently and apply
@@ -2162,163 +2227,270 @@ build(PackageNode) :- attr("node", PackageNode), not concrete(PackageNode).
 % criteria for built specs -- so that they take precedence over the otherwise
 % topmost-priority criterion to reuse what is installed.
 %
-
-% The priority ranges are:
-%   1000+       Optimizations for concretization errors
-%   300 - 1000  Highest priority optimizations for valid solutions
-%   200 - 299   Shifted priorities for build nodes; correspond to priorities 0 - 99.
-%   100 - 199   Unshifted priorities. Currently only includes minimizing #builds and minimizing dupes.
-%   0   -  99   Priorities for non-built nodes.
-
-treat_node_as_concrete(node(X, Package)) :- attr("node", node(X, Package)), runtime(Package).
-
-build_priority(PackageNode, 200) :- build(PackageNode), attr("node", PackageNode), not treat_node_as_concrete(PackageNode).
-build_priority(PackageNode, 0)   :- build(PackageNode), attr("node", PackageNode), treat_node_as_concrete(PackageNode).
-build_priority(PackageNode, 0)   :- concrete(PackageNode), attr("node", PackageNode).
-
-% This statement, which is a hidden feature of clingo, let us avoid cycles in the DAG
-#edge (A, B) : depends_on(A, B).
-
-%-----------------------------------------------------------------
-% Optimization to avoid errors
-%-----------------------------------------------------------------
-% Some errors are handled as rules instead of constraints because
-% it allows us to explain why something failed.
-#minimize{ 0@1000: #true}.
-
-#minimize{ Weight@1000,Msg: error(Weight, Msg) }.
-#minimize{ Weight@1000,Msg,Arg1: error(Weight, Msg, Arg1) }.
-#minimize{ Weight@1000,Msg,Arg1,Arg2: error(Weight, Msg, Arg1, Arg2) }.
-#minimize{ Weight@1000,Msg,Arg1,Arg2,Arg3: error(Weight, Msg, Arg1, Arg2, Arg3) }.
-#minimize{ Weight@1000,Msg,Arg1,Arg2,Arg3,Arg4: error(Weight, Msg, Arg1, Arg2, Arg3, Arg4) }.
-
 %-----------------------------------------------------------------------------
 % How to optimize the spec (high to low priority)
 %-----------------------------------------------------------------------------
-% Each criterion below has:
-%   1. an opt_criterion(ID, Name) fact that describes the criterion, and
-%   2. a `#minimize{ 0@2 : #true }.` statement that ensures the criterion
-%      is displayed (clingo doesn't display sums over empty sets by default)
+%
+% +-----+-----------------------------------------------------------------+
+% |prio |     high <---                                    ---> low       |
+% |-----|-------+------+-----------------+-------+-----------------+------|
+% |loc  | error | high |      built      | hinge |    concrete     | low  |
+% |-----|-------|------|-----------------|-------|-----------------|------|
+% |type | n/a   | n/a  |  fixed & level  | n/a   |  fixed & level  | n/a  |
+% |-----|-------|------|------+------+---|-------|------+------+---|------|
+% |level| n/a   | n/a  |  L0  |  L1  |...| n/a   |  L0  |  L1  |...| n/a  |
+% |-----|-------|------|------|------|---|-------|------|------|---|------|
+% |index| 1000  |0|1|..|0|1|..|0|1|..|...|0|1|...|0|1|..|0|1|..|...|0|1|..|
+% +-----+-------+------+------+------+---+-------+------+------+---+------+
+%
+% Locations:
+%   "error"     Highest priority (used for errors)
+%   "high"      Higher priority than built and concrete criteria
+%   "built"     Priority for built specs
+%   "hinge"     Priority between built and concrete specs
+%   "concrete"  Priority for concrete specs
+%   "low"       Priority below concrete specs
+%
+% Types:
+%   "fixed"     Criteria dependent on built/concrete. Independent of level
+%   "level"     Criteria dependent on built/concrete and level
+%
+%   Types are relevant only for built and concrete locations. "fixed" and
+%   "level" share the same index "namespace" per level. "fixed" criteria are
+%   only active level specified by `opt_criterion`.
+%
+% Note that level(PackageNode, Level)  is a computed value from the DAG and
+% is only used for "level" criteria.
+%
+% !! LEVEL IS NOT IMPLEMENTED AT THE MOMENT BUT KEPT HERE AS PLACEHOLDER !!
+
+% Constants for calculating optimization criterion priority
+%   level_opt is level & fixed per level
+%   indep_opt is per high/hinge/low
+#const max_depth = 1.
+#const level_opt = 32.
+#const indep_opt = 16.
+%   location
+#const low_offset   = 0.
+#const concr_offset = low_offset + indep_opt.
+#const hinge_offset = concr_offset + max_depth * level_opt.
+#const built_offset = hinge_offset + indep_opt.
+#const high_offset  = built_offset + max_depth * level_opt.
+#const error_offset = high_offset + indep_opt.
+%   type
+#const fixed_offset = (max_depth - 1) * level_opt.
+
+% Build priority
+
+treat_node_as_concrete(node(X, Package)) :- attr("node", node(X, Package)), runtime(Package).
+
+build_priority(PackageNode, built_offset) :- build(PackageNode), attr("node", PackageNode), not treat_node_as_concrete(PackageNode).
+build_priority(PackageNode, concr_offset) :- build(PackageNode), attr("node", PackageNode), treat_node_as_concrete(PackageNode).
+build_priority(PackageNode, concr_offset) :- concrete(PackageNode), attr("node", PackageNode).
+
+%----------------------------------------------------------------------
+% Errors
+%----------------------------------------------------------------------
+% Some errors are handled as rules instead of constraints because
+% it allows us to explain why something failed.
+#minimize{ 0@error_offset: #true}.
+
+#minimize{ Weight@error_offset,Msg: error(Weight, Msg) }.
+#minimize{ Weight@error_offset,Msg,Arg1: error(Weight, Msg, Arg1) }.
+#minimize{ Weight@error_offset,Msg,Arg1,Arg2: error(Weight, Msg, Arg1, Arg2) }.
+#minimize{ Weight@error_offset,Msg,Arg1,Arg2,Arg3: error(Weight, Msg, Arg1, Arg2, Arg3) }.
+#minimize{ Weight@error_offset,Msg,Arg1,Arg2,Arg3,Arg4: error(Weight, Msg, Arg1, Arg2, Arg3, Arg4) }.
+
+%-----------------------------------------------------------------------------
+% Optimization Criteria
+%-----------------------------------------------------------------------------
+% opt_criterion(Priority, Location, Type, Level (for fixed only), Description)
+
+opt_criterion(0, "high", "", 0, "requirement weight").
+
+opt_criterion(11, "built", "fixed", 0, "version badness (roots)").
+opt_criterion(10, "built", "fixed", 0, "variant penalty (roots)").
+opt_criterion(9, "built", "fixed", 0, "default values of variants not being used (roots)").
+opt_criterion(8, "built", "fixed", 0, "preferred compilers").
+opt_criterion(7, "built", "fixed", 0, "compiler penalty from reuse").
+opt_criterion(6, "built", "fixed", 0, "variant penalty (non-roots)").
+opt_criterion(5, "built", "fixed", 0, "preferred providers (excluded compilers and language runtimes)").
+opt_criterion(4, "built", "fixed", 0, "number of compilers used on the same node").
+opt_criterion(3, "built", "fixed", 0, "non-preferred OS's").
+opt_criterion(2, "built", "fixed", 0, "version badness (non roots)").
+opt_criterion(1, "built", "fixed", 0, "default values of variants not being used (non-roots)").
+opt_criterion(0, "built", "fixed", 0, "preferred providers (language runtimes)").
+
+opt_criterion(2, "hinge", "", 0, "number of packages to build (vs. reuse)").
+opt_criterion(1, "hinge", "", 0, "number of nodes from the same package").
+opt_criterion(0, "hinge", "", 0, "build unification sets").
+
+opt_criterion(11, "concr", "fixed", 0, "version badness (roots)").
+opt_criterion(10, "concr", "fixed", 0, "variant penalty (roots)").
+opt_criterion(9, "concr", "fixed", 0, "default values of variants not being used (roots)").
+opt_criterion(8, "concr", "fixed", 0, "preferred compilers").
+opt_criterion(7, "concr", "fixed", 0, "compiler penalty from reuse").
+opt_criterion(6, "concr", "fixed", 0, "variant penalty (non-roots)").
+opt_criterion(5, "concr", "fixed", 0, "preferred providers (excluded compilers and language runtimes)").
+opt_criterion(4, "concr", "fixed", 0, "number of compilers used on the same node").
+opt_criterion(3, "concr", "fixed", 0, "non-preferred OS's").
+opt_criterion(2, "concr", "fixed", 0, "version badness (non roots)").
+opt_criterion(1, "concr", "fixed", 0, "default values of variants not being used (non-roots)").
+opt_criterion(0, "concr", "fixed", 0, "preferred providers (language runtimes)").
+
+opt_criterion(7, "low", "", 0, "target mismatches (built nodes)").
+opt_criterion(6, "low", "", 0, "non-preferred targets").
+opt_criterion(5, "low", "", 0, "target mismatches (reused nodes)").
+opt_criterion(4, "low", "", 0, "version badness (runtimes)").
+opt_criterion(3, "low", "", 0, "non-preferred targets (runtimes)").
+opt_criterion(2, "low", "", 0, "providers on edges").
+% Before "version badness on edges", whose cost does not depend on how duplicates are numbered
+opt_criterion(1, "low", "", 0, "penalty on symmetric duplicates").
+opt_criterion(0, "low", "", 0, "version badness on edges").
+
+%----------------------------------------------------------------------------
+% Show optimization criteria
+%----------------------------------------------------------------------------
+% These statements ensure that the optimization criteria are displayed
+% they also serve as examples of correct priority calculation - this should
+% be used when writing the actual minimization criteria
+
+% compute criteria priority
+opt_priority(Priority, high_offset, "high", "", Description) :-
+    opt_criterion(N, "high", _, _, Description),
+    Priority = N + high_offset.
+
+opt_priority(Priority, built_offset, "built", "fixed", Description) :-
+    opt_criterion(N, "built", "fixed", Level, Description),
+    Priority = N + built_offset + fixed_offset - (Level*level_opt).
+
+opt_priority(Priority, hinge_offset, "hinge", "", Description) :-
+    opt_criterion(N, "hinge", _, _, Description),
+    Priority = N + hinge_offset.
+
+opt_priority(Priority, concr_offset, "concr", "fixed", Description) :-
+    opt_criterion(N, "concr", "fixed", Level, Description),
+    Priority = N + concr_offset + fixed_offset - (Level*level_opt).
+
+opt_priority(Priority, low_offset, "low", "", Description) :-
+    opt_criterion(N, "low", _, _, Description),
+    Priority = N + low_offset.
+
+% show criteria
+#minimize { 0@Priority: opt_priority(Priority, _, _, _, _) }.
+
+%-----------------------------------------------------------------------------
+% Optimization minimize blocks
+%-----------------------------------------------------------------------------
+% The actual minimize statements for the optimization criteria. Note that in
+% order to use `opt_priority` to bind Priority for the minimize statement, the
+% last field has to match `opt_criterion` exactly,
 
 % A condition group specifies one or more specs that must be satisfied.
 % Specs declared first are preferred, so we assign increasing weights and
 % minimize the weights.
-opt_criterion(310, "requirement weight").
-#minimize{ 0@310: #true }.
 #minimize {
-    Weight@310,PackageNode,Group
-    : requirement_penalty(PackageNode, Group, Weight)
-}.
-#minimize {
-    Weight@310,PackageNode,Language,Group
-    : requirement_penalty(PackageNode, Language, Group, Weight)
+    Weight@Priority, PackageNode,Group
+    : requirement_penalty(PackageNode, Group, Weight),
+      opt_priority(Priority, _, _, _, "requirement weight");
+
+    Weight@Priority, PackageNode,Language,Group
+    : requirement_penalty(PackageNode, Language, Group, Weight),
+      opt_priority(Priority, _, _, _, "requirement weight")
 }.
 
 % Try hard to reuse installed packages (i.e., minimize the number built)
-opt_criterion(120, "number of packages to build (vs. reuse)").
-#minimize { 0@120: #true }.
-#minimize { 1@120,PackageNode : build(PackageNode), not treat_node_as_concrete(PackageNode) }.
+#minimize {
+    1@Priority, PackageNode
+    : build(PackageNode), not treat_node_as_concrete(PackageNode),
+      opt_priority(Priority, _, _, _, "number of packages to build (vs. reuse)")
+}.
 
-opt_criterion(110, "number of nodes from the same package").
-#minimize { 0@110: #true }.
-#minimize { ID@110,Package : attr("node", node(ID, Package)), not is_self_build_req(node(ID, Package)) }.
-#minimize { ID@110,Package : attr("virtual_node", node(ID, Package)) }.
+% Minimize number of nodes from the same package
+#minimize {
+    ID@Priority, Package
+    : attr("node", node(ID, Package)), not is_self_build_req(node(ID, Package)),
+      opt_priority(Priority, _, _, _, "number of nodes from the same package");
+    ID@Priority, Package
+    : attr("virtual_node", node(ID, Package)),
+      opt_priority(Priority, _, _, _, "number of nodes from the same package")
+}.
 #defined optimize_for_reuse/0.
 
 % Minimize the unification set ID used for build dependencies. This reduces the number of optimal
 % solutions that differ only by which node belongs to which unification set.
-opt_criterion(100, "build unification sets").
-#minimize{ 0@100: #true }.
-#minimize{ ID@100,ParentNode : build_set_id(ParentNode, ID) }.
-
-% Minimize the number of deprecated versions being used
-opt_criterion(73, "deprecated versions used").
-#minimize{ 0@273: #true }.
-#minimize{ 0@73: #true }.
 #minimize{
-    1@73+Priority,PackageNode
-    : attr("deprecated", PackageNode, _),
-      not external(PackageNode),
-      build_priority(PackageNode, Priority)
+    ID@Priority, ParentNode
+    : build_set_id(ParentNode, ID),
+      opt_priority(Priority, _, _, _, "build unification sets")
 }.
 
 % Minimize the:
 % 1. Version weight
 % 2. Number of variants with a non default value, if not set
 % for the root package.
-opt_criterion(70, "version badness (roots)").
-#minimize{ 0@270: #true }.
-#minimize{ 0@70: #true }.
 #minimize {
-    Weight@70+Priority,PackageNode
+    Weight@Priority, PackageNode
     : attr("root", PackageNode),
       version_weight(PackageNode, Weight),
-      build_priority(PackageNode, Priority)
-}.
-#minimize {
-    Penalty@70+Priority,PackageNode
-    : attr("root", PackageNode),
-      version_deprecation_penalty(PackageNode, Penalty),
-      build_priority(PackageNode, Priority)
+      build_priority(PackageNode, BuildPriority),
+      opt_priority(Priority, BuildPriority, _, _, "version badness (roots)")
 }.
 
-opt_criterion(65, "variant penalty (roots)").
-#minimize{ 0@265: #true }.
-#minimize{ 0@65: #true }.
 #minimize {
-    Penalty@65+Priority,PackageNode,Variant,Value
+    Penalty@Priority, PackageNode,Variant,Value
     : variant_penalty(PackageNode, Variant, Value, Penalty),
       attr("root", PackageNode),
-      build_priority(PackageNode, Priority)
+      build_priority(PackageNode, BuildPriority),
+      opt_priority(Priority, BuildPriority, _, _, "variant penalty (roots)")
 }.
 
-opt_criterion(55, "default values of variants not being used (roots)").
-#minimize{ 0@255: #true }.
-#minimize{ 0@55: #true }.
 #minimize{
-    1@55+Priority,PackageNode,Variant,Value
+    1@Priority, PackageNode,Variant,Value
     : variant_default_not_used(PackageNode, Variant, Value),
       attr("root", PackageNode),
-      build_priority(PackageNode, Priority)
+      build_priority(PackageNode, BuildPriority),
+      opt_priority(Priority, BuildPriority, _, _, "default values of variants not being used (roots)")
 }.
 
 % Choose the preferred compiler before penalizing variants, to avoid that a variant penalty
 % on e.g. gcc causes clingo to pick another compiler e.g. llvm
-opt_criterion(48, "preferred compilers").
-#minimize{ 0@248: #true }.
-#minimize{ 0@48: #true }.
-#minimize{
-    Weight@48+Priority,ProviderNode,X,Virtual
+#minimize{ 
+    Weight@Priority, ProviderNode,X,Virtual
     : provider_weight(ProviderNode, node(X, Virtual), Weight),
       language(Virtual),
-      build_priority(ProviderNode, Priority)
+      build_priority(ProviderNode, BuildPriority),
+      opt_priority(Priority, BuildPriority, _, _, "preferred compilers")
 }.
 
-opt_criterion(41, "compiler penalty from reuse").
-#minimize{ 0@241: #true }.
-#minimize{ 0@41: #true }.
-#minimize{1@41,Hash : compiler_penalty_from_reuse(Hash)}.
+#minimize{
+    1@Priority, Hash
+    : compiler_penalty_from_reuse(Hash),
+      opt_priority(Priority, concr_offset, _, _, "compiler penalty from reuse")
+}.
 
 % Try to use default variants or variants that have been set
-opt_criterion(40, "variant penalty (non-roots)").
-#minimize{ 0@240: #true }.
-#minimize{ 0@40: #true }.
-#minimize {
-    Penalty@40+Priority,PackageNode,Variant,Value
+#minimize { 
+    Penalty@Priority, PackageNode,Variant,Value
     : variant_penalty(PackageNode, Variant, Value, Penalty),
       not attr("root", PackageNode),
-      build_priority(PackageNode, Priority)
+      build_priority(PackageNode, BuildPriority),
+      opt_priority(Priority, BuildPriority, _, _, "variant penalty (non-roots)")
 }.
 
-% Minimize the weights of all the other providers (mpi, lapack, etc.)
-opt_criterion(38, "preferred providers (excluded compilers and language runtimes)").
-#minimize{ 0@238: #true }.
-#minimize{ 0@38: #true }.
+% Minimize the weights of all the other providers (mpi, lapack, etc.).
+% The penalty for a provider that is not a root, when a root could provide the virtual,
+% must be larger than any provider weight.
 #minimize{
-    Weight@38+Priority,ProviderNode,X,Virtual
+    Weight@Priority, ProviderNode,X,Virtual
     : provider_weight(ProviderNode, node(X, Virtual), Weight),
       not language(Virtual), not language_runtime(Virtual),
-      build_priority(ProviderNode, Priority)
+      build_priority(ProviderNode, BuildPriority),
+      opt_priority(Priority, BuildPriority, _, _, "preferred providers (excluded compilers and language runtimes)");
+    1000@Priority, ProviderNode,Virtual,"not a root"
+    : provider_not_among_roots(ProviderNode, Virtual),
+      build_priority(ProviderNode, BuildPriority),
+      opt_priority(Priority, BuildPriority, _, _, "preferred providers (excluded compilers and language runtimes)")
 }.
 
 % Minimize the number of compilers used on nodes
@@ -2326,138 +2498,137 @@ compiler_penalty(PackageNode, C-1) :-
    C = #count { CompilerNode : node_compiler(PackageNode, CompilerNode) },
    node_compiler(PackageNode, _), C > 0.
 
-opt_criterion(36, "number of compilers used on the same node").
-#minimize{ 0@236: #true }.
-#minimize{ 0@36: #true }.
 #minimize{
-    Penalty@36+Priority,PackageNode
-    : compiler_penalty(PackageNode, Penalty), build_priority(PackageNode, Priority)
+    Penalty@Priority, PackageNode
+    : compiler_penalty(PackageNode, Penalty),
+      build_priority(PackageNode, BuildPriority),
+      opt_priority(Priority, BuildPriority, _, _, "number of compilers used on the same node")
 }.
 
-
-opt_criterion(30, "non-preferred OS's").
-#minimize{ 0@230: #true }.
-#minimize{ 0@30: #true }.
+% Minimize non-preferred OS's
 #minimize{
-    Weight@30+Priority,PackageNode
+    Weight@Priority, PackageNode
     : node_os_weight(PackageNode, Weight),
-      build_priority(PackageNode, Priority)
+      build_priority(PackageNode, BuildPriority),
+      opt_priority(Priority, BuildPriority, _, _, "non-preferred OS's")
 }.
 
 % Choose more recent versions for nodes
-opt_criterion(25, "version badness (non roots)").
-#minimize{ 0@225: #true }.
-#minimize{ 0@25: #true }.
 #minimize{
-    Weight@25+Priority,node(X, Package)
+    Weight@Priority, node(X, Package)
     : version_weight(node(X, Package), Weight),
-      build_priority(node(X, Package), Priority),
       not attr("root", node(X, Package)),
-      not runtime(Package)
+      not runtime(Package),
+      build_priority(node(X, Package), BuildPriority),
+      opt_priority(Priority, BuildPriority, _, _, "version badness (non roots)")
 }.
-#minimize {
-    Penalty@25+Priority,node(X, Package)
-    : version_deprecation_penalty(node(X, Package), Penalty),
-      build_priority(node(X, Package), Priority),
-      not attr("root", node(X, Package)),
-      not runtime(Package)
-}.
-
 
 % Try to use all the default values of variants
-opt_criterion(20, "default values of variants not being used (non-roots)").
-#minimize{ 0@220: #true }.
-#minimize{ 0@20: #true }.
 #minimize{
-    1@20+Priority,PackageNode,Variant,Value
+    1@Priority, PackageNode,Variant,Value
     : variant_default_not_used(PackageNode, Variant, Value),
       not attr("root", PackageNode),
-      build_priority(PackageNode, Priority)
+      build_priority(PackageNode, BuildPriority),
+      opt_priority(Priority, BuildPriority, _, _, "default values of variants not being used (non-roots)")
 }.
 
-% Minimize the number of mismatches for targets in the DAG, try
-% to select the preferred target.
-opt_criterion(10, "target mismatches").
-#minimize{ 0@210: #true }.
-#minimize{ 0@10: #true }.
+% Prefer more optimal providers for language runtimes.
 #minimize{
-    1@10+Priority,PackageNode,node(ID, Dependency)
-    : node_target_mismatch(PackageNode, node(ID, Dependency)),
-      build_priority(node(ID, Dependency), Priority),
-      not runtime(Dependency)
-}.
-
-opt_criterion(7, "non-preferred targets").
-#minimize{ 0@207: #true }.
-#minimize{ 0@7: #true }.
-#minimize{
-    Weight@7+Priority,node(X, Package)
-    : node_target_weight(node(X, Package), Weight),
-      build_priority(node(X, Package), Priority),
-      not runtime(Package)
-}.
-
-opt_criterion(5, "preferred providers (language runtimes)").
-#minimize{ 0@205: #true }.
-#minimize{ 0@5: #true }.
-#minimize{
-    Weight@5+Priority,ProviderNode,X,Virtual
+    Weight@Priority, ProviderNode,X,Virtual
     : provider_weight(ProviderNode, node(X, Virtual), Weight),
       language_runtime(Virtual),
-      build_priority(ProviderNode, Priority)
+      build_priority(ProviderNode, BuildPriority),
+      opt_priority(Priority, BuildPriority, _, _, "preferred providers (language runtimes)")
+}.
+
+% Build and concrete mismatches are sandwiched between node target penalty so that
+% we can still reuse an old, available target and build a more specific software on
+% top of it by default
+#minimize{
+    1@Priority, PackageNode,node(ID, Dependency)
+    : node_target_mismatch(PackageNode, node(ID, Dependency)),
+      not runtime(Dependency),
+      build_priority(node(ID, Dependency), built_offset),
+      opt_priority(Priority, _, _, _, "target mismatches (built nodes)")
+}.
+
+#minimize{
+    Weight@Priority, node(X, Package)
+    : node_target_weight(node(X, Package), Weight),
+      not runtime(Package),
+      opt_priority(Priority, _, _, _, "non-preferred targets")
+}.
+
+#minimize{
+    1@Priority, PackageNode,node(ID, Dependency)
+    : node_target_mismatch(PackageNode, node(ID, Dependency)),
+      not runtime(Dependency),
+      build_priority(node(ID, Dependency), concr_offset),
+      opt_priority(Priority, _, _, _, "target mismatches (reused nodes)")
 }.
 
 % Choose more recent versions for runtimes
-opt_criterion(4, "version badness (runtimes)").
-#minimize{ 0@204: #true }.
-#minimize{ 0@4: #true }.
 #minimize{
-    Weight@4,node(X, Package)
+    Weight@Priority, node(X, Package)
     : version_weight(node(X, Package), Weight),
-      runtime(Package)
+      runtime(Package),
+      opt_priority(Priority, _, _, _, "version badness (runtimes)")
 }.
 
 % Choose best target for runtimes
-opt_criterion(3, "non-preferred targets (runtimes)").
-#minimize{ 0@203: #true }.
-#minimize{ 0@3: #true }.
 #minimize{
-    Weight@3,node(X, Package)
+    Weight@Priority, node(X, Package)
     : node_target_weight(node(X, Package), Weight),
-      runtime(Package)
+      runtime(Package),
+      opt_priority(Priority, _, _, _, "non-preferred targets (runtimes)")
 }.
 
 % Try to use the most optimal providers as much as possible
-opt_criterion(2, "providers on edges").
-#minimize{ 0@202: #true }.
-#minimize{ 0@2: #true }.
 #minimize{
-    Weight@2,ParentNode,ProviderNode,node(X, Virtual)
+    Weight@Priority, ParentNode,ProviderNode,node(X, Virtual)
     : provider_weight(ProviderNode, node(X, Virtual), Weight),
       max_dupes(Virtual, MaxDupes), MaxDupes > 1,
       not attr("root", ProviderNode),
       language(Virtual),
-      depends_on(ParentNode, ProviderNode)
+      depends_on(ParentNode, ProviderNode),
+      opt_priority(Priority, _, _, _, "providers on edges")
 }.
 
-% Try to use latest versions of nodes as much as possible
-opt_criterion(1, "version badness on edges").
-#minimize{ 0@201: #true }.
-#minimize{ 0@1: #true }.
+% weight_shifted(Weight, Shifted, I) holds for Shifted = Weight / 2**I, with integer division
+weight_shifted(Weight, Weight, 0) :- pkg_fact(_, version_declared(_, Weight)).
+weight_shifted(Weight, Shifted / 2, I + 1) :- weight_shifted(Weight, Shifted, I), Shifted > 1.
+
+% weight_bit(Weight, I) holds if bit I of Weight is set
+weight_bit(Weight, I) :- weight_shifted(Weight, Shifted, I), Shifted \ 2 = 1.
+
+version_weight_bit(node(X, Package), I)
+  :- version_weight(node(X, Package), Weight),
+     multiple_unification_sets(Package),
+     weight_bit(Weight, I).
+
+% Try to use latest versions of nodes as much as possible.
+%
+% A node has a single version weight, so summing 2**I over its bits gives
+% the same cost as summing the weight. The weights are encoded as bits to
+% reduce the size of the grounded program.
+%
+% For a node with V possible versions and P possible parents:
+% - Minimizing the weight grounds V * P elements.
+% - Minimizing the bits grounds about log2(V) * P elements
+% because all the versions with bit I set map to the same version_weight_bit/2 atom.
 #minimize{
-    Weight@1,ParentNode,node(X, Package)
-    : version_weight(node(X, Package), Weight),
-      multiple_unification_sets(Package),
+    2 ** I@Priority, ParentNode,node(X, Package),I
+    : version_weight_bit(node(X, Package), I),
       not attr("root", node(X, Package)),
-      depends_on(ParentNode, node(X, Package))
+      depends_on(ParentNode, node(X, Package)),
+      opt_priority(Priority, _, _, _, "version badness on edges")
 }.
 
 % Reduce symmetry on duplicates
-opt_criterion(0, "penalty on symmetric duplicates").
-#minimize{ 0@200: #true }.
-#minimize{ 0@0: #true }.
 #minimize{
-    Weight@1,PackageNode,Reason : duplicate_penalty(PackageNode, Weight, Reason)
+    Weight@Priority, PackageNode,Reason
+    : duplicate_penalty(PackageNode, Weight, Reason),
+      opt_priority(Priority, _, _, _, "penalty on symmetric duplicates")
 }.
 
 

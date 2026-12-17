@@ -14,11 +14,11 @@ import spack.vendor.ruamel.yaml
 import spack
 import spack.binary_distribution
 import spack.config
-import spack.llnl.util.tty as tty
 import spack.mirrors.mirror
 import spack.schema
 import spack.spec
 import spack.util.spack_yaml as syaml
+from spack.util import tty
 
 from .common import (
     SPACK_RESERVED_TAGS,
@@ -387,7 +387,11 @@ def generate_gitlab_yaml(pipeline: PipelineDag, spack_ci: SpackCIConfig, options
             stage_names.append("stage-wait")
             wait_job = spack_ci_ir["jobs"]["noop"]["attributes"]
             wait_job["stage"] = "stage-wait"
+
+            # If this job fails ignore the status and carry on
             wait_job["retry"] = 0
+            wait_job["allow_failure"] = True
+
             wait_job["when"] = "always"
             wait_job["script"] = ["echo 'Open the pod bay doors HAL'"]
             wait_job["dependencies"] = []

@@ -15,9 +15,12 @@ import pathlib
 import tempfile
 from typing import List, Tuple
 
+import spack.concretize
+import spack.error
 import spack.sandbox
+import spack.spec
 import spack.store
-from spack.new_installer import _enable_sandbox
+from spack.installer.build import _enable_sandbox
 
 
 class SpyLandlockSandbox(spack.sandbox.LandlockSandbox):
@@ -120,6 +123,8 @@ def test_landlock_sandbox_network_args():
 
 
 class MockSandbox(spack.sandbox.Sandbox):
+    supports_network_blocking = True
+
     def __init__(self):
         self.read_calls: List[Tuple[pathlib.Path, pathlib.Path]] = []
         self.write_calls: List[Tuple[pathlib.Path, pathlib.Path]] = []
@@ -136,16 +141,13 @@ class MockSandbox(spack.sandbox.Sandbox):
 
 
 def test_enable_sandbox_paths(
-    default_mock_concretization,
-    monkeypatch,
-    temporary_store: spack.store.Store,
-    tmp_path: pathlib.Path,
+    config, mock_packages, monkeypatch, temporary_store: spack.store.Store, tmp_path: pathlib.Path
 ):
-    """Test that _enable_sandbox in new_installer calls allow_read/allow_write correctly."""
+    """Test that _enable_sandbox in the installer calls allow_read/allow_write correctly."""
     mock_sandbox = MockSandbox()
     monkeypatch.setattr(spack.sandbox, "get_sandbox", lambda: mock_sandbox)
 
-    spec = default_mock_concretization("dependent-install")
+    spec = spack.concretize.concretize_one("dependent-install")
 
     # Create prefix directories so resolved.exists() passes
     pathlib.Path(spec.prefix).mkdir(parents=True, exist_ok=True)
@@ -195,6 +197,32 @@ def test_enable_sandbox_paths(
     assert pathlib.Path(tempfile.gettempdir()).resolve() in allow_write_resolved
 
     assert mock_sandbox.apply_calls == [False]
+
+
+def test_enable_sandbox_unsupported(monkeypatch, capfd):
+    """Test that only enable: true fails when the kernel does not support the sandbox, and that
+    enable: auto reports building without it."""
+
+    def unsupported():
+        raise spack.sandbox.SandboxError("unsupported")
+
+    monkeypatch.setattr(spack.sandbox, "get_sandbox", unsupported)
+    _enable_sandbox({"enable": "auto"}, spack.spec.Spec(), "")
+    assert "Building without sandbox: unsupported" in capfd.readouterr().out
+    with pytest.raises(spack.error.InstallError, match="unsupported"):
+        _enable_sandbox({"enable": True}, spack.spec.Spec(), "")
+
+
+@pytest.mark.parametrize("supported", [True, False])
+def test_enable_sandbox_auto_network(supported, config, mock_packages, monkeypatch, capfd):
+    """Test that enable: auto blocks network access only when the sandbox supports it."""
+    mock_sandbox = MockSandbox()
+    mock_sandbox.supports_network_blocking = supported
+    monkeypatch.setattr(spack.sandbox, "get_sandbox", lambda: mock_sandbox)
+    spec = spack.concretize.concretize_one("trivial-install-test-package")
+    _enable_sandbox({"enable": "auto", "allow_network": False}, spec, "")
+    assert mock_sandbox.apply_calls == [supported]
+    assert ("Building without network sandbox" in capfd.readouterr().out) is not supported
 
 
 def test_sandbox_network_blocking_requires_abi_v4():

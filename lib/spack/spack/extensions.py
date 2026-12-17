@@ -118,7 +118,7 @@ def load_extension(name: str) -> str:
     commands = glob.glob(
         os.path.join(extension_root, extension_name(extension_root), "cmd", "*.py")
     )
-    commands = [os.path.basename(x).rstrip(".py") for x in commands]
+    commands = [os.path.splitext(os.path.basename(x))[0] for x in commands]
     for command in commands:
         load_command_extension(command, extension_root)
     return extension_root
@@ -126,7 +126,7 @@ def load_extension(name: str) -> str:
 
 def get_extension_paths():
     """Return the list of canonicalized extension paths from config:extensions."""
-    extension_paths = spack.config.get("config:extensions") or []
+    extension_paths = spack.config.CONFIG.get("config:extensions") or []
     extension_paths.extend(extension_paths_from_entry_points())
     paths = [spack.config.canonicalize_path(p) for p in extension_paths]
     return paths

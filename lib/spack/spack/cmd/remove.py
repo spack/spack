@@ -5,8 +5,8 @@
 import argparse
 
 import spack.cmd
-import spack.llnl.util.tty as tty
 from spack.cmd.common import arguments
+from spack.util import tty
 
 description = "remove specs from an environment"
 section = "environments"
@@ -38,9 +38,10 @@ def remove(parser, args):
             env.clear()
         else:
             for spec in spack.cmd.parse_specs(args.specs):
-                was_removed = env.remove(spec, args.list_name, force=args.force)
-                if was_removed:
-                    tty.msg(f"{spec} has been removed from {env.manifest}")
+                removed_specs = env.remove(spec, args.list_name, force=args.force)
+                if removed_specs:
+                    for removed in removed_specs:
+                        tty.msg(f"{removed} has been removed from {env.manifest}")
                 else:
-                    tty.msg(f"{spec} not found in {env.manifest}")
+                    tty.msg(f"No manifest entries were removed from {env.manifest}")
         env.write()

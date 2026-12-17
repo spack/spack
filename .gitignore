@@ -8,11 +8,17 @@
 /opt
 /share/spack/modules
 /share/spack/lmod
+.spack-env/
 # Debug logs
 spack-db.*
 *.in.log
 *.out.log
 CLAUDE.md
+# Auto-migration markers
+.migration-done
+.migration-lock
+# Data written inside spack after `spack isolate --self`
+/isolate/
 
 # Configuration: Ignore everything in /etc/spack,
 # except defaults and site scopes that ship with spack

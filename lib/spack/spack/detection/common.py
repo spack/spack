@@ -13,28 +13,22 @@ The module also contains other functions that might be useful across different
 detection mechanisms.
 """
 
-import glob
-import itertools
 import os
 import pathlib
-import re
 import sys
 from typing import Dict, List, Optional, Set, Tuple, Union
 
 import spack.config
 import spack.error
-import spack.operating_systems.windows_os as winOs
 import spack.schema
 import spack.spec
-import spack.util.environment
 import spack.util.spack_yaml
-import spack.util.windows_registry
-from spack.llnl.util import tty
+from spack.util import tty
 
 
-def _externals_in_packages_yaml() -> Set[spack.spec.Spec]:
+def _externals_in_packages_yaml(config: spack.config.Configuration) -> Set[spack.spec.Spec]:
     """Returns all the specs mentioned as externals in packages.yaml"""
-    packages_yaml = spack.config.get("packages")
+    packages_yaml = config.get("packages")
     already_defined_specs = set()
     for pkg_name, package_configuration in packages_yaml.items():
         for item in package_configuration.get("externals", []):
@@ -42,7 +36,7 @@ def _externals_in_packages_yaml() -> Set[spack.spec.Spec]:
     return already_defined_specs
 
 
-ExternalEntryType = Union[str, Dict[str, str]]
+ExternalEntryType = Union[str, List[str], Dict[str, str]]
 
 
 def _pkg_config_dict(
@@ -130,11 +124,6 @@ def path_to_dict(search_paths: List[str]) -> Dict[str, str]:
     return path_to_lib
 
 
-def is_executable(file_path: str) -> bool:
-    """Return True if the path passed as argument is that of an executable"""
-    return os.path.isfile(file_path) and os.access(file_path, os.X_OK)
-
-
 def _convert_to_iterable(single_val_or_multiple):
     x = single_val_or_multiple
     if x is None:
@@ -152,6 +141,15 @@ def _convert_to_iterable(single_val_or_multiple):
         return [x]
 
 
+def prefix_before_last(path: pathlib.PurePath, names: Tuple[str, ...]) -> Optional[str]:
+    """Parent of the innermost component whose lowercased name is in names, or None."""
+    while path.name:
+        if path.name.lower() in names:
+            return str(path.parent) if path.parent.name else ""
+        path = path.parent
+    return None
+
+
 def executable_prefix(executable_dir: str) -> str:
     """Given a directory where an executable is found, guess the prefix
     (i.e. the "root" directory of that installation) and return it.
@@ -164,13 +162,8 @@ def executable_prefix(executable_dir: str) -> str:
     # prefix
     assert os.path.isdir(executable_dir)
 
-    components = executable_dir.split(os.sep)
-    # convert to lower to match Bin, BIN, bin
-    lowered_components = executable_dir.lower().split(os.sep)
-    if "bin" not in lowered_components:
-        return executable_dir
-    idx = lowered_components.index("bin")
-    return os.sep.join(components[:idx])
+    prefix = prefix_before_last(pathlib.PurePath(executable_dir), ("bin",))
+    return executable_dir if prefix is None else prefix
 
 
 def library_prefix(library_dir: str) -> str:
@@ -185,24 +178,15 @@ def library_prefix(library_dir: str) -> str:
     # to get a Spack-compatible prefix
     assert os.path.isdir(library_dir)
 
-    components = library_dir.split(os.sep)
-    # convert to lowercase to match lib, LIB, Lib, etc.
-    lowered_components = library_dir.lower().split(os.sep)
-    if "lib64" in lowered_components:
-        idx = lowered_components.index("lib64")
-        return os.sep.join(components[:idx])
-    elif "lib" in lowered_components:
-        idx = lowered_components.index("lib")
-        return os.sep.join(components[:idx])
-    elif sys.platform == "win32" and "bin" in lowered_components:
-        idx = lowered_components.index("bin")
-        return os.sep.join(components[:idx])
-    else:
-        return library_dir
+    names = ("lib", "lib64", "bin") if sys.platform == "win32" else ("lib", "lib64")
+    prefix = prefix_before_last(pathlib.PurePath(library_dir), names)
+    return library_dir if prefix is None else prefix
 
 
 def update_configuration(
     detected_packages: Dict[str, List["spack.spec.Spec"]],
+    *,
+    config: spack.config.Configuration,
     scope: Optional[str] = None,
     buildable: bool = True,
 ) -> List[spack.spec.Spec]:
@@ -210,10 +194,11 @@ def update_configuration(
 
     Args:
         detected_packages: list of specs to be added
+        config: configuration to be updated
         scope: configuration scope where to add the detected packages
         buildable: whether the detected packages are buildable or not
     """
-    predefined_external_specs = _externals_in_packages_yaml()
+    predefined_external_specs = _externals_in_packages_yaml(config)
     pkg_to_cfg, all_new_specs = {}, []
     for package_name, entries in detected_packages.items():
         new_entries = [s for s in entries if s not in predefined_external_specs]
@@ -227,10 +212,14 @@ def update_configuration(
             pkg_config["buildable"] = False
         pkg_to_cfg[package_name] = pkg_config
 
-    scope = scope or spack.config.default_modify_scope()
-    pkgs_cfg = spack.config.get("packages", scope=scope)
+    # Don't rewrite configuration if there's nothing to add
+    if not pkg_to_cfg:
+        return all_new_specs
+
+    scope = scope or config.default_modify_scope()
+    pkgs_cfg = config.get("packages", scope=scope)
     pkgs_cfg = spack.schema.merge_yaml(pkgs_cfg, pkg_to_cfg)
-    spack.config.set("packages", pkgs_cfg, scope=scope)
+    config.set("packages", pkgs_cfg, scope=scope)
 
     return all_new_specs
 
@@ -238,7 +227,7 @@ def update_configuration(
 def set_virtuals_nonbuildable(virtuals: Set[str], scope: Optional[str] = None) -> List[str]:
     """Update packages:virtual:buildable:False for the provided virtual packages, if the property
     is not set by the user. Returns the list of virtual packages that have been updated."""
-    packages = spack.config.get("packages")
+    packages = spack.config.CONFIG.get("packages")
     new_config = {}
     for virtual in virtuals:
         # If the user has set the buildable prop do not override it
@@ -247,209 +236,10 @@ def set_virtuals_nonbuildable(virtuals: Set[str], scope: Optional[str] = None) -
         new_config[virtual] = {"buildable": False}
 
     # Update the provided scope
-    spack.config.set(
+    spack.config.CONFIG.set(
         "packages",
-        spack.schema.merge_yaml(spack.config.get("packages", scope=scope), new_config),
+        spack.schema.merge_yaml(spack.config.CONFIG.get("packages", scope=scope), new_config),
         scope=scope,
     )
 
     return list(new_config.keys())
-
-
-def _windows_drive() -> str:
-    """Return Windows drive string extracted from the PROGRAMFILES environment variable,
-    which is guaranteed to be defined for all logins.
-    """
-    match = re.match(r"([a-zA-Z]:)", os.environ["PROGRAMFILES"])
-    if match is None:
-        raise RuntimeError("cannot read the PROGRAMFILES environment variable")
-    return match.group(1)
-
-
-class WindowsCompilerExternalPaths:
-    @staticmethod
-    def find_windows_compiler_root_paths() -> List[str]:
-        """Helper for Windows compiler installation root discovery
-
-        At the moment simply returns location of VS install paths from VSWhere
-        But should be extended to include more information as relevant"""
-        return list(winOs.WindowsOs().vs_install_paths)
-
-    @staticmethod
-    def find_windows_compiler_cmake_paths() -> List[str]:
-        """Semi hard-coded search path for cmake bundled with MSVC"""
-        return [
-            os.path.join(
-                path, "Common7", "IDE", "CommonExtensions", "Microsoft", "CMake", "CMake", "bin"
-            )
-            for path in WindowsCompilerExternalPaths.find_windows_compiler_root_paths()
-        ]
-
-    @staticmethod
-    def find_windows_compiler_ninja_paths() -> List[str]:
-        """Semi hard-coded search heuristic for locating ninja bundled with MSVC"""
-        return [
-            os.path.join(path, "Common7", "IDE", "CommonExtensions", "Microsoft", "CMake", "Ninja")
-            for path in WindowsCompilerExternalPaths.find_windows_compiler_root_paths()
-        ]
-
-    @staticmethod
-    def find_windows_compiler_bundled_packages() -> List[str]:
-        """Return all MSVC compiler bundled packages"""
-        return (
-            WindowsCompilerExternalPaths.find_windows_compiler_cmake_paths()
-            + WindowsCompilerExternalPaths.find_windows_compiler_ninja_paths()
-        )
-
-
-class WindowsKitExternalPaths:
-    @staticmethod
-    def find_windows_kit_roots() -> List[str]:
-        """Return Windows kit root, typically %programfiles%\\Windows Kits\\10|11\\"""
-        if sys.platform != "win32":
-            return []
-        program_files = os.environ["PROGRAMFILES(x86)"]
-        kit_base = os.path.join(program_files, "Windows Kits", "**")
-        return glob.glob(kit_base)
-
-    @staticmethod
-    def find_windows_kit_bin_paths(
-        kit_base: Union[Optional[str], Optional[list]] = None,
-    ) -> List[str]:
-        """Returns Windows kit bin directory per version"""
-        kit_base = WindowsKitExternalPaths.find_windows_kit_roots() if not kit_base else kit_base
-        assert kit_base, "Unexpectedly empty value for Windows kit base path"
-        if isinstance(kit_base, str):
-            kit_base = kit_base.split(";")
-        kit_paths = []
-        for kit in kit_base:
-            kit_bin = os.path.join(kit, "bin")
-            kit_paths.extend(glob.glob(os.path.join(kit_bin, "[0-9]*", "*\\")))
-        return kit_paths
-
-    @staticmethod
-    def find_windows_kit_lib_paths(
-        kit_base: Union[Optional[str], Optional[list]] = None,
-    ) -> List[str]:
-        """Returns Windows kit lib directory per version"""
-        kit_base = WindowsKitExternalPaths.find_windows_kit_roots() if not kit_base else kit_base
-        assert kit_base, "Unexpectedly empty value for Windows kit base path"
-        if isinstance(kit_base, str):
-            kit_base = kit_base.split(";")
-        kit_paths = []
-        for kit in kit_base:
-            kit_lib = os.path.join(kit, "Lib")
-            kit_paths.extend(glob.glob(os.path.join(kit_lib, "[0-9]*", "*", "*\\")))
-        return kit_paths
-
-    @staticmethod
-    def find_windows_driver_development_kit_paths() -> List[str]:
-        """Provides a list of all installation paths
-        for the WDK by version and architecture
-        """
-        wdk_content_root = os.getenv("WDKContentRoot")
-        return WindowsKitExternalPaths.find_windows_kit_lib_paths(wdk_content_root)
-
-    @staticmethod
-    def find_windows_kit_reg_installed_roots_paths() -> List[str]:
-        reg = spack.util.windows_registry.WindowsRegistryView(
-            "SOFTWARE\\Microsoft\\Windows Kits\\Installed Roots",
-            root_key=spack.util.windows_registry.HKEY.HKEY_LOCAL_MACHINE,
-        )
-        if not reg:
-            # couldn't find key, return empty list
-            return []
-        kit_root_reg = re.compile(r"KitsRoot[0-9]+")
-        root_paths = []
-        for kit_root in filter(kit_root_reg.match, reg.get_values().keys()):
-            root_paths.extend(
-                WindowsKitExternalPaths.find_windows_kit_lib_paths(reg.get_value(kit_root).value)
-            )
-        return root_paths
-
-    @staticmethod
-    def find_windows_kit_reg_sdk_paths() -> List[str]:
-        sdk_paths = []
-        sdk_regex = re.compile(r"v[0-9]+.[0-9]+")
-        windows_reg = spack.util.windows_registry.WindowsRegistryView(
-            "SOFTWARE\\WOW6432Node\\Microsoft\\Microsoft SDKs\\Windows",
-            root_key=spack.util.windows_registry.HKEY.HKEY_LOCAL_MACHINE,
-        )
-        for key in filter(sdk_regex.match, [x.name for x in windows_reg.get_subkeys()]):
-            reg = windows_reg.get_subkey(key)
-            sdk_paths.extend(
-                WindowsKitExternalPaths.find_windows_kit_lib_paths(
-                    reg.get_value("InstallationFolder").value
-                )
-            )
-        return sdk_paths
-
-
-def find_win32_additional_install_paths() -> List[str]:
-    """Not all programs on Windows live on the PATH
-    Return a list of other potential install locations.
-    """
-    drive_letter = _windows_drive()
-    windows_search_ext = []
-    cuda_re = r"CUDA_PATH[a-zA-Z1-9_]*"
-    # The list below should be expanded with other
-    # common Windows install locations as necessary
-    path_ext_keys = ["I_MPI_ONEAPI_ROOT", "MSMPI_BIN", "MLAB_ROOT", "NUGET_PACKAGES"]
-    user = os.environ["USERPROFILE"]
-    add_path = lambda key: re.search(cuda_re, key) or key in path_ext_keys
-    windows_search_ext.extend([os.environ[key] for key in os.environ.keys() if add_path(key)])
-    # note windows paths are fine here as this method should only ever be invoked
-    # to interact with Windows
-    # Add search path for default Chocolatey (https://github.com/chocolatey/choco)
-    # install directory
-    windows_search_ext.append("%s\\ProgramData\\chocolatey\\bin" % drive_letter)
-    # Add search path for NuGet package manager default install location
-    windows_search_ext.append(os.path.join(user, ".nuget", "packages"))
-    windows_search_ext.extend(
-        spack.config.get("config:additional_external_search_paths", default=[])
-    )
-    windows_search_ext.extend(spack.util.environment.get_path("PATH"))
-    return windows_search_ext
-
-
-def compute_windows_program_path_for_package(pkg: "spack.package_base.PackageBase") -> List[str]:
-    """Given a package, attempts to compute its Windows program files location,
-    and returns the list of best guesses.
-
-    Args:
-        pkg: package for which Program Files location is to be computed
-    """
-    if sys.platform != "win32":
-        return []
-    # note windows paths are fine here as this method should only ever be invoked
-    # to interact with Windows
-    program_files = "{}\\Program Files{}\\{}"
-    drive_letter = _windows_drive()
-
-    return [
-        program_files.format(drive_letter, arch, name)
-        for arch, name in itertools.product(("", " (x86)"), (pkg.name, pkg.name.capitalize()))
-    ]
-
-
-def compute_windows_user_path_for_package(pkg: "spack.package_base.PackageBase") -> List[str]:
-    """Given a package attempt to compute its user scoped
-    install location, return list of potential locations based
-    on common heuristics. For more info on Windows user specific
-    installs see:
-    https://learn.microsoft.com/en-us/dotnet/api/system.environment.specialfolder?view=netframework-4.8
-    """
-    if sys.platform != "win32":
-        return []
-
-    # Current user directory
-    user = os.environ["USERPROFILE"]
-    app_data = "AppData"
-    app_data_locations = ["Local", "Roaming"]
-    user_appdata_install_stubs = [os.path.join(app_data, x) for x in app_data_locations]
-    return [
-        os.path.join(user, app_data, name)
-        for app_data, name in list(
-            itertools.product(user_appdata_install_stubs, (pkg.name, pkg.name.capitalize()))
-        )
-    ] + [os.path.join(user, name) for name in (pkg.name, pkg.name.capitalize())]

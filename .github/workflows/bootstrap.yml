@@ -12,6 +12,10 @@ concurrency:
   group: bootstrap-${{github.ref}}-${{github.event.pull_request.number || github.run_number}}
   cancel-in-progress: true
 
+# Default permissions for this workflow are restrictive; individual jobs can overwrite if they need additional access.
+permissions:
+  contents: read
+
 jobs:
   distros-clingo-sources:
     if: github.repository == 'spack/spack'
@@ -44,18 +48,16 @@ jobs:
       - name: Bootstrap clingo
         run: |
           . share/spack/setup-env.sh
-          spack config add config:installer:new
-          spack bootstrap disable github-actions-v2
-          spack bootstrap disable github-actions-v0.6
-          spack spec --show opt,solutions zlib
-          tree ~/.spack/bootstrap/store/
+          spack bootstrap disable github-actions-v3
+          spack solve zlib
+          tree $(spack bootstrap root)
 
   clingo-sources:
     if: github.repository == 'spack/spack'
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
-        runner: ["macos-15-intel", "macos-latest", "ubuntu-latest"]
+        runner: ["macos-latest", "ubuntu-latest"]
     steps:
       - name: Setup macOS
         if: ${{ matrix.runner != 'ubuntu-latest' }}
@@ -70,27 +72,25 @@ jobs:
       - name: Bootstrap clingo
         run: |
           . share/spack/setup-env.sh
-          spack config add config:installer:new
-          spack bootstrap disable github-actions-v2
-          spack bootstrap disable github-actions-v0.6
+          spack bootstrap disable github-actions-v3
           export PATH="$(brew --prefix bison)/bin:$(brew --prefix cmake)/bin:$PATH"
-          spack spec --show opt,solutions zlib
-          tree ~/.spack/bootstrap/store/
+          spack solve zlib
+          tree $(spack bootstrap root)
 
   gnupg-sources:
     if: github.repository == 'spack/spack'
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
-        runner: ["macos-15-intel", "macos-latest", "ubuntu-latest"]
+        runner: ["macos-latest", "ubuntu-latest"]
     steps:
       - name: Setup macOS
         if: ${{ matrix.runner != 'ubuntu-latest' }}
         run: brew install tree gawk
       - name: Remove system executables
         run: |
-          while [ -n "$(command -v gpg gpg2 patchelf)" ]; do
-            sudo rm $(command -v gpg gpg2 patchelf)
+          while [ -n "$(command -v gpg gpg2)" ]; do
+            sudo rm $(command -v gpg gpg2)
           done
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
@@ -99,27 +99,25 @@ jobs:
       - name: Bootstrap GnuPG
         run: |
           . share/spack/setup-env.sh
-          spack config add config:installer:new
-          spack spec --show opt,solutions zlib
-          spack bootstrap disable github-actions-v2
-          spack bootstrap disable github-actions-v0.6
+          spack solve zlib
+          spack bootstrap disable github-actions-v3
           spack gpg list
-          tree ~/.spack/bootstrap/store/
+          tree $(spack bootstrap root)
 
   from-binaries:
     if: github.repository == 'spack/spack'
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
-        runner: ["macos-15-intel", "macos-latest", "ubuntu-latest"]
+        runner: ["macos-latest", "ubuntu-24.04"]
     steps:
       - name: Setup macOS
-        if: ${{ matrix.runner != 'ubuntu-latest' }}
+        if: ${{ matrix.runner != 'ubuntu-24.04' }}
         run: brew install tree
       - name: Remove system executables
         run: |
-          while [ -n "$(command -v gpg gpg2 patchelf)" ]; do
-            sudo rm $(command -v gpg gpg2 patchelf)
+          while [ -n "$(command -v gpg gpg2)" ]; do
+            sudo rm $(command -v gpg gpg2)
           done
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
@@ -135,30 +133,29 @@ jobs:
             3.12
             3.13
             3.14
+            3.15
       - name: Set bootstrap sources
         run: |
           . share/spack/setup-env.sh
-          spack bootstrap disable github-actions-v0.6
           spack bootstrap disable spack-install
       - name: Bootstrap clingo
         run: |
           . share/spack/setup-env.sh
-          for ver in 3.8 3.9 3.10 3.11 3.12 3.13 3.14; do
+          for ver in 3.8 3.9 3.10 3.11 3.12 3.13 3.14 3.15; do
             ver_dir="$(find "$RUNNER_TOOL_CACHE/Python" -wholename "*/${ver}.*/*/bin" | grep . || true)"
             export SPACK_PYTHON="$ver_dir/python3"
             if [ ! -d "$ver_dir" ] || ! "$SPACK_PYTHON" --version; then
               echo "Python $ver not found"
               exit 1
             fi
-            spack spec --show opt,solutions zlib
+            spack solve zlib
           done
-          tree ~/.spack/bootstrap/store
+          tree $(spack bootstrap root)
       - name: Bootstrap GnuPG
         run: |
           . share/spack/setup-env.sh
-          spack config add config:installer:new
           spack gpg list
-          tree ~/.spack/bootstrap/store/
+          tree $(spack bootstrap root)
 
   windows:
     if: github.repository == 'spack/spack'
@@ -178,19 +175,20 @@ jobs:
       - name: Bootstrap clingo
         run: |
           ./share/spack/setup-env.ps1
-          spack bootstrap disable github-actions-v2
-          spack bootstrap disable github-actions-v0.6
-          spack -d spec --show "opt,solutions" zlib
+          spack bootstrap disable github-actions-v3
+          spack -d solve zlib
           ./share/spack/qa/validate_last_exit.ps1
-          tree $env:userprofile/.spack/bootstrap/store/
+          tree $(spack bootstrap root)
       - name: Bootstrap GnuPG
         run: |
           ./share/spack/setup-env.ps1
           spack -d gpg list
           ./share/spack/qa/validate_last_exit.ps1
-          tree $env:userprofile/.spack/bootstrap/store/
+          tree $(spack bootstrap root)
 
   dev-bootstrap:
+    # Disabled until the developer-tools binaries have no deprecated dependencies
+    if: false
     runs-on: ubuntu-latest
     container: registry.access.redhat.com/ubi8/ubi
     steps:

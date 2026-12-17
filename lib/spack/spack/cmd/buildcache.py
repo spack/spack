@@ -2,12 +2,14 @@
 #
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 import argparse
+import contextlib
 import enum
 import glob
 import json
 import os
 import sys
 import tempfile
+import warnings
 from typing import List, Mapping, Optional, Tuple
 
 import spack.binary_distribution
@@ -18,6 +20,7 @@ import spack.deptypes as dt
 import spack.environment as ev
 import spack.error
 import spack.mirrors.mirror
+import spack.modules
 import spack.oci.image
 import spack.oci.oci
 import spack.spec
@@ -27,14 +30,16 @@ import spack.util.parallel
 import spack.util.timer as timer_mod
 import spack.util.web as web_util
 from spack import traverse
+from spack.active_environment import active_environment
 from spack.binary_distribution import BINARY_INDEX
 from spack.cmd import display_specs
 from spack.cmd.common import arguments
-from spack.llnl.util import tty
-from spack.llnl.util.tty import colify
 from spack.spec import Spec, save_dependency_specfiles
+from spack.util import tty
+from spack.util.environment import EnvironmentModifications
 from spack.util.lang import elide_list, stable_partition
 from spack.util.string import plural
+from spack.util.tty import colify
 
 from ..buildcache_migrate import migrate
 from ..buildcache_prune import prune_buildcache
@@ -42,6 +47,7 @@ from ..enums import InstallRecordStatus
 from ..url_buildcache import (
     BuildcacheComponent,
     BuildcacheEntryError,
+    MirrorMetadata,
     URLBuildcacheEntry,
     check_mirror_for_layout,
     get_entries_from_cache,
@@ -137,6 +143,13 @@ def setup_parser(subparser: argparse.ArgumentParser):
         "runtime dependencies",
     )
     push.add_argument(
+        "--env-view",
+        action="store_true",
+        help="with --tag, add the default view of the active environment as a layer on top of "
+        "the image, and set the image's environment variables from it (this is the environment "
+        "view, not a build cache index view)",
+    )
+    push.add_argument(
         "--private",
         action="store_true",
         help="for a private mirror, include non-redistributable packages",
@@ -227,7 +240,7 @@ def setup_parser(subparser: argparse.ArgumentParser):
         "--scope",
         action=arguments.ConfigScope,
         type=arguments.config_scope_readable_validator,
-        default=lambda: spack.config.default_modify_scope(),
+        default=lambda: spack.config.CONFIG.default_modify_scope(),
         help="configuration scope containing mirrors to check",
     )
 
@@ -400,7 +413,7 @@ def setup_parser(subparser: argparse.ArgumentParser):
 def _matching_specs(specs: List[Spec]) -> List[Spec]:
     """Disambiguate specs and return a list of matching specs"""
     return [
-        spack.cmd.disambiguate_spec(s, ev.active_environment(), installed=InstallRecordStatus.ANY)
+        spack.cmd.disambiguate_spec(s, active_environment(), installed=InstallRecordStatus.ANY)
         for s in specs
     ]
 
@@ -419,7 +432,7 @@ def _skip_no_redistribute_for_public(specs: List[Spec]) -> List[Spec]:
             removed_specs.append(spec)
     if removed_specs:
         colified_output = colify.colified([s.name for s in removed_specs], indent=4)
-        tty.debug(
+        tty.warn(
             "The following specs will not be added to the binary cache"
             " because they cannot be redistributed:\n"
             f"{colified_output}\n"
@@ -473,14 +486,13 @@ def _specs_to_be_packaged(
         deptype = dt.ALL
     else:
         deptype = dt.RUN | dt.LINK | dt.TEST
+    if "package" not in things_to_install:
+        # `--only dependencies` means that the requested specs are the root's direct dependencies
+        requested = [d for s in requested for d in s.dependencies(deptype=deptype)]
     specs = [
         s
         for s in traverse.traverse_nodes(
-            requested,
-            root="package" in things_to_install,
-            deptype=deptype,
-            order="breadth",
-            key=traverse.by_dag_hash,
+            requested, deptype=deptype, order="breadth", key=traverse.by_dag_hash
         )
         if not s.external
     ]
@@ -493,6 +505,14 @@ def push_fn(args):
     if args.specs and args.groups:
         args.subparser.error("--group and explicit specs are mutually exclusive")
 
+    if args.env_view:
+        if not args.tag:
+            args.subparser.error("--env-view requires --tag")
+        if args.specs or args.groups:
+            args.subparser.error("--env-view cannot be combined with --group or explicit specs")
+        if not spack.cmd.require_active_env(args.subparser).has_view(ev.default_view_name):
+            tty.die("--env-view requires an environment with a default view")
+
     if args.groups:
         env = spack.cmd.require_active_env(args.subparser)
         available_groups = env.manifest.groups()
@@ -502,11 +522,17 @@ def push_fn(args):
                 f"Available groups are: {', '.join(sorted(available_groups))}"
             )
 
-        roots = [c for g in args.groups for _, c in env.concretized_specs_by(group=g)]
+        installable = {s.dag_hash() for s in env.installable_roots()}
+        roots = [
+            c
+            for g in args.groups
+            for _, c in env.concretized_specs_by(group=g)
+            if c.dag_hash() in installable
+        ]
     elif args.specs:
         roots = _matching_specs(spack.cmd.parse_specs(args.specs))
     else:
-        roots = spack.cmd.require_active_env(args.subparser).concrete_roots()
+        roots = spack.cmd.require_active_env(args.subparser).installable_roots()
 
     mirror = args.mirror
     assert isinstance(mirror, spack.mirrors.mirror.Mirror)
@@ -550,8 +576,10 @@ def push_fn(args):
     # push installed package in best effort mode.
     failed: List[Tuple[Spec, BaseException]] = []
     with spack.store.STORE.db.read_transaction():
-        if any(not s.installed for s in specs):
-            specs, not_installed = stable_partition(specs, lambda s: s.installed)
+        if any(not spack.store.STORE.db.installed(s) for s in specs):
+            specs, not_installed = stable_partition(
+                specs, lambda s: spack.store.STORE.db.installed(s)
+            )
             if args.fail_fast and not args.allow_missing:
                 raise PackagesAreNotInstalledError(not_installed)
             elif args.allow_missing:
@@ -569,6 +597,15 @@ def push_fn(args):
     if not spack.oci.image.is_oci_url(mirror.push_url):
         check_mirror_for_layout(mirror)
 
+    # Bring the view up to date before uploading anything, so that problems with it show up early.
+    env_view_root, env_modifications = None, None
+    if args.env_view:
+        env = spack.cmd.require_active_env(args.subparser)
+        view = env.default_view
+        view.regenerate(env)
+        env_view_root = view.root
+        env_modifications = env.add_view_to_env(EnvironmentModifications(), ev.default_view_name)
+
     with spack.binary_distribution.make_uploader(
         mirror=mirror,
         force=args.force,
@@ -576,7 +613,7 @@ def push_fn(args):
         signing_key=signing_key,
         base_image=args.base_image,
     ) as uploader:
-        skipped, upload_errors = uploader.push(specs=specs)
+        skipped, upload_errors = uploader.push(specs=specs, config=spack.config.CONFIG)
         failed.extend(upload_errors)
 
         if skipped:
@@ -614,7 +651,9 @@ def push_fn(args):
 
         # Finally tag all roots as a single image if requested.
         if args.tag:
-            uploader.tag(args.tag, roots)
+            uploader.tag(
+                args.tag, roots, env_view_root=env_view_root, env_modifications=env_modifications
+            )
 
 
 def install_fn(args):
@@ -622,18 +661,29 @@ def install_fn(args):
     if not args.specs:
         args.subparser.error("a spec argument is required to install from a buildcache")
 
-    query = spack.binary_distribution.BinaryCacheQuery(all_architectures=args.otherarch)
+    query = spack.binary_distribution.BinaryCacheQuery(
+        all_architectures=args.otherarch, config=spack.config.CONFIG
+    )
     matches = spack.store.find(args.specs, multiple=args.multiple, query_fn=query)
-    for match in matches:
-        spack.binary_distribution.install_single_spec(
-            match, unsigned=args.unsigned, force=args.force
-        )
+    if matches:
+        # Fail before extracting anything if the database cannot be modified.
+        spack.store.STORE.db.ensure_latest_db_version()
+    installed: List[Spec] = []
+    try:
+        for match in matches:
+            for node in match.traverse(root=True, order="post", deptype=("link", "run")):
+                if spack.binary_distribution.install_root_node(
+                    node, unsigned=args.unsigned, force=args.force
+                ):
+                    installed.append(node)
+    finally:
+        spack.modules.write_module_files(installed)
 
 
 def list_fn(args):
     """list binary packages available from mirrors"""
     try:
-        specs = spack.binary_distribution.update_cache_and_get_specs()
+        specs = spack.binary_distribution.update_cache_and_get_specs(config=spack.config.CONFIG)
     except spack.binary_distribution.FetchCacheError as e:
         tty.die(e)
 
@@ -661,7 +711,7 @@ def keys_fn(args):
     if args.mirrors:
         mirror_map = dict([(m.name, m) for m in args.mirrors])
 
-    spack.binary_distribution.get_keys(
+    spack.binary_distribution.trust_keys(
         args.yes_to_all, args.install, args.trust, args.force, mirrors=mirror_map
     )
 
@@ -686,7 +736,7 @@ def check_fn(args: argparse.Namespace):
     specs = [spack.concretize.concretize_one(s) for s in specs]
 
     # Next see if there are any configured binary mirrors
-    configured_mirrors = spack.config.get("mirrors", scope=args.scope)
+    configured_mirrors = spack.config.CONFIG.get("mirrors", scope=args.scope)
 
     if args.mirror_url:
         configured_mirrors = {"additionalMirrorUrl": args.mirror_url}
@@ -793,7 +843,7 @@ def copy_buildcache_entry(cache_entry: URLBuildcacheEntry, destination_url: str)
     manifest_src_url = cache_entry.remote_manifest_url
     manifest_dest_url = cache_entry.get_manifest_url(target_spec, destination_url)
 
-    manifest_stage = spack.stage.Stage(manifest_src_url)
+    manifest_stage = spack.stage.stage_from_config(manifest_src_url, config=spack.config.CONFIG)
 
     try:
         manifest_stage.create()
@@ -908,16 +958,18 @@ def update_index(
 
     if image_ref:
         with tempfile.TemporaryDirectory(
-            dir=spack.stage.get_stage_root()
+            dir=spack.stage.stage_root(spack.config.CONFIG)
         ) as tmpdir, spack.util.parallel.make_concurrent_executor() as executor:
-            spack.binary_distribution._oci_update_index(image_ref, tmpdir, executor)
+            spack.binary_distribution._oci_update_index(image_ref, tmpdir, executor, timer=timer)
         return
 
     # Otherwise, assume a normal mirror.
     url = mirror.push_url
 
-    with tempfile.TemporaryDirectory(dir=spack.stage.get_stage_root()) as tmpdir:
-        spack.binary_distribution._url_generate_package_index(url, tmpdir, timer=timer)
+    with tempfile.TemporaryDirectory(dir=spack.stage.stage_root(spack.config.CONFIG)) as tmpdir:
+        spack.binary_distribution._url_update_index(
+            MirrorMetadata(url), tmpdir, timer=timer, config=spack.config.CONFIG
+        )
 
     if update_keys:
         mirror_update_keys(mirror)
@@ -926,7 +978,9 @@ def update_index(
 def mirror_update_keys(mirror: spack.mirrors.mirror.Mirror):
     url = mirror.push_url
     try:
-        with tempfile.TemporaryDirectory(dir=spack.stage.get_stage_root()) as tmpdir:
+        with tempfile.TemporaryDirectory(
+            dir=spack.stage.stage_root(spack.config.CONFIG)
+        ) as tmpdir:
             spack.binary_distribution.generate_key_index(url, tmpdir)
     except spack.binary_distribution.CannotListKeys as e:
         # Do not error out if listing keys went wrong. This usually means that the _gpg path
@@ -962,7 +1016,7 @@ def update_view(
     url = mirror.push_url
 
     if (name and mirror.push_view) and not name == mirror.push_view:
-        tty.warn(
+        warnings.warn(
             (
                 f"Updating index view with name ({name}), which is different than "
                 f"the configured name ({mirror.push_view}) for the mirror {mirror.name}"
@@ -993,36 +1047,41 @@ def update_view(
             "Index already exists. To overwrite or update pass --force or --append respectively"
         )
 
-    hashes = []
+    envs = []
     if sources:
-        for source in sources:
-            tty.debug(f"reading specs from source: {source}")
-            env = ev.environment_from_name_or_dir(source)
-            hashes.extend(env.all_hashes())
+        envs = [ev.environment_from_name_or_dir(x) for x in sources]
     else:
-        # Get hashes in the current active environment
-        hashes = spack.cmd.require_active_env(parser).all_hashes()
+        envs = [spack.cmd.require_active_env(parser)]
 
-    if not hashes:
-        tty.warn("No specs found for view, creating an empty index")
+    hashes = {h for e in envs for h in e.all_hashes()}
 
     filter_fn = lambda x: x in hashes
 
-    with tempfile.TemporaryDirectory(dir=spack.stage.get_stage_root()) as tmpdir:
-        # Initialize a database
-        db = spack.binary_distribution.BuildCacheDatabase(tmpdir)
-        db._write()
+    def _spec_by_hash(spec_hash: str) -> Optional[Spec]:
+        for e in envs:
+            with contextlib.suppress(Exception):
+                return e.get_one_by_hash(spec_hash)
+        return None
 
-        if update_mode == ViewUpdateMode.APPEND:
-            # Load the current state of the view index from the cache into the database
-            cache_index = BINARY_INDEX._local_index_cache.get(str(mirror_metadata))
-            if cache_index:
-                cache_key = cache_index["index_path"]
-                with BINARY_INDEX._index_file_cache.read_transaction(cache_key) as f:
-                    if f is not None:
-                        db._read_from_stream(f)
+    # If in append mode and there is nothing to
+    # append, skip updating the index, otherwise create
+    # an index regardless of hashes.
+    if hashes or update_mode != ViewUpdateMode.APPEND:
+        if not hashes:
+            # This has to be a tty.warn or else the output is lost for tests
+            tty.warn("No specs found for view, creating an empty index")
 
-        spack.binary_distribution._url_generate_package_index(url, tmpdir, db, name, filter_fn)
+        with tempfile.TemporaryDirectory(
+            dir=spack.stage.stage_root(spack.config.CONFIG)
+        ) as tmpdir:
+            spack.binary_distribution._url_update_index(
+                mirror_metadata,
+                tmpdir,
+                update_mode == ViewUpdateMode.APPEND,
+                filter_fn=filter_fn,
+                spec_by_hash=_spec_by_hash,
+                config=spack.config.CONFIG,
+            )
 
     if update_keys:
         mirror_update_keys(mirror)
@@ -1053,7 +1112,7 @@ def check_index_fn(args):
     index_exists = True
     missing_index_blob = False
     try:
-        BINARY_INDEX._fetch_and_cache_index(mirror_metadata)
+        BINARY_INDEX._fetch_and_cache_index(mirror_metadata, force=True)
     except spack.binary_distribution.BuildcacheIndexNotExists:
         index_exists = False
     except spack.binary_distribution.FetchIndexError:
@@ -1068,12 +1127,12 @@ def check_index_fn(args):
     cache_hash_list = []
     index_hash_list = []
     # List the manifests and verify
-    with tempfile.TemporaryDirectory(dir=spack.stage.get_stage_root()) as tmpdir:
+    with tempfile.TemporaryDirectory(dir=spack.stage.stage_root(spack.config.CONFIG)) as tmpdir:
         # Get listing of spec manifests in mirror
         manifest_files = []
         if "manifests" in verify or "blobs" in verify:
             manifest_files, read_fn = get_entries_from_cache(
-                mirror.fetch_url, tmpdir, BuildcacheComponent.SPEC
+                mirror.fetch_url, BuildcacheComponent.SPEC
             )
         if "manifests" in verify and index_exists:
             # Read the index file
@@ -1095,7 +1154,7 @@ def check_index_fn(args):
         for spec_manifest in manifest_files:
             # Spec manifests have a naming format
             # <name>-<version>-<hash>.spec.manifest.json
-            spec_hash = spec_manifest.rsplit("-", 1)[1].split(".", 1)[0]
+            spec_hash = URLBuildcacheEntry.hash_from_manifest_name(spec_manifest)
             if checking_view_index and spec_hash not in index_hash_list:
                 continue
 

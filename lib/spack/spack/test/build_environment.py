@@ -23,8 +23,9 @@ import spack.util.environment
 import spack.util.module_cmd
 import spack.util.spack_yaml as syaml
 from spack.build_environment import UseMode, _static_to_shared_library, dso_suffix
+from spack.config import Configuration
 from spack.enums import Context
-from spack.installer import PackageInstaller
+from spack.old_installer import PackageInstaller
 from spack.util.environment import EnvironmentModifications
 from spack.util.executable import Executable
 from spack.util.filesystem import HeaderList, LibraryList
@@ -91,24 +92,6 @@ def ensure_env_variables(mutable_config, mock_packages, monkeypatch, working_env
             monkeypatch.setenv(name, value)
 
     return _ensure
-
-
-@pytest.fixture
-def mock_module_cmd(monkeypatch):
-    class Logger:
-        def __init__(self, fn=None):
-            self.fn = fn
-            self.calls = []
-
-        def __call__(self, *args, **kwargs):
-            self.calls.append((args, kwargs))
-            if self.fn:
-                return self.fn(*args, **kwargs)
-
-    mock_module_cmd = Logger()
-    monkeypatch.setattr(spack.build_environment, "module", mock_module_cmd)
-    monkeypatch.setattr(spack.build_environment, "_on_cray", lambda: (True, None))
-    return mock_module_cmd
 
 
 @pytest.mark.not_on_windows("Static to Shared not supported on Win (yet)")
@@ -321,7 +304,7 @@ def test_load_external_modules_error(working_env, monkeypatch):
         spack.build_environment.load_external_modules(context)
 
 
-def test_external_config_env(mock_packages, mutable_config, working_env):
+def test_external_config_env(mock_packages, mutable_config: Configuration, working_env):
     cmake_config = {
         "externals": [
             {
@@ -331,7 +314,7 @@ def test_external_config_env(mock_packages, mutable_config, working_env):
             }
         ]
     }
-    spack.config.set("packages:cmake", cmake_config)
+    mutable_config.set("packages:cmake", cmake_config)
 
     cmake_client = spack.concretize.concretize_one("cmake-client")
     spack.build_environment.setup_package(cmake_client.package, False)
@@ -421,7 +404,7 @@ def test_wrapper_variables(
         env_mods.apply_modifications()
 
         def normpaths(paths):
-            return list(os.path.normpath(p) for p in paths)
+            return [os.path.normpath(p) for p in paths]
 
         link_dir_var = os.environ["SPACK_LINK_DIRS"]
         assert normpaths(link_dir_var.split(":")) == normpaths(dep_lib_dirs)
@@ -448,50 +431,47 @@ def test_wrapper_variables(
         delattr(dep_pkg, "libs")
 
 
-def test_external_prefixes_last(mutable_config, mock_packages, working_env, monkeypatch):
-    # Sanity check: under normal circumstances paths associated with
-    # dt-diamond-left would appear first. We'll mark it as external in
-    # the test to check if the associated paths are placed last.
-    assert "dt-diamond-left" < "dt-diamond-right"
-
-    cfg_data = syaml.load_config(
-        """\
-dt-diamond-left:
-  externals:
-  - spec: dt-diamond-left@1.0
-    prefix: /fake/path1
-  buildable: false
-"""
+@pytest.mark.not_on_windows("Windows doesn't support the compiler wrapper")
+def test_external_prefixes_last(
+    install_mockery, mutable_config: Configuration, working_env, tmp_path: pathlib.Path
+):
+    """Tests that the library directories of externals are passed in SPACK_LINK_DIRS, which the
+    compiler wrapper puts after SPACK_STORE_LINK_DIRS, where those of store dependencies go."""
+    external_prefix = tmp_path / "external"
+    mutable_config.set(
+        "packages",
+        {
+            "dt-diamond-left": {
+                "externals": [{"spec": "dt-diamond-left@1.0", "prefix": str(external_prefix)}],
+                "buildable": False,
+            }
+        },
     )
-    spack.config.set("packages", cfg_data)
     top = spack.concretize.concretize_one("dt-diamond")
-
-    def _trust_me_its_a_dir(path):
-        return True
-
-    monkeypatch.setattr(os.path, "isdir", _trust_me_its_a_dir)
+    store_deps = [top["dt-diamond-right"], top["dt-diamond-bottom"]]
+    for prefix in [external_prefix] + [pathlib.Path(s.prefix) for s in store_deps]:
+        (prefix / "lib").mkdir(parents=True)
+    (external_prefix / "lib64").mkdir()
 
     env_mods = EnvironmentModifications()
     spack.build_environment.set_wrapper_variables(top.package, env_mods)
-
     env_mods.apply_modifications()
-    link_dir_var = os.environ["SPACK_LINK_DIRS"]
-    link_dirs = link_dir_var.split(":")
-    external_lib_paths = set(
-        [os.path.normpath("/fake/path1/lib"), os.path.normpath("/fake/path1/lib64")]
-    )
-    # The external lib paths should be the last two entries of the list and
-    # should not appear anywhere before the last two entries
-    assert set(os.path.normpath(x) for x in link_dirs[-2:]) == external_lib_paths
-    assert not (set(os.path.normpath(x) for x in link_dirs[:-2]) & external_lib_paths)
+
+    assert os.environ["SPACK_LINK_DIRS"].split(":") == [
+        str(external_prefix / "lib"),
+        str(external_prefix / "lib64"),
+    ]
+    assert set(os.environ["SPACK_STORE_LINK_DIRS"].split(":")) == {
+        os.path.join(s.prefix, "lib") for s in store_deps
+    }
 
 
-def test_parallel_false_is_not_propagating(default_mock_concretization):
+def test_parallel_false_is_not_propagating(config, mock_packages):
     """Test that parallel=False is not propagating to dependencies"""
     # a foobar=bar (parallel = False)
     # |
     # b (parallel =True)
-    s = default_mock_concretization("pkg-a foobar=bar")
+    s = spack.concretize.concretize_one("pkg-a foobar=bar")
 
     spack.build_environment.set_package_py_globals(s.package, context=Context.BUILD)
     assert s["pkg-a"].package.module.make_jobs == 1
@@ -508,11 +488,11 @@ def test_parallel_false_is_not_propagating(default_mock_concretization):
 )
 @pytest.mark.skipif(sys.platform != "linux", reason="dtags make sense only on linux")
 def test_setting_dtags_based_on_config(
-    config_setting, expected_flag, config, mock_packages, working_env
+    config_setting, expected_flag, config: Configuration, mock_packages, working_env
 ):
     # Pick a random package to be able to set compiler's variables
     s = spack.concretize.concretize_one("cmake")
-    with spack.config.override("config:shared_linking", {"type": config_setting, "bind": False}):
+    with config.override("config:shared_linking", {"type": config_setting, "bind": False}):
         env = spack.build_environment.setup_package(s.package, dirty=False)
         modifications = env.group_by_name()
         assert "SPACK_DTAGS_TO_STRIP" in modifications
@@ -611,13 +591,13 @@ def test_build_jobs_defaults():
 
 
 class TestModuleMonkeyPatcher:
-    def test_getting_attributes(self, default_mock_concretization):
-        s = default_mock_concretization("libelf")
+    def test_getting_attributes(self, config, mock_packages):
+        s = spack.concretize.concretize_one("libelf")
         module_wrapper = spack.build_environment.ModuleChangePropagator(s.package)
         assert module_wrapper.Libelf == s.package.module.Libelf
 
-    def test_setting_attributes(self, default_mock_concretization):
-        s = default_mock_concretization("libelf")
+    def test_setting_attributes(self, config, mock_packages):
+        s = spack.concretize.concretize_one("libelf")
         module = s.package.module
         module_wrapper = spack.build_environment.ModuleChangePropagator(s.package)
 
@@ -634,8 +614,8 @@ class TestModuleMonkeyPatcher:
             assert current_module.SOME_ATTRIBUTE == 1
 
 
-def test_effective_deptype_build_environment(default_mock_concretization):
-    s = default_mock_concretization("dttop")
+def test_effective_deptype_build_environment(config, mock_packages):
+    s = spack.concretize.concretize_one("dttop")
 
     #  [    ]  dttop@1.0                    #
     #  [b   ]      ^dtbuild1@1.0            # <- direct build dep
@@ -668,8 +648,8 @@ def test_effective_deptype_build_environment(default_mock_concretization):
     assert not expected_flags, f"Missing {expected_flags.keys()} from effective_deptypes"
 
 
-def test_effective_deptype_run_environment(default_mock_concretization):
-    s = default_mock_concretization("dttop")
+def test_effective_deptype_run_environment(config, mock_packages):
+    s = spack.concretize.concretize_one("dttop")
 
     #  [    ]  dttop@1.0                    #
     #  [b   ]      ^dtbuild1@1.0            # <- direct build-only dep is pruned
@@ -700,21 +680,21 @@ def test_effective_deptype_run_environment(default_mock_concretization):
     assert not expected_flags, f"Missing {expected_flags.keys()} from effective_deptypes"
 
 
-def test_monkey_patching_works_across_virtual(default_mock_concretization):
+def test_monkey_patching_works_across_virtual(config, mock_packages):
     """Assert that a monkeypatched attribute is found regardless we access through the
     real name or the virtual name.
     """
-    s = default_mock_concretization("mpileaks ^mpich")
+    s = spack.concretize.concretize_one("mpileaks ^mpich")
     s["mpich"].foo = "foo"
     assert s["mpich"].foo == "foo"
     assert s["mpi"].foo == "foo"
 
 
-def test_clear_compiler_related_runtime_variables_of_build_deps(default_mock_concretization):
+def test_clear_compiler_related_runtime_variables_of_build_deps(config, mock_packages):
     """Verify that Spack drops CC, CXX, FC and F77 from the dependencies related build environment
     variable changes if they are set in setup_run_environment. Spack manages those variables
     elsewhere."""
-    s = default_mock_concretization("build-env-compiler-var-a")
+    s = spack.concretize.concretize_one("build-env-compiler-var-a")
     ctx = spack.build_environment.SetupContext(s, context=Context.BUILD)
     result = {}
     ctx.get_env_modifications().apply_modifications(result)
@@ -772,12 +752,12 @@ def test_optimization_flags(compiler_spec, target_name, expected_flags, compiler
     reason="tests check specific x86_64 uarch flags",
 )
 @pytest.mark.not_on_windows("Windows doesn't support the compiler wrapper")
-def test_optimization_flags_are_using_node_target(default_mock_concretization, monkeypatch):
+def test_optimization_flags_are_using_node_target(config, mock_packages, monkeypatch):
     """Tests that we are using the target on the node to be compiled to retrieve the uarch
     specific flags, and not the target of the compiler.
     """
-    compiler_wrapper_pkg = default_mock_concretization("compiler-wrapper target=core2").package
-    mpileaks = default_mock_concretization("mpileaks target=x86_64")
+    compiler_wrapper_pkg = spack.concretize.concretize_one("compiler-wrapper target=core2").package
+    mpileaks = spack.concretize.concretize_one("mpileaks target=x86_64")
 
     env = EnvironmentModifications()
     compiler_wrapper_pkg.setup_dependent_build_environment(env, mpileaks)
@@ -826,13 +806,13 @@ gcc:
 )
 @pytest.mark.not_on_windows("Windows doesn't use the compiler-wrapper")
 def test_extra_rpaths_is_set(
-    working_env, mutable_config, mock_packages, gcc_config, expected_rpaths
+    working_env, mutable_config: Configuration, mock_packages, gcc_config, expected_rpaths
 ):
     """Tests that using a compiler with an 'extra_rpaths' section will set the corresponding
     SPACK_COMPILER_EXTRA_RPATHS variable for the wrapper.
     """
     cfg_data = syaml.load_config(gcc_config)
-    spack.config.set("packages", cfg_data)
+    mutable_config.set("packages", cfg_data)
     mpich = spack.concretize.concretize_one("mpich %gcc@14")
     spack.build_environment.setup_package(mpich.package, dirty=False)
 

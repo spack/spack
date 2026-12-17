@@ -17,7 +17,6 @@ import pathlib
 import re
 import sys
 import textwrap
-import time
 import traceback
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Type, TypeVar, Union
 
@@ -27,10 +26,10 @@ import spack.config
 import spack.dependency
 import spack.deptypes as dt
 import spack.directives_meta
+import spack.enums
 import spack.error
 import spack.fetch_strategy as fs
 import spack.hooks
-import spack.llnl.util.tty as tty
 import spack.mirrors.layout
 import spack.mirrors.mirror
 import spack.multimethod
@@ -50,15 +49,25 @@ import spack.util.naming
 import spack.util.path
 import spack.util.web
 import spack.variant
+import spack.version
 from spack.compilers.adaptor import DeprecatedCompiler
+from spack.enums import Deprecation
 from spack.error import InstallError, NoURLError, PackageError
 from spack.filesystem_view import YamlFilesystemView
 from spack.resource import Resource
+from spack.util import tty
 from spack.util.filesystem import AlreadyExistsError, find_all_shared_libraries, islink, symlink
 from spack.util.lang import ClassProperty, classproperty, dedupe, memoized
 from spack.util.package_hash import package_hash
+from spack.util.string import comma_and, quote
 from spack.util.typing import SupportsRichComparison
-from spack.version import GitVersion, StandardVersion, VersionError, is_git_version
+from spack.version import (
+    ConcreteVersion,
+    GitVersion,
+    StandardVersion,
+    VersionError,
+    is_git_version,
+)
 
 FLAG_HANDLER_RETURN_TYPE = Tuple[
     Optional[Iterable[str]], Optional[Iterable[str]], Optional[Iterable[str]]
@@ -68,11 +77,8 @@ FLAG_HANDLER_TYPE = Callable[[str, Iterable[str]], FLAG_HANDLER_RETURN_TYPE]
 #: Filename for the Spack build/install log.
 _spack_build_logfile = "spack-build-out.txt"
 
-#: Filename for the Spack build/install environment file.
-_spack_build_envfile = "spack-build-env.txt"
-
 #: Filename for the Spack build/install environment modifications file.
-_spack_build_envmodsfile = "spack-build-env-mods.txt"
+_spack_build_envfile = "spack-build-env.txt"
 
 #: Filename for the Spack configure args file.
 _spack_configure_argsfile = "spack-configure-args.txt"
@@ -135,7 +141,7 @@ class WindowsRPath:
 
 #: Registers which are the detectable packages, by repo and package name
 #: Need a pass of package repositories to be filled.
-detectable_packages = collections.defaultdict(list)
+detectable_packages: Dict[str, List[str]] = collections.defaultdict(list)
 
 
 class DetectablePackageMeta(type):
@@ -352,7 +358,7 @@ class PackageViewMixin:
         Alternative implementations may allow some of the files to exist in
         the view (in this case they would be omitted from the results).
         """
-        return set(dst for dst in merge_map.values() if os.path.lexists(dst))
+        return {dst for dst in merge_map.values() if os.path.lexists(dst)}
 
     def add_files_to_view(self, view, merge_map, skip_if_exists=True):
         """Given a map of package files to destination paths in the view, add
@@ -520,9 +526,9 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
        provide the constraints that are used as input to the concretizer.
 
     2. **Package instances**. Once instantiated with a concrete spec, a package can be passed to
-       the :py:class:`spack.installer.PackageInstaller`. It calls methods like :meth:`do_stage` on
-       the package instance, and it uses those to drive user-implemented methods like ``def patch``
-       and install phases like ``def configure`` and ``def install``.
+       the ``PackageInstaller``. It calls methods like :meth:`do_stage` on the package instance,
+       and it uses those to drive user-implemented methods like ``def patch`` and install phases
+       like ``def configure`` and ``def install``.
 
     Packages are imported from package repositories (see :py:mod:`spack.repo`).
 
@@ -570,6 +576,8 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
     splice_specs: Dict[spack.spec.Spec, Tuple[spack.spec.Spec, Union[None, str, List[str]]]]
     #: Class level dictionary populated by :func:`~spack.directives.redistribute` directives
     disable_redistribute: Dict[spack.spec.Spec, DisableRedistribute]
+    #: Class level dictionary populated by :func:`~spack.directives.deprecated` directives
+    deprecations: Dict[spack.spec.Spec, List[Deprecation]]
 
     #: Must be defined as a fallback for old specs that don't have the ``build_system`` variant
     default_buildsystem: str
@@ -602,13 +610,7 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
     #: for immediate dependencies.
     transitive_rpaths: bool = True
 
-    #: List of shared objects that should be replaced with a different library at
-    #: runtime. Typically includes stub libraries like ``libcuda.so``. When linking
-    #: against a library listed here, the dependent will only record its soname
-    #: or filename, not its absolute path, so that the dynamic linker will search
-    #: for it. Note: accepts both file names and directory names, for example
-    #: ``["libcuda.so", "stubs"]`` will ensure ``libcuda.so`` and all libraries in the
-    #: ``stubs`` directory are not bound by path.
+    #: Has no effect since ``config:shared_linking:bind`` was deprecated.
     non_bindable_shared_objects: List[str] = []
 
     #: List of fnmatch patterns of library file names (specifically DT_NEEDED entries) that are not
@@ -712,9 +714,6 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
         self._fetcher = None
         self._tester: Optional[Any] = None
 
-        # Set up timing variables
-        self._fetch_time = 0.0
-
         super().__init__()
 
     def __getitem__(self, key: str) -> "PackageBase":
@@ -790,7 +789,7 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
         for v in spec.variants:
             if v not in names:
                 raise spack.variant.UnknownVariantError(
-                    f"No such variant '{v}' in package {self.name}", [v]
+                    f"No such variant '{v}' in package {self.name}"
                 )
 
     @classproperty
@@ -856,7 +855,7 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
     @classproperty
     def global_license_dir(cls):
         """Returns the directory where license files for all packages are stored."""
-        return spack.config.canonicalize_path(spack.config.get("config:license_dir"))
+        return spack.config.canonicalize_path(spack.config.CONFIG.get("config:license_dir"))
 
     @property
     def global_license_file(self):
@@ -964,14 +963,6 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
             version: The version for which a URL is sought."""
         return self._implement_all_urls_for_version(version)[0]
 
-    def _update_external_dependencies(
-        self, extendee_spec: Optional[spack.spec.Spec] = None
-    ) -> None:
-        """
-        Method to override in package classes to handle external dependencies
-        """
-        pass
-
     def detect_dev_src_change(self) -> bool:
         """
         Method for checking for source code changes to trigger rebuild/reinstall
@@ -1020,9 +1011,7 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
         else:
             v_attrs = cls.versions.get(spec.version, {})
             if "commit" in v_attrs:
-                spec.variants["commit"] = spack.variant.SingleValuedVariant(
-                    "commit", v_attrs["commit"]
-                )
+                spec.variants.set(spack.variant.SingleValuedVariant("commit", v_attrs["commit"]))
                 return
             ref = v_attrs.get("tag") or v_attrs.get("branch")
 
@@ -1056,7 +1045,7 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
             sha = spack.util.git.get_commit_sha(url, ref)
 
         if sha:
-            spec.variants["commit"] = spack.variant.SingleValuedVariant("commit", sha)
+            spec.variants.set(spack.variant.SingleValuedVariant("commit", sha))
 
     def resolve_binary_provenance(self):
         """
@@ -1155,10 +1144,11 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
 
     def _make_resource_stage(self, root_stage, resource):
         pretty_resource_name = fsys.polite_filename(f"{resource.name}-{self.version}")
-        return stg.ResourceStage(
+        return stg.resource_stage_from_config(
             resource.fetcher,
             root=root_stage,
             resource=resource,
+            config=spack.config.CONFIG,
             name=self._resource_stage(resource),
             mirror_paths=spack.mirrors.layout.default_mirror_layout(
                 resource.fetcher, os.path.join(self.name, pretty_resource_name)
@@ -1180,9 +1170,10 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
         )
         # Construct a path where the stage should build..
         s = self.spec
-        stage_name = stg.compute_stage_name(s)
-        stage = stg.Stage(
+        stage_name = stg.compute_stage_name(s, config=spack.config.CONFIG)
+        stage = stg.stage_from_config(
             fetcher,
+            config=spack.config.CONFIG,
             mirror_paths=mirror_paths,
             mirrors=spack.mirrors.mirror.MirrorCollection(source=True).values(),
             name=stage_name,
@@ -1208,15 +1199,18 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
         dev_path_var = self.spec.variants.get("dev_path", None)
         if dev_path_var:
             dev_path = dev_path_var.value
-            link_format = spack.config.get("config:develop_stage_link")
+            link_format = spack.config.CONFIG.get("config:develop_stage_link")
             if not link_format:
                 link_format = "build-{arch}-{hash:7}"
             if link_format == "None":
                 stage_link = None
             else:
                 stage_link = self.spec.format_path(link_format)
-            source_stage = stg.DevelopStage(
-                stg.compute_stage_name(self.spec), dev_path, stage_link
+            source_stage = stg.develop_stage_from_config(
+                stg.compute_stage_name(self.spec, config=spack.config.CONFIG),
+                dev_path,
+                stage_link,
+                config=spack.config.CONFIG,
             )
         else:
             source_stage = self._make_root_stage(self.fetcher)
@@ -1240,8 +1234,9 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
             per_package_ref = os.path.join(patch.owner.split(".")[-1], name)
             mirror_ref = spack.mirrors.layout.default_mirror_layout(fetcher, per_package_ref)
 
-            return stg.Stage(
+            return stg.stage_from_config(
                 fetcher,
+                config=spack.config.CONFIG,
                 name=f"{stg.stage_prefix}-{uniqe_part}-patch-{fetch_digest}",
                 mirror_paths=mirror_ref,
                 mirrors=spack.mirrors.mirror.MirrorCollection(source=True).values(),
@@ -1287,16 +1282,8 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
 
     @property
     def env_path(self):
-        """Return the build environment file path associated with staging."""
+        """Return the build environment modifications file path associated with staging."""
         return os.path.join(self.stage.path, _spack_build_envfile)
-
-    @property
-    def env_mods_path(self):
-        """
-        Return the build environment modifications file path associated with
-        staging.
-        """
-        return os.path.join(self.stage.path, _spack_build_envmodsfile)
 
     @property
     def metadata_dir(self):
@@ -1378,7 +1365,7 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
             raise ValueError("Cannot retrieve fetcher for package without concrete version.")
         if not self._fetcher:
             # assign private member with the public setter api for error checking
-            self.fetcher = fs.for_package_version(self)
+            self.fetcher = for_package_version(self)
         return self._fetcher
 
     @fetcher.setter
@@ -1541,7 +1528,7 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
     def provided_virtual_names(cls):
         """Return sorted list of names of virtuals that can be provided by this package."""
         return sorted(
-            set(vpkg.name for virtuals in cls.provided.values() for vpkg in sorted(virtuals))
+            {vpkg.name for virtuals in cls.provided.values() for vpkg in sorted(virtuals)}
         )
 
     @property
@@ -1557,8 +1544,12 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
     def command(self) -> spack.util.executable.Executable:
         """Returns the main executable for this package."""
         path = os.path.join(self.home.bin, self.spec.name)
-        if fsys.is_exe(path):
-            return spack.util.executable.Executable(path)
+        # On Windows the executable carries an extension (typically .exe) that the package name
+        # does not, and os.path.isfile does not resolve it for us (unlike subprocess.Popen), so
+        # let resolve_exe fill it in.
+        exe_path = spack.util.executable.resolve_exe(path)
+        if exe_path:
+            return spack.util.executable.Executable(exe_path)
         raise RuntimeError(f"Unable to locate {self.spec.name} command in {self.home.bin}")
 
     def url_version(self, version):
@@ -1602,7 +1593,7 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
             tty.debug("No fetch required for {0}".format(self.name))
             return
 
-        checksum = spack.config.get("config:checksum")
+        checksum = spack.config.CONFIG.get("config:checksum")
         if (
             checksum
             and (self.version not in self.versions)
@@ -1628,38 +1619,9 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
                     "Will not fetch %s" % self.spec.format("{name}{@version}"), ck_msg
                 )
 
-        deprecated = spack.config.get("config:deprecated")
-        if not deprecated and self.versions.get(self.version, {}).get("deprecated", False):
-            tty.warn(
-                "{0} is deprecated and may be removed in a future Spack release.".format(
-                    self.spec.format("{name}{@version}")
-                )
-            )
-
-            # Ask the user whether to install deprecated version if we're
-            # interactive, but just fail if non-interactive.
-            dp_msg = (
-                "If you are willing to be a maintainer for this version "
-                "of the package, submit a PR to remove `deprecated=False"
-                "`, or use `--deprecated` to skip this check."
-            )
-            ignore_deprecation = False
-            if sys.stdout.isatty():
-                ignore_deprecation = tty.get_yes_or_no("  Fetch anyway?", default=False)
-
-                if ignore_deprecation:
-                    tty.debug("Fetching deprecated version. {0}".format(dp_msg))
-
-            if not ignore_deprecation:
-                raise spack.error.FetchError(
-                    "Will not fetch {0}".format(self.spec.format("{name}{@version}")), dp_msg
-                )
-
         self.stage.create()
         err_msg = None if not self.manual_download else self.download_instr
-        start_time = time.time()
         self.stage.fetch(mirror_only, err_msg=err_msg)
-        self._fetch_time = time.time() - start_time
 
         if checksum and self.version in self.versions:
             self.stage.check()
@@ -1673,7 +1635,7 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
         self.stage.create()
 
         # Fetch/expand any associated code.
-        user_dev_path = spack.config.get(f"develop:{self.name}:path", None)
+        user_dev_path = spack.config.CONFIG.get(f"develop:{self.name}:path", None)
         skip = user_dev_path and os.path.exists(user_dev_path)
         if skip:
             tty.debug("Skipping staging because develop path exists")
@@ -1810,27 +1772,7 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
             else:
                 fsys.touch(no_patches_file)
 
-    @classmethod
-    def all_patches(cls):
-        """Retrieve all patches associated with the package.
-
-        Retrieves patches on the package itself as well as patches on the
-        dependencies of the package."""
-        patches = []
-        for _, patch_list in cls.patches.items():
-            for patch in patch_list:
-                patches.append(patch)
-
-        pkg_deps = cls.dependencies
-        for dep_name in pkg_deps:
-            for _, dependency in pkg_deps[dep_name].items():
-                for _, patch_list in dependency.patches.items():
-                    for patch in patch_list:
-                        patches.append(patch)
-
-        return patches
-
-    def content_hash(self, content: Optional[bytes] = None) -> str:
+    def content_hash(self, content: Optional[bytes] = None, *, repo: "spack.repo.RepoPath") -> str:
         """Create a hash based on the artifacts and patches used to build this package.
 
         This includes:
@@ -1843,6 +1785,10 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
         happens to be called on a package with an abstract spec, only applicable (i.e.,
         determinable) portions of the hash will be included.
 
+        Args:
+            content: optionally provide the package.py contents to hash, instead of reading
+                them from ``repo``.
+            repo: repositories the package.py and the patches are read from.
         """
         # list of components to make up the hash
         hash_content = []
@@ -1851,7 +1797,7 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
         # TODO: resources
         if self.spec.versions.concrete:
             try:
-                source_id = fs.for_package_version(self).source_id()
+                source_id = for_package_version(self).source_id()
             except (fs.ExtrapolationError, fs.InvalidArgsError, spack.error.NoURLError):
                 # ExtrapolationError happens if the package has no fetchers defined.
                 # InvalidArgsError happens when there are version directives with args,
@@ -1878,11 +1824,12 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
         # we have to call package_hash *before* marking specs concrete
         if self.spec._patches_assigned():
             hash_content.extend(
-                ":".join((p.sha256, str(p.level))).encode("utf-8") for p in self.spec.patches
+                ":".join((p.sha256, str(p.level))).encode("utf-8")
+                for p in self.spec._patches_from(repo)
             )
 
         # package.py contents
-        hash_content.append(package_hash(self.spec, source=content).encode("utf-8"))
+        hash_content.append(package_hash(self.spec, source=content, repo=repo).encode("utf-8"))
 
         # put it all together and encode as base32
         b32_hash = base64.b32encode(
@@ -2573,6 +2520,205 @@ def make_package_test_rpath(pkg: PackageBase, test_dir: Union[str, pathlib.Path]
     mini_rpath.establish_link()
 
 
+def check_pkg_attributes(pkg):
+    """Find ambiguous top-level fetch attributes in a package.
+
+    Currently this only ensures that two or more VCS fetch strategies are
+    not specified at once.
+    """
+    # a single package cannot have URL attributes for multiple VCS fetch
+    # strategies *unless* they are the same attribute.
+    conflicts = set([s.url_attr for s in fs.all_strategies if hasattr(pkg, s.url_attr)])
+
+    # URL isn't a VCS fetch method. We can use it with a VCS method.
+    conflicts -= set(["url"])
+
+    if len(conflicts) > 1:
+        raise fs.FetcherConflict(
+            "Package %s cannot specify %s together. Pick at most one."
+            % (pkg.name, comma_and(quote(conflicts)))
+        )
+
+
+def _check_version_attributes(fetcher, pkg, version):
+    """Ensure that the fetcher for a version is not ambiguous.
+
+    This assumes that we have already determined the fetcher for the
+    specific version using ``for_package_version()``
+    """
+    all_optionals = {a for s in fs.all_strategies for a in s.optional_attrs}
+
+    args = pkg.versions[version]
+    extra = set(args) - set(fetcher.optional_attrs) - set([fetcher.url_attr, "no_cache"])
+    extra.intersection_update(all_optionals)
+
+    if extra:
+        legal_attrs = [fetcher.url_attr] + list(fetcher.optional_attrs)
+        raise fs.FetcherConflict(
+            "%s version '%s' has extra arguments: %s"
+            % (pkg.name, version, comma_and(quote(extra))),
+            "Valid arguments for a %s fetcher are: \n    %s"
+            % (fetcher.url_attr, comma_and(quote(legal_attrs))),
+        )
+
+
+def _extrapolate(pkg, version):
+    """Create a fetcher from an extrapolated URL for this version."""
+    try:
+        return fs.URLFetchStrategy(
+            url=pkg.url_for_version(version), fetch_options=pkg.fetch_options
+        )
+    except spack.error.NoURLError:
+        raise fs.ExtrapolationError(
+            f"Can't extrapolate a URL for version {version} because "
+            f"package {pkg.name} defines no URLs"
+        )
+
+
+def _from_merged_attrs(fetcher, pkg, version):
+    """Create a fetcher from merged package and version attributes."""
+    if fetcher.url_attr == "url":
+        mirrors = pkg.all_urls_for_version(version)
+        url = mirrors[0]
+        mirrors = mirrors[1:]
+        attrs = {fetcher.url_attr: url, "mirrors": mirrors}
+    else:
+        url = getattr(pkg, fetcher.url_attr)
+        attrs = {fetcher.url_attr: url}
+
+    attrs["fetch_options"] = pkg.fetch_options
+    attrs.update(pkg.versions[version])
+
+    if fetcher.url_attr == "git":
+        pkg_attr_list = ["submodules", "git_sparse_paths"]
+        for pkg_attr in pkg_attr_list:
+            if hasattr(pkg, pkg_attr):
+                attrs.setdefault(pkg_attr, getattr(pkg, pkg_attr))
+
+    return fetcher(**attrs)
+
+
+def for_package_version(pkg, version=None):
+    saved_versions = None
+    if version is not None:
+        saved_versions = pkg.spec.versions
+
+    try:
+        return _for_package_version(pkg, version)
+    finally:
+        if saved_versions is not None:
+            pkg.spec.versions = saved_versions
+
+
+def _for_package_version(pkg, version=None):
+    """Determine a fetch strategy based on the arguments supplied to
+    version() in the package description."""
+
+    # No-code packages have a custom fetch strategy to work around issues
+    # with resource staging.
+    if not pkg.has_code:
+        return fs.BundleFetchStrategy()
+
+    check_pkg_attributes(pkg)
+
+    if version is not None:
+        assert not pkg.spec.concrete, "concrete specs should not pass the 'version=' argument"
+        # Specs are initialized with the universe range, if no version information is given,
+        # so here we make sure we always match the version passed as argument
+        if not isinstance(version, spack.version.StandardVersion):
+            version = spack.version.Version(version)
+
+        version_list = spack.version.VersionList()
+        version_list.add(version)
+        pkg.spec.versions = version_list
+    else:
+        version = pkg.version
+
+    # if it's a commit, we must use a fs.GitFetchStrategy
+    commit_var = pkg.spec.variants.get("commit", None)
+    commit = commit_var.value if commit_var else None
+    tag = None
+    if isinstance(version, spack.version.GitVersion) or commit:
+        git_url = pkg.version_or_package_attr("git", version)
+        if not git_url:
+            raise spack.error.FetchError(
+                f"Cannot fetch git version for {pkg.name}. Package has no 'git' attribute"
+            )
+        if isinstance(version, spack.version.GitVersion):
+            if not commit and version.is_commit:
+                commit = version.ref
+            version_meta_data = pkg.versions.get(version.std_version)
+        else:
+            version_meta_data = pkg.versions.get(version)
+
+        # For GitVersion, we have no way to determine whether a ref is a branch or tag
+        # Fortunately, we handle branches and tags identically, except tags are
+        # handled slightly more conservatively for older versions of git.
+        # We call all non-commit refs tags in this context, at the cost of a slight
+        # performance hit for branches on older versions of git.
+        # Branches cannot be cached, so we tell the fetcher not to cache tags/branches
+
+        # TODO(psakiev) eventually we should  only need to clone based on the commit
+
+        # commit stashed on version
+        if version_meta_data:
+            if not commit:
+                commit = version_meta_data.get("commit")
+            tag = version_meta_data.get("tag") or version_meta_data.get("branch")
+
+        kwargs = {"commit": commit, "tag": tag, "no_cache": bool(not commit)}
+        kwargs["git"] = git_url
+        kwargs["submodules"] = pkg.version_or_package_attr("submodules", version, False)
+        kwargs["git_sparse_paths"] = pkg.version_or_package_attr("git_sparse_paths", version, None)
+        kwargs["get_full_repo"] = pkg.version_or_package_attr("get_full_repo", version, False)
+
+        # if the ref_version is a known version from the package, use that version's
+        # attributes
+        ref_version = getattr(pkg.version, "ref_version", None)
+        if ref_version:
+            kwargs["git"] = pkg.version_or_package_attr("git", ref_version)
+            kwargs["submodules"] = pkg.version_or_package_attr("submodules", ref_version, False)
+
+        fetcher = fs.GitFetchStrategy(**kwargs)
+        return fetcher
+
+    # If it's not a known version, try to extrapolate one by URL
+    if version not in pkg.versions:
+        return _extrapolate(pkg, version)
+
+    # Set package args first so version args can override them
+    args = {"fetch_options": pkg.fetch_options}
+    # Grab a dict of args out of the package version dict
+    args.update(pkg.versions[version])
+
+    # If the version specifies a `url_attr` directly, use that.
+    for fetcher in fs.all_strategies:
+        if fetcher.url_attr in args:
+            _check_version_attributes(fetcher, pkg, version)
+            if fetcher.url_attr == "git" and hasattr(pkg, "submodules"):
+                args.setdefault("submodules", pkg.submodules)
+            return fetcher(**args)
+
+    # if a version's optional attributes imply a particular fetch
+    # strategy, and we have the `url_attr`, then use that strategy.
+    for fetcher in fs.all_strategies:
+        if hasattr(pkg, fetcher.url_attr) or fetcher.url_attr == "url":
+            optionals = fetcher.optional_attrs
+            if optionals and any(a in args for a in optionals):
+                _check_version_attributes(fetcher, pkg, version)
+                return _from_merged_attrs(fetcher, pkg, version)
+
+    # if the optional attributes tell us nothing, then use any `url_attr`
+    # on the package.  This prefers URL vs. VCS, b/c fs.URLFetchStrategy is
+    # defined first in this file.
+    for fetcher in fs.all_strategies:
+        if hasattr(pkg, fetcher.url_attr):
+            _check_version_attributes(fetcher, pkg, version)
+            return _from_merged_attrs(fetcher, pkg, version)
+
+    raise fs.InvalidArgsError(pkg, version, **args)
+
+
 def deprecated_version(pkg: PackageBase, version: Union[str, StandardVersion]) -> bool:
     """Return True iff the version is deprecated.
 
@@ -2584,7 +2730,11 @@ def deprecated_version(pkg: PackageBase, version: Union[str, StandardVersion]) -
         version = StandardVersion.from_string(version)
 
     details = pkg.versions.get(version)
-    return details is not None and details.get("deprecated", False)
+    if details is not None and details.get("deprecated", False):
+        return True
+
+    version_spec = spack.spec.Spec(f"{pkg.name}@={version}")
+    return any(version_spec.satisfies(constraint) for constraint in pkg.deprecations)
 
 
 def preferred_version(
@@ -2601,39 +2751,47 @@ def preferred_version(
 
     def _version_order(version_info):
         version, info = version_info
-        deprecated_key = not info.get("deprecated", False)
+        deprecated_key = not deprecated_version(pkg, version)
         return (deprecated_key, *concretization_version_order(version_info))
 
     version, _ = max(pkg.versions.items(), key=_version_order)
     return version
 
 
-def non_preferred_version(node: spack.spec.Spec) -> bool:
-    """Returns True if the spec version is not the preferred one, according to the package.py"""
+def non_preferred_version(node: spack.spec.Spec) -> spack.enums.PartStyle:
+    """Returns :attr:`~spack.enums.PartStyle.HIGHLIGHT` if the spec version is not the preferred
+    one according to package.py, :attr:`~spack.enums.PartStyle.NORMAL` otherwise.
+    """
     if not node.versions.concrete:
-        return False
+        return spack.enums.PartStyle.NORMAL
 
     try:
-        return node.version != preferred_version(node.package)
+        is_preferred = node.version == preferred_version(node.package)
     except ValueError:
-        return False
+        return spack.enums.PartStyle.NORMAL
+
+    return spack.enums.PartStyle.NORMAL if is_preferred else spack.enums.PartStyle.HIGHLIGHT
 
 
-def non_default_variant(node: spack.spec.Spec, variant_name: str) -> bool:
-    """Returns True if the variant in the spec has a non-default value."""
+def non_default_variant(node: spack.spec.Spec, variant_name: str) -> spack.enums.PartStyle:
+    """Return :attr:`~spack.enums.PartStyle.HIGHLIGHT` if the variant has a non-default value,
+    :attr:`~spack.enums.PartStyle.NORMAL` otherwise.
+
+    Intended for use as ``variant_style_fn`` in :meth:`~spack.spec.Spec.format`.
+    """
     try:
         default_variant = node.package.get_variant(variant_name).make_default()
-        return not node.satisfies(str(default_variant))
+        is_non_default = not node.satisfies(str(default_variant))
     except ValueError:
-        # This is the case for special variants like "patches" etc.
-        return False
+        # Special variants like "patches" have no meaningful default.
+        return spack.enums.PartStyle.NORMAL
+
+    return spack.enums.PartStyle.HIGHLIGHT if is_non_default else spack.enums.PartStyle.NORMAL
 
 
 def sort_by_pkg_preference(
-    versions: Iterable[Union[GitVersion, StandardVersion]],
-    *,
-    pkg: Union[PackageBase, Type[PackageBase]],
-) -> List[Union[GitVersion, StandardVersion]]:
+    versions: Iterable[ConcreteVersion], *, pkg: Union[PackageBase, Type[PackageBase]]
+) -> List[ConcreteVersion]:
     """Sorts the list of versions passed in input according to the preferences in the package. The
     return value does not contain duplicate versions. Most preferred versions first.
     """
@@ -2642,8 +2800,8 @@ def sort_by_pkg_preference(
 
 
 def concretization_version_order(
-    version_info: Tuple[Union[GitVersion, StandardVersion], dict],
-) -> Tuple[bool, bool, bool, bool, Union[GitVersion, StandardVersion]]:
+    version_info: Tuple[ConcreteVersion, dict],
+) -> Tuple[bool, bool, bool, bool, ConcreteVersion]:
     """Version order key for concretization, where preferred > not preferred,
     finite > any infinite component; only if all are the same, do we use default version
     ordering.
@@ -2676,24 +2834,6 @@ class PackageStillNeededError(InstallError):
 
 class InvalidPackageOpError(PackageError):
     """Raised when someone tries perform an invalid operation on a package."""
-
-
-class ExtensionError(PackageError):
-    """Superclass for all errors having to do with extension packages."""
-
-
-class ActivationError(ExtensionError):
-    """Raised when there are problems activating an extension."""
-
-    def __init__(self, msg, long_msg=None):
-        super().__init__(msg, long_msg)
-
-
-class DependencyConflictError(spack.error.SpackError):
-    """Raised when the dependencies cannot be flattened as asked for."""
-
-    def __init__(self, conflict):
-        super().__init__("%s conflicts with another file in the flattened directory." % (conflict))
 
 
 class ManualDownloadRequiredError(InvalidPackageOpError):

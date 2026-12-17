@@ -211,6 +211,14 @@ def test_deprecated_properties(module_suffixes_schema):
     v.validate(data)
 
 
+def test_shared_linking_bind_is_deprecated():
+    import spack.schema.config
+
+    v = spack.schema.Validator(spack.schema.config.schema)
+    with pytest.warns(UserWarning, match="shared_linking:bind is deprecated"):
+        v.validate({"config": {"shared_linking": {"bind": True}}})
+
+
 def test_ordereddict_merge_order():
     """ "Test that source keys come before dest keys in merge_yaml results."""
     source = syaml.syaml_dict([("k1", "v1"), ("k2", "v2"), ("k3", "v3")])

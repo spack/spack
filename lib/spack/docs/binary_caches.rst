@@ -7,7 +7,9 @@
    :description lang=en:
       Discover how to create, use, and manage build caches in Spack to share pre-built binary packages and speed up installations.
 
-.. _binary_caches:
+.. index::
+   single: buildcache; using
+   :name: binary_caches
 
 Build Caches
 ============
@@ -79,6 +81,9 @@ You can see that the mirror is added with ``spack mirror list`` as follows:
     spack-public       https://spack-llnl-mirror.s3-us-west-2.amazonaws.com/
 
 
+.. index::
+   single: build cache index; updating
+
 At this point, you've created a build cache, but Spack hasn't indexed it, so if you run ``spack buildcache list``, you won't see any results.
 You need to index this new build cache as follows:
 
@@ -135,6 +140,7 @@ For example, to combine all of the commands above to add the E4S build cache and
     $ spack install --use-buildcache only <package>
 
 The ``--install`` and ``--trust`` flags install keys to the keyring and trust all downloaded keys.
+Add ``--yes-to-all`` to trust them without confirmation, for example in scripts.
 
 
 Build Cache Index Views
@@ -224,14 +230,15 @@ Creating and Trusting GPG keys
 
 Spack has support for signing and verifying packages using GPG keys.
 A separate keyring is used for Spack, so any keys available in the user's home directory are not used.
+The keyring lives in ``config:gpg_path`` (``$data_home/gpg`` by default), unless :envvar:`SPACK_GNUPGHOME` is set.
 
 ``spack gpg init``
 ^^^^^^^^^^^^^^^^^^
 
 When Spack is first installed, its keyring is empty.
-Keys stored in :file:`var/spack/gpg` are the default keys for a Spack installation.
-These keys may be imported by running ``spack gpg init``.
-This will import the default keys into the keyring as trusted keys.
+``spack gpg init`` imports every ``*.key`` file under ``config:gpg_keys_path`` (``$data_home/gpg-keys`` by default) into the keyring as a trusted key.
+A site may override the default from ``/etc/spack/config.yaml`` to a shared location and place keys there that every user should trust; a fresh Spack checkout has no keys in it.
+For a Spack instance upgraded from 1.2 or earlier, the keyring and keys directory stay under ``$spack`` (``opt/spack/gpg`` and ``var/spack/gpg``) until they are :ref:`migrated <where_spack_writes_data>`.
 
 Trusting keys
 ^^^^^^^^^^^^^
@@ -332,6 +339,8 @@ The ``mirrors.yaml`` has to be edited directly to specify include and exclude pa
        - "^mpich"  # and any spec that depends on mpich
 
 
+.. index:: relocation
+
 Relocation
 ----------
 
@@ -351,6 +360,8 @@ To reduce the likelihood of this happening, it is highly recommended to add padd
        root: /opt/spack
        padded_length: 128
 
+
+.. index:: autopush
 
 Automatic Push to a Build Cache
 ---------------------------------
@@ -387,7 +398,24 @@ will have the same effect as
 
     Packages are automatically pushed to a build cache only if they are built from source.
 
-.. _binary_caches_oci:
+By default, a failure to push a package to a build cache fails its installation.
+To print a warning instead and keep the installed package, use the long form of the ``autopush`` setting of the mirror in ``mirrors.yaml``:
+
+.. code-block:: yaml
+
+    mirrors:
+      <name>:
+        url: <url or path>
+        autopush:
+          enable: true
+          fail_on_error: false
+
+This can be useful in CI, where a temporarily unavailable build cache should not fail the build.
+
+.. index::
+   single: buildcache; OCI registries
+   single: OCI registry
+   :name: binary_caches_oci
 
 OCI / Docker V2 Registries as Build Cache
 -----------------------------------------
@@ -595,7 +623,9 @@ Arguments  Description
 ``-y``     answer yes to all trust all keys downloaded
 =========  ==============================================
 
-.. _build_cache_layout:
+.. index::
+   single: buildcache; layout
+   :name: build_cache_layout
 
 Build Cache Layout
 ------------------
@@ -631,7 +661,7 @@ Such a file would live in the versioned spec manifests directory of a binary mir
        },
        {
          "contentLength": 1000,
-         "mediaType": "application/vnd.spack.spec.v5+json",
+         "mediaType": "application/vnd.spack.spec.v6+json",
          "compression": "gzip",
          "checksumAlgorithm": "sha256",
          "checksum": "fba751c4796536737c9acbb718dad7429be1fa485f5585d450ab8b25d12ae041"
@@ -691,7 +721,7 @@ While an example spec manifest (i.e., a manifest for a binary package) is shown 
      "data": [
        {
          "contentLength": 6411,
-         "mediaType": "application/vnd.spack.db.v8+json",
+         "mediaType": "application/vnd.spack.db.v9+json",
          "compression": "none",
          "checksumAlgorithm": "sha256",
          "checksum": "225a3e9da24d201fdf9d8247d66217f5b3f4d0fc160db1498afd998bfd115234"
@@ -699,9 +729,14 @@ While an example spec manifest (i.e., a manifest for a binary package) is shown 
      ]
    }
 
-Some things to note about this manifest are that it points to a blob that is not compressed (``compression: "none"``) and that the ``mediaType`` is one we have not seen yet, ``application/vnd.spack.db.v8+json``.
+Some things to note about this manifest are that it points to a blob that is not compressed (``compression: "none"``) and that the ``mediaType`` is one we have not seen yet, ``application/vnd.spack.db.v9+json``.
 The decision not to compress build cache indices stems from the fact that Spack does not yet sign build cache index manifests.
 Once that changes, you may start to see these indices stored as compressed blobs.
+
+The media type ``application/vnd.spack.db.v8+json`` refers to the database format.
+A build cache index manifest can contain multiple indices under different media types, which ensures that different versions of Spack can use the same build cache.
+Spack fetches the build cache index that corresponds to the latest media type it supports, and similarly pushes using the latest media type.
+If you upgrade Spack and push to an existing build cache, older versions of Spack will continue to be able to use the build cache, but won't be able to reuse the specs pushed by the newest version of Spack.
 
 For completeness, here are examples of manifests for the other two types of entities you might find in a Spack build cache.
 First, a public key manifest:

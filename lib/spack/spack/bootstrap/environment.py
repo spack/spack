@@ -20,7 +20,7 @@ import spack.spec
 import spack.stage
 import spack.tengine
 import spack.util.gpg
-from spack.llnl.util import tty
+from spack.util import tty
 
 from .config import root_path, spec_for_current_python, store_path
 from .core import _add_externals_if_missing
@@ -99,7 +99,7 @@ class BootstrapEnvironment(spack.environment.Environment):
                     download_and_trust_key()
                     fetch_policy = (
                         "cache_only"
-                        if not spack.config.get("bootstrap:dev:enable_source", False)
+                        if not spack.config.CONFIG.get("bootstrap:dev:enable_source", False)
                         else "auto"
                     )
                     try:
@@ -174,7 +174,7 @@ def download_and_trust_key():
     with open(fingerprint_file, "r", encoding="utf-8") as f:
         fingerprint, key_endpoint = f.readline().strip("\n").split(";")
     fingerprint = fingerprint.strip().upper()
-    with spack.stage.Stage(key_endpoint) as stage:
+    with spack.stage.stage_from_config(key_endpoint, config=spack.config.CONFIG) as stage:
         try:
             stage.fetch()
         except spack.error.FetchError as e:

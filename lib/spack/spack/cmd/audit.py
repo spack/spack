@@ -5,10 +5,12 @@ import argparse
 import warnings
 
 import spack.audit
-import spack.llnl.util.tty as tty
-import spack.llnl.util.tty.colify
-import spack.llnl.util.tty.color as cl
+import spack.caches
+import spack.config
 import spack.repo
+import spack.util.tty.colify
+import spack.util.tty.color as cl
+from spack.util import tty
 
 description = "audit configuration files, packages, etc."
 section = "packaging"
@@ -20,7 +22,7 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
     sp = subparser.add_subparsers(metavar="SUBCOMMAND", dest="subcommand")
 
     # Audit configuration files
-    sp.add_parser("configs", help="audit configuration files")
+    configs_parser = sp.add_parser("configs", help="audit configuration files")
 
     # Audit package recipes
     external_parser = sp.add_parser("externals", help="check external detection in packages")
@@ -48,6 +50,17 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
             help="package to be analyzed (if none all packages will be processed)",
         )
 
+    for group_name, group_parser in (("configs", configs_parser), ("packages", pkg_parser)):
+        group_parser.add_argument(
+            "--skip",
+            action="append",
+            default=[],
+            choices=spack.audit.check_ids(group_name),
+            metavar="ID",
+            help="do not run the check with this ID, as shown by ``spack audit list`` "
+            "(can be repeated)",
+        )
+
     # List all checks
     sp.add_parser("list", help="list available checks and exits")
 
@@ -55,13 +68,22 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
 def configs(parser, args):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        reports = spack.audit.run_group(args.subcommand)
+        reports = spack.audit.run_group(args.subcommand, skip=args.skip)
         _process_reports(reports)
+
+
+def _ensure_repos_are_valid() -> None:
+    """Exit with an error if any configured package repository cannot be constructed."""
+    descriptors = spack.repo.RepoDescriptors.from_config(spack.config.CONFIG)
+    _, errors = descriptors.construct(cache=spack.caches.MISC_CACHE)
+    if errors:
+        details = "\n".join(f"  {path}: {error}" for path, error in errors.items())
+        tty.die(f"cannot audit packages, some repositories could not be constructed:\n{details}")
 
 
 def packages(parser, args):
     pkgs = args.name or spack.repo.PATH.all_package_names()
-    reports = spack.audit.run_group(args.subcommand, pkgs=pkgs)
+    reports = spack.audit.run_group(args.subcommand, skip=args.skip, pkgs=pkgs)
     _process_reports(reports)
 
 
@@ -79,7 +101,7 @@ def externals(parser, args):
     if args.list_externals:
         msg = "@*{The following packages have detection tests:}"
         tty.msg(cl.colorize(msg))
-        spack.llnl.util.tty.colify.colify(spack.audit.packages_with_detection_tests(), indent=2)
+        spack.util.tty.colify.colify(spack.audit.packages_with_detection_tests(), indent=2)
         return
 
     pkgs = args.name or spack.repo.PATH.all_package_names()
@@ -93,9 +115,10 @@ def list(parser, args):
         for tag in check_tags:
             audit_obj = spack.audit.CALLBACKS[tag]
             print("  " + audit_obj.description)
+            for check in audit_obj.callbacks:
+                details = f": {check.function.__doc__}" if args.verbose else ""
+                print(f"    {check.id}{details}")
             if args.verbose:
-                for idx, fn in enumerate(audit_obj.callbacks):
-                    print("    {0}. ".format(idx + 1) + fn.__doc__)
                 print()
         print()
 
@@ -108,17 +131,24 @@ def audit(parser, args):
         "packages-https": packages_https,
         "list": list,
     }
+    if args.subcommand not in ("configs", "list"):
+        _ensure_repos_are_valid()
     subcommands[args.subcommand](parser, args)
 
 
-def _process_reports(reports):
-    for check, errors in reports:
+def _process_reports(reports) -> None:
+    for tag, errors, skipped in reports:
+        suffix = f" (skipped: {', '.join(skipped)})" if skipped else ""
         if errors:
             status = f"{len(errors)} issue{'' if len(errors) == 1 else 's'} found"
-            print(cl.colorize(f"{check}: @*r{{{status}}}"))
+            print(cl.colorize(f"{tag}: @*r{{{status}}}{suffix}"))
             numdigits = len(str(len(errors)))
             for idx, error in enumerate(errors):
                 print(f"{idx + 1:>{numdigits}}. {error}")
-            raise SystemExit(1)
+        elif len(skipped) == len(spack.audit.CALLBACKS[tag]):
+            print(cl.colorize(f"{tag}: @*y{{skipped}}"))
         else:
-            print(cl.colorize(f"{check}: @*g{{passed}}"))
+            print(cl.colorize(f"{tag}: @*g{{passed}}{suffix}"))
+
+    if any(errors for _, errors, _ in reports):
+        raise SystemExit(1)

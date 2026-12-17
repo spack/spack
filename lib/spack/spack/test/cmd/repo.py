@@ -15,9 +15,11 @@ import spack.environment as ev
 import spack.main
 import spack.repo
 import spack.repo_migrate
+import spack.util.filesystem
+from spack.config import Configuration
 from spack.error import SpackError
 from spack.util.executable import Executable
-from spack.util.filesystem import working_dir
+from spack.util.filesystem import symlink, working_dir
 
 repo = spack.main.SpackCommand("repo")
 env = spack.main.SpackCommand("env")
@@ -82,7 +84,11 @@ def test_repo_remove_by_scope(mutable_config, tmp_path: pathlib.Path):
 
 
 def test_env_repo_path_vars_substitution(
-    tmp_path: pathlib.Path, install_mockery, mutable_mock_env_path, monkeypatch
+    tmp_path: pathlib.Path,
+    install_mockery,
+    mutable_mock_env_path,
+    monkeypatch,
+    mutable_config: Configuration,
 ):
     """Test Spack correctly substitutes repo paths with environment variables when creating an
     environment from a manifest file."""
@@ -108,7 +114,7 @@ spack:
         # check that repo path was correctly substituted with the environment variable
         current_dir = os.getcwd()
         with ev.read("test") as newenv:
-            repos_specs = spack.config.get("repos", default={}, scope=newenv.scope_name)
+            repos_specs = mutable_config.get("repos", default={}, scope=newenv.scope_name)
             assert current_dir in repos_specs.values()
 
 
@@ -221,6 +227,55 @@ def test_repo_migrate(tmp_path: pathlib.Path, config):
     # new files are created and have updated contents
     assert pkg_py_7zip_new.read_bytes() == NEW_7ZIP
     assert pkg_py_numpy_new.read_bytes() == NEW_NUMPY
+
+
+def test_repo_migrate_relative_symlink(tmp_path: pathlib.Path, config):
+    """Symlinks between files in the repo point to the relocated files after migration"""
+    if not spack.util.filesystem.can_symlink():
+        pytest.skip("Repos with symlinks cannot be migrated without symlink privileges")
+    old_root, _ = spack.repo.create_repo(str(tmp_path), "org.repo", package_api=(1, 0))
+    pkgs_path = pathlib.Path(spack.repo.from_path(old_root).packages_path)
+    new_pkgs_path = pathlib.Path(old_root) / "spack_repo" / "org" / "repo" / "packages"
+
+    (pkgs_path / "7zip").mkdir(parents=True)
+    (pkgs_path / "py-numpy").mkdir(parents=True)
+    (pkgs_path / "7zip" / "package.py").write_bytes(OLD_7ZIP)
+    (pkgs_path / "py-numpy" / "package.py").write_bytes(OLD_NUMPY)
+    (pkgs_path / "7zip" / "fix.patch").write_bytes(b"patch contents")
+    symlink(os.path.join("..", "7zip", "fix.patch"), str(pkgs_path / "py-numpy" / "fix.patch"))
+
+    repo("migrate", "--fix", old_root)
+
+    new_link = new_pkgs_path / "py_numpy" / "fix.patch"
+    assert new_link.exists()
+    assert new_link.read_bytes() == b"patch contents"
+
+
+@pytest.mark.only_windows("Test is for Windows specific behavior")
+def test_repo_migrate_symlinks_without_symlink_support(
+    tmp_path: pathlib.Path, config, monkeypatch
+):
+    """Repos with symlinks are not migrated if symlinks cannot be created, and are left as is"""
+    if not spack.util.filesystem.can_symlink():
+        pytest.skip("Test requires symlink privileges to create the repo")
+    old_root, _ = spack.repo.create_repo(str(tmp_path), "org.repo", package_api=(1, 0))
+    pkgs_path = pathlib.Path(spack.repo.from_path(old_root).packages_path)
+    (pkgs_path / "7zip").mkdir(parents=True)
+    (pkgs_path / "py-numpy").mkdir(parents=True)
+    (pkgs_path / "7zip" / "package.py").write_bytes(OLD_7ZIP)
+    (pkgs_path / "py-numpy" / "package.py").write_bytes(OLD_NUMPY)
+    (pkgs_path / "7zip" / "fix.patch").write_bytes(b"patch contents")
+    symlink(os.path.join("..", "7zip", "fix.patch"), str(pkgs_path / "py-numpy" / "fix.patch"))
+
+    monkeypatch.setattr(spack.util.filesystem, "can_symlink", lambda: False)
+    err = io.StringIO()
+    success, _ = spack.repo_migrate.migrate_v1_to_v2(
+        spack.repo.from_path(old_root), patch_file=None, err=err
+    )
+
+    assert not success
+    assert "cannot create them" in err.getvalue()
+    assert not (pathlib.Path(old_root) / "spack_repo").exists()
 
 
 def test_migrate_diff(git: Executable, tmp_path: pathlib.Path):
@@ -700,24 +755,24 @@ def test_add_repo_git_url_detection_edge_cases(monkeypatch, test_url, expected_t
         assert isinstance(entry, str)
 
 
-def test_repo_set_git_config(mutable_config):
+def test_repo_set_git_config(mutable_config: Configuration):
     """Test that 'spack repo set' properly modifies git repository configurations."""
     # Set up initial git repository config in defaults scope
     git_url = "https://github.com/example/test-repo.git"
     initial_config = {"repos": {"test-repo": {"git": git_url}}}
-    spack.config.set("repos", initial_config["repos"], scope="site")
+    mutable_config.set("repos", initial_config["repos"], scope="site")
 
     # Test setting destination and paths
     repo("set", "--scope=user", "--destination", "/custom/path", "test-repo")
     repo("set", "--scope=user", "--path", "subdir1", "--path", "subdir2", "test-repo")
 
     # Check that the user config has the updated entry
-    user_repos = spack.config.get("repos", scope="user")
+    user_repos = mutable_config.get("repos", scope="user")
     assert user_repos["test-repo"]["paths"] == ["subdir1", "subdir2"]
     assert user_repos["test-repo"]["destination"] == "/custom/path"
 
     # Check that site scope is unchanged
-    site_repos = spack.config.get("repos", scope="site")
+    site_repos = mutable_config.get("repos", scope="site")
     assert "destination" not in site_repos["test-repo"]
 
 
@@ -726,8 +781,8 @@ def test_repo_set_nonexistent_repo(mutable_config):
         repo("set", "--destination", "/some/path", "nonexistent")
 
 
-def test_repo_set_does_not_work_on_local_path(mutable_config):
-    spack.config.set("repos", {"local-repo": "/local/path"}, scope="site")
+def test_repo_set_does_not_work_on_local_path(mutable_config: Configuration):
+    mutable_config.set("repos", {"local-repo": "/local/path"}, scope="site")
     with pytest.raises(SpackError, match="is not a git repository"):
         repo("set", "--destination", "/some/path", "local-repo")
 
@@ -899,7 +954,9 @@ def test_repo_list_json_output(mutable_config: spack.config.Configuration, tmp_p
         ("new_repo", ["--commit", "abc123"]),
     ],
 )
-def test_repo_update_successful_flags(monkeypatch, mutable_config, repo_name, flags):
+def test_repo_update_successful_flags(
+    monkeypatch, mutable_config: Configuration, repo_name, flags
+):
     """Test repo update with flags."""
 
     def mock_parse_config_descriptor(name, entry, lock):
@@ -908,14 +965,14 @@ def test_repo_update_successful_flags(monkeypatch, mutable_config, repo_name, fl
     monkeypatch.setattr(spack.repo, "parse_config_descriptor", mock_parse_config_descriptor)
     monkeypatch.setattr(spack.repo, "RemoteRepoDescriptor", MockDescriptor)
 
-    repos_config = spack.config.get("repos")
+    repos_config = mutable_config.get("repos")
     repos_config[repo_name] = {"git": "https://github.com/example/repo.git"}
-    spack.config.set("repos", repos_config)
+    mutable_config.set("repos", repos_config)
 
     repo("update", repo_name, *flags)
 
     # check that the branch,tag,commit was updated in the configuration
-    repos_config = spack.config.get("repos")
+    repos_config = mutable_config.get("repos")
 
     if "--branch" in flags:
         assert repos_config[repo_name]["branch"] == "develop"
@@ -963,10 +1020,10 @@ def test_repo_show_version_updates_success(mock_git_package_changes):
 
     with spack.repo.use_repositories(test_repo):
         # commits are ordered from newest to oldest after reversal
-        # commits[-2] = add v2.1.5, commits[-4] = add v2.1.7 and v2.1.8
+        # commits[-3] = add v2.1.5, commits[-5] = add v2.1.7 and v2.1.8
         # Find versions added between these commits
         # Includes v2.1.6 (git version), v2.1.7, and v2.1.8 (sha256 versions)
-        output = repo("show-version-updates", test_repo.root, commits[-2], commits[-4])
+        output = repo("show-version-updates", test_repo.root, commits[-3], commits[-5])
 
         # Verify all three versions are included
         assert "diff-test@" in output
@@ -997,8 +1054,8 @@ def test_repo_show_version_updates_excludes_manual_packages(monkeypatch, mock_gi
             "show-version-updates",
             "--no-manual-packages",
             test_repo.root,
-            commits[-2],
-            commits[-4],
+            commits[-3],
+            commits[-5],
         )
 
         # Package should be excluded
@@ -1022,8 +1079,8 @@ def test_repo_show_version_updates_excludes_non_redistributable(
             "show-version-updates",
             "--only-redistributable",
             test_repo.root,
-            commits[-2],
-            commits[-4],
+            commits[-3],
+            commits[-5],
         )
 
         # Package should be excluded
@@ -1036,10 +1093,10 @@ def test_repo_show_version_updates_excludes_git_versions(mock_git_package_change
     test_repo, _, commits = mock_git_package_changes
 
     with spack.repo.use_repositories(test_repo):
-        # commits[-3] = add v2.1.6 (git version), commits[-4] = add v2.1.7 and v2.1.8 (sha256)
+        # commits[-4] = add v2.1.6 (git version), commits[-5] = add v2.1.7 and v2.1.8 (sha256)
         # Without --no-git-versions, v2.1.6 would be included
         output = repo(
-            "show-version-updates", "--no-git-versions", test_repo.root, commits[-3], commits[-4]
+            "show-version-updates", "--no-git-versions", test_repo.root, commits[-4], commits[-5]
         )
 
         # v2.1.6 (git version) should be excluded
@@ -1065,7 +1122,7 @@ def test_repo_show_version_updates_excludes_deprecated(monkeypatch, mock_git_pac
 
         # Run show-version-updates with --no-deprecated flag
         output = repo(
-            "show-version-updates", "--no-deprecated", test_repo.root, commits[-2], commits[-4]
+            "show-version-updates", "--no-deprecated", test_repo.root, commits[-3], commits[-5]
         )
 
         # v2.1.7 (deprecated) should be excluded

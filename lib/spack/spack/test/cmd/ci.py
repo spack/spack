@@ -12,20 +12,20 @@ import pytest
 import spack.vendor.jsonschema
 
 import spack.binary_distribution
-import spack.ci as ci
 import spack.cmd
 import spack.cmd.ci
 import spack.concretize
 import spack.environment as ev
-import spack.hash_types as ht
 import spack.main
 import spack.paths
 import spack.repo
+import spack.reporters.cdash
 import spack.spec
 import spack.stage
 import spack.util.spack_yaml as syaml
 import spack.util.web
 import spack.version
+from spack import ci
 from spack.ci import gitlab as gitlab_generator
 from spack.ci.common import PipelineDag, PipelineOptions, SpackCIConfig
 from spack.ci.generator_registry import generator
@@ -33,7 +33,7 @@ from spack.cmd.ci import FAILED_CREATE_BUILDCACHE_CODE
 from spack.error import SpackError
 from spack.schema.database_index import schema as db_idx_schema
 from spack.test.conftest import MockHTTPResponse, RepoBuilder
-from spack.util.filesystem import mkdirp, working_dir
+from spack.util.filesystem import working_dir
 
 config_cmd = spack.main.SpackCommand("config")
 ci_cmd = spack.main.SpackCommand("ci")
@@ -56,57 +56,6 @@ def ci_base_environment(working_env, tmp_path: pathlib.Path):
     os.environ["CI_PROJECT_DIR"] = str(tmp_path)
     os.environ["CI_PIPELINE_ID"] = "7192"
     os.environ["CI_JOB_NAME"] = "mock"
-
-
-@pytest.fixture(scope="function")
-def mock_git_repo(git, tmp_path: pathlib.Path):
-    """Create a mock git repo with two commits, the last one creating
-    a .gitlab-ci.yml"""
-
-    repo_path = str(tmp_path / "mockspackrepo")
-    mkdirp(repo_path)
-
-    with working_dir(repo_path):
-        git("init")
-
-        git("config", "--local", "user.email", "testing@spack.io")
-        git("config", "--local", "user.name", "Spack Testing")
-
-        # This path is used to satisfy git root detection and detection of environment changed
-        path_to_env = os.path.sep.join(("no", "such", "env", "path", "spack.yaml"))
-        os.makedirs(os.path.dirname(path_to_env))
-        with open(path_to_env, "w", encoding="utf-8") as f:
-            f.write(
-                """
-spack:
-    specs:
-    - a
-"""
-            )
-
-        git("add", path_to_env)
-
-        with open("README.md", "w", encoding="utf-8") as f:
-            f.write("# Introduction")
-
-        # initial commit with README
-        git("add", "README.md")
-        git("-c", "commit.gpgsign=false", "commit", "-m", "initial commit")
-
-        with open(".gitlab-ci.yml", "w", encoding="utf-8") as f:
-            f.write(
-                """
-testjob:
-    script:
-        - echo "success"
-            """
-            )
-
-        # second commit, adding a .gitlab-ci.yml
-        git("add", ".gitlab-ci.yml")
-        git("-c", "commit.gpgsign=false", "commit", "-m", "add a .gitlab-ci.yml")
-
-        yield repo_path
 
 
 @pytest.fixture()
@@ -424,6 +373,28 @@ spack:
     assert "dependency-install" in found
 
 
+def test_ci_generate_skips_install_false(ci_generate_test, tmp_path: pathlib.Path):
+    """Roots marked install: false get no build jobs"""
+    _, outputfile, _ = ci_generate_test(
+        f"""\
+spack:
+  specs:
+    - dependency-install
+    - spec: dependent-install
+      install: false
+  mirrors:
+    buildcache-destination: {tmp_path / "ci-mirror"}
+  ci:
+    pipeline-gen:
+    - build-job:
+        tags: [donotcare]
+"""
+    )
+    jobs = syaml.load(outputfile.read_text())
+    assert any("dependency-install" in job for job in jobs)
+    assert not any("dependent-install" in job for job in jobs)
+
+
 def test_ci_generate_for_pr_pipeline(ci_generate_test, tmp_path: pathlib.Path, monkeypatch):
     """Test generation of a PR pipeline with disabled rebuild-index"""
     monkeypatch.setenv("SPACK_PIPELINE_TYPE", "spack_pull_request")
@@ -640,6 +611,8 @@ def test_ci_rebuild_mock_success(
     rebuild_env = create_rebuild_env(tmp_path, pkg_name, broken_tests)
 
     monkeypatch.setattr(spack.cmd.ci, "SPACK_COMMAND", "echo")
+    # the cdash url in the environment is fake; never upload reports to it
+    monkeypatch.setattr(spack.reporters.cdash.CDash, "upload", lambda self, filename: None)
 
     with working_dir(rebuild_env.env_dir):
         activate_rebuild_env(tmp_path, pkg_name, rebuild_env)
@@ -692,6 +665,34 @@ def test_ci_rebuild_mock_failure_to_push(
         with pytest.raises(spack.main.SpackCommandError) as e:
             ci_cmd("rebuild")
         assert e.value.code == FAILED_CREATE_BUILDCACHE_CODE
+
+
+@pytest.mark.parametrize("push", [True, False])
+def test_ci_rebuild_push(
+    tmp_path: pathlib.Path,
+    working_env,
+    mutable_mock_env_path,
+    install_mockery,
+    mock_gnupghome,
+    mock_fetch,
+    mock_binary_index,
+    ci_base_environment,
+    monkeypatch,
+    push,
+):
+    pkg_name = "trivial-install-test-package"
+    rebuild_env = create_rebuild_env(tmp_path, pkg_name)
+
+    # install in-process; the subprocess `spack install` the job runs becomes a no-op
+    monkeypatch.setattr(spack.cmd.ci, "SPACK_COMMAND", "true")
+
+    with working_dir(rebuild_env.env_dir):
+        activate_rebuild_env(tmp_path, pkg_name, rebuild_env)
+        install_cmd("--no-add", f"/{rebuild_env.root_spec_dag_hash}")
+
+        ci_cmd("rebuild", "--push" if push else "--no-push")
+
+    assert rebuild_env.mirror_dir.exists() == push
 
 
 def test_ci_require_signing(
@@ -852,7 +853,7 @@ spack:
             install_cmd("--keep-stage")
 
             concrete_spec = list(current_env.roots())[0]
-            spec_json = concrete_spec.to_json(hash=ht.dag_hash)
+            spec_json = concrete_spec.to_json()
             json_path = str(tmp_path / "spec.json")
             with open(json_path, "w", encoding="utf-8") as ypfd:
                 ypfd.write(spec_json)
@@ -1119,7 +1120,7 @@ spack:
         with ev.read("test"):
             concrete_spec = spack.concretize.concretize_one("callpath")
             with open(tmp_path / "spec.json", "w", encoding="utf-8") as f:
-                f.write(concrete_spec.to_json(hash=ht.dag_hash))
+                f.write(concrete_spec.to_json())
 
             install_cmd("--fake", str(tmp_path / "spec.json"))
             buildcache_cmd("push", "-u", "-f", mirror_url, "callpath")
@@ -1127,16 +1128,6 @@ spack:
 
             output = buildcache_cmd("list", "-L", "--allarch")
             assert concrete_spec.dag_hash() + " callpath" in output
-
-
-def test_ci_get_stack_changed(mock_git_repo, monkeypatch):
-    """Test that we can detect the change to .gitlab-ci.yml in a
-    mock spack git repo."""
-    monkeypatch.setattr(spack.paths, "prefix", mock_git_repo)
-    fake_env_path = os.path.join(
-        spack.paths.prefix, os.path.sep.join(("no", "such", "env", "path"))
-    )
-    assert ci.stack_changed(fake_env_path) is True
 
 
 def test_ci_generate_prune_untouched(
@@ -1420,7 +1411,7 @@ spack:
 
             job_spec = env.concrete_roots()[0]
             with open(repro_dir / "archivefiles.json", "w", encoding="utf-8") as f:
-                f.write(job_spec.to_json(hash=ht.dag_hash))
+                f.write(job_spec.to_json())
                 artifacts_root = repro_dir / "jobs_scratch_dir"
                 pipeline_path = artifacts_root / "pipeline.yml"
 
@@ -1723,12 +1714,12 @@ def dynamic_mapping_setup(tmp_path: pathlib.Path):
     filename = str(tmp_path / "spack.yaml")
     with open(filename, "w", encoding="utf-8") as f:
         f.write(
-            """\
+            f"""\
 spack:
   specs:
     - pkg-a
   mirrors:
-    buildcache-destination: https://my.fake.mirror
+    buildcache-destination: {(tmp_path / "buildcache").as_uri()}
   ci:
     pipeline-gen:
     - dynamic-mapping:
@@ -2036,35 +2027,53 @@ spack:
 
 
 @pytest.fixture
+def fetch_url_exists(monkeypatch):
+    """Force URLs to always be valid without attempting to fetch."""
+    monkeypatch.setattr(spack.util.web, "url_exists", lambda url: True)
+
+
+@pytest.fixture
+def fetch_url_maybe_exists(monkeypatch):
+    """Force URLs to be valid *unless* they're version 2.1.4"""
+
+    def url_exists(url, **kwargs):
+        return "2.1.4" not in url
+
+    monkeypatch.setattr(spack.util.web, "url_exists", url_exists)
+
+
+@pytest.fixture
 def fetch_versions_match(monkeypatch):
     """Fake successful checksums returned from downloaded tarballs."""
 
     def get_checksums_for_versions(url_by_version, package_name, **kwargs):
         pkg_cls = spack.repo.PATH.get_pkg_class(package_name)
-        return {v: pkg_cls.versions[v]["sha256"] for v in url_by_version}
+        hashes = {v: pkg_cls.versions[v]["sha256"] for v in url_by_version}
+        return spack.stage.ChecksumResult(hashes=hashes, failures={})
 
     monkeypatch.setattr(spack.stage, "get_checksums_for_versions", get_checksums_for_versions)
-    monkeypatch.setattr(spack.util.web, "url_exists", lambda url: True)
 
 
 @pytest.fixture
 def fetch_versions_invalid(monkeypatch):
-    """Fake successful checksums returned from downloaded tarballs."""
+    """Fake *invalid* checksums returned from downloaded tarballs."""
 
     def get_checksums_for_versions(url_by_version, package_name, **kwargs):
-        return {
+        hashes = {
             v: "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890"
             for v in url_by_version
         }
+        return spack.stage.ChecksumResult(hashes=hashes, failures={})
 
     monkeypatch.setattr(spack.stage, "get_checksums_for_versions", get_checksums_for_versions)
-    monkeypatch.setattr(spack.util.web, "url_exists", lambda url: True)
 
 
 @pytest.mark.parametrize("versions", [["2.1.4"], ["2.1.4", "2.1.5"]])
-def test_ci_validate_standard_versions_valid(capfd, mock_packages, fetch_versions_match, versions):
+def test_ci_validate_standard_versions_valid(
+    capfd, mock_packages, fetch_url_exists, fetch_versions_match, versions
+):
     spec = spack.spec.Spec("diff-test")
-    pkg = spack.repo.PATH.get_pkg_class(spec.name)(spec)
+    pkg = mock_packages.get_pkg_class(spec.name)(spec)
     version_list = [spack.version.Version(v) for v in versions]
 
     assert spack.cmd.ci.validate_standard_versions(pkg, version_list)
@@ -2076,10 +2085,10 @@ def test_ci_validate_standard_versions_valid(capfd, mock_packages, fetch_version
 
 @pytest.mark.parametrize("versions", [["2.1.4"], ["2.1.4", "2.1.5"]])
 def test_ci_validate_standard_versions_invalid(
-    capfd, mock_packages, fetch_versions_invalid, versions
+    capfd, mock_packages, fetch_url_exists, fetch_versions_invalid, versions
 ):
     spec = spack.spec.Spec("diff-test")
-    pkg = spack.repo.PATH.get_pkg_class(spec.name)(spec)
+    pkg = mock_packages.get_pkg_class(spec.name)(spec)
     version_list = [spack.version.Version(v) for v in versions]
 
     assert spack.cmd.ci.validate_standard_versions(pkg, version_list) is False
@@ -2089,12 +2098,44 @@ def test_ci_validate_standard_versions_invalid(
         assert f"Invalid checksum found diff-test@{version}" in err
 
 
+@pytest.mark.parametrize("versions", [["2.1.4"], ["2.1.4", "2.1.5"]])
+def test_ci_validate_standard_versions_invalid_url(
+    capfd, mock_packages, fetch_url_maybe_exists, fetch_versions_match, versions
+):
+    spec = spack.spec.Spec("diff-test")
+    pkg = spack.repo.PATH.get_pkg_class(spec.name)(spec)
+    version_list = [spack.version.Version(v) for v in versions]
+
+    assert spack.cmd.ci.validate_standard_versions(pkg, version_list) is False
+
+    out, err = capfd.readouterr()
+    assert "No valid URLs found for diff-test@2.1.4" in err
+    assert "No valid URLs found for diff-test@2.1.5" not in err
+    if "2.1.5" in versions:
+        assert "Validated diff-test@2.1.5" in out
+
+
+def test_ci_validate_standard_versions_invalid_both(
+    capfd, mock_packages, fetch_url_maybe_exists, fetch_versions_invalid
+):
+    spec = spack.spec.Spec("diff-test")
+    pkg = spack.repo.PATH.get_pkg_class(spec.name)(spec)
+    versions = ["2.1.4", "2.1.5"]
+    version_list = [spack.version.Version(v) for v in versions]
+
+    assert spack.cmd.ci.validate_standard_versions(pkg, version_list) is False
+
+    out, err = capfd.readouterr()
+    assert "No valid URLs found for diff-test@2.1.4" in err
+    assert "Invalid checksum found diff-test@2.1.5" in err
+
+
 @pytest.mark.parametrize("versions", [[("1.0", -2)], [("1.1", -4), ("2.0", -6)]])
 def test_ci_validate_git_versions_valid(
     capfd, monkeypatch, mock_packages, mock_git_version_info, versions
 ):
     spec = spack.spec.Spec("diff-test")
-    pkg_class = spack.repo.PATH.get_pkg_class(spec.name)
+    pkg_class = mock_packages.get_pkg_class(spec.name)
     pkg = pkg_class(spec)
     version_list = [spack.version.Version(v) for v, _ in versions]
 
@@ -2118,7 +2159,7 @@ def test_ci_validate_git_versions_bad_tag(
     capfd, monkeypatch, mock_packages, mock_git_version_info, versions
 ):
     spec = spack.spec.Spec("diff-test")
-    pkg_class = spack.repo.PATH.get_pkg_class(spec.name)
+    pkg_class = mock_packages.get_pkg_class(spec.name)
     pkg = pkg_class(spec)
     version_list = [spack.version.Version(v) for v, _ in versions]
 
@@ -2142,7 +2183,7 @@ def test_ci_validate_git_versions_invalid(
     capfd, monkeypatch, mock_packages, mock_git_version_info, versions
 ):
     spec = spack.spec.Spec("diff-test")
-    pkg_class = spack.repo.PATH.get_pkg_class(spec.name)
+    pkg_class = mock_packages.get_pkg_class(spec.name)
     pkg = pkg_class(spec)
     version_list = [spack.version.Version(v) for v, _ in versions]
 
@@ -2236,9 +2277,10 @@ def test_ci_verify_versions_valid(
     with spack.repo.use_repositories(repo):
         monkeypatch.setattr(spack.repo, "builtin_repo", lambda: repo)
 
-        out = ci_cmd("verify-versions", commits[-1], commits[-3])
+        out = ci_cmd("verify-versions", commits[-2], commits[-4])
         assert "Validated diff-test@2.1.5" in out
         assert "Validated diff-test@2.1.6" in out
+        assert "Validated diff-test@2.1.7" not in out
 
 
 def test_ci_verify_versions_invalid(
@@ -2252,9 +2294,10 @@ def test_ci_verify_versions_invalid(
     with spack.repo.use_repositories(repo):
         monkeypatch.setattr(spack.repo, "builtin_repo", lambda: repo)
 
-        out = ci_cmd("verify-versions", commits[-1], commits[-3], fail_on_error=False)
+        out = ci_cmd("verify-versions", commits[-2], commits[-4], fail_on_error=False)
         assert "Invalid checksum found diff-test@2.1.5" in out
         assert "Invalid commit for diff-test@2.1.6" in out
+        assert "diff-test@2.1.7" not in out
 
 
 def test_ci_verify_versions_standard_duplicates(
@@ -2267,19 +2310,39 @@ def test_ci_verify_versions_standard_duplicates(
     with spack.repo.use_repositories(repo):
         monkeypatch.setattr(spack.repo, "builtin_repo", lambda: repo)
 
-        out = ci_cmd("verify-versions", commits[-3], commits[-4], fail_on_error=False)
-        print(f"'{out}'")
+        out = ci_cmd("verify-versions", commits[-4], commits[-5], fail_on_error=False)
+        assert "Validated diff-test@2.1.5" not in out
+        assert "Validated diff-test@2.1.6" not in out
         assert "Validated diff-test@2.1.7" in out
         assert "Invalid checksum found diff-test@2.1.8" in out
 
 
 def test_ci_verify_versions_manual_package(monkeypatch, mock_packages, mock_git_package_changes):
     repo, _, commits = mock_git_package_changes
-    with spack.repo.use_repositories(repo):
+    with spack.repo.use_repositories(repo) as repos:
         monkeypatch.setattr(spack.repo, "builtin_repo", lambda: repo)
 
-        pkg_class = spack.repo.PATH.get_pkg_class("diff-test")
+        pkg_class = repos.get_pkg_class("diff-test")
         monkeypatch.setattr(pkg_class, "manual_download", True)
 
-        out = ci_cmd("verify-versions", commits[-1], commits[-2])
+        out = ci_cmd("verify-versions", commits[-2], commits[-3])
         assert "Skipping manual download package: diff-test" in out
+
+
+def test_ci_validate_standard_versions_fetch_failure(
+    capfd, mock_packages, fetch_url_exists, monkeypatch
+):
+    """Tests that a version whose archive cannot be fetched fails validation."""
+
+    def get_checksums_for_versions(url_by_version, package_name, **kwargs):
+        failures = {v: "GET returned 503" for v in url_by_version}
+        return spack.stage.ChecksumResult(hashes={}, failures=failures)
+
+    monkeypatch.setattr(spack.stage, "get_checksums_for_versions", get_checksums_for_versions)
+    spec = spack.spec.Spec("diff-test")
+    pkg = mock_packages.get_pkg_class(spec.name)(spec)
+
+    assert spack.cmd.ci.validate_standard_versions(pkg, [spack.version.Version("2.1.5")]) is False
+
+    out, err = capfd.readouterr()
+    assert "Could not fetch diff-test@2.1.5: GET returned 503" in err

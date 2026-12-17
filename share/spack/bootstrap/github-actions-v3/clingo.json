@@ -1,0 +1,464 @@
+{
+  "verified": [
+    {
+      "spec": "clingo-bootstrap@spack platform=darwin target=aarch64 +python ^python@3.10",
+      "binaries": [
+        [
+          "clingo-bootstrap",
+          "6d4sptiyhlfjfy6s67j543dlqyadoxbz",
+          "d7ba97d662958b0e338fa57a2a0903102ee42b06097404a7abe129016705ecdb"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=darwin target=aarch64 +python ^python@3.11",
+      "binaries": [
+        [
+          "clingo-bootstrap",
+          "ej3xdozejo6wuckcsxdcml3cmhpxqztn",
+          "c37ae3b753fab61cd67db6cc28b6530088fb893d8adc801df0703b6372ceccfd"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=darwin target=aarch64 +python ^python@3.12",
+      "binaries": [
+        [
+          "clingo-bootstrap",
+          "zjcjjtnzfi7etnq7hxchwnis5khz5sn6",
+          "cded75ae8cf46878c2946f81f96b2da5808919b7d25e94280db43f98e700f9d8"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=darwin target=aarch64 +python ^python@3.13",
+      "binaries": [
+        [
+          "clingo-bootstrap",
+          "tjeo2isrxeukuegql2few6uzgbrtk32u",
+          "e7c6e677921f14c04ee090f8ef871b80b49be81e18de72e06c06295bca3d098e"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=darwin target=aarch64 +python ^python@3.14",
+      "binaries": [
+        [
+          "clingo-bootstrap",
+          "njbxjygydfhqyy44oqx5byi6i44jorvf",
+          "ddaf8662fb07852b6b973529b66ab562b59880381f2779db7b0739d88ac1257f"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=darwin target=aarch64 +python ^python@3.15",
+      "binaries": [
+        [
+          "clingo-bootstrap",
+          "kq763qrj7awafn6z3lti5xsjtru2lqo4",
+          "f1e05bb813d7e897b98c2ab87cc474f8c48febc47088295c0600caa8502e7fe6"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=darwin target=aarch64 +python ^python@3.8",
+      "binaries": [
+        [
+          "clingo-bootstrap",
+          "243q2czho7u5ew33wani6q7g75w22om5",
+          "ddd43d1c1b34f4139cbebda773253d4c10cba02f65ef1914bf3f7ea23f7a6c68"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=darwin target=aarch64 +python ^python@3.9",
+      "binaries": [
+        [
+          "clingo-bootstrap",
+          "5uzowxq6pjxdibuug66hvl62mdd7dn2b",
+          "eb472faecd1bf7a1235169cf3858153be3f9b3f9d537d9a0ec7e3b4857026660"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=darwin target=x86_64 +python ^python@3.10",
+      "binaries": [
+        [
+          "clingo-bootstrap",
+          "hwhcml5ttmiaufrcmyz34t7yjl55i2cd",
+          "eea2bfbe80f65019cdc2f4e9fe339fd6bf889ea79602150da411c21610710342"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=darwin target=x86_64 +python ^python@3.11",
+      "binaries": [
+        [
+          "clingo-bootstrap",
+          "iyikc3faaomqwi62c74igxxcjgmx2v4g",
+          "e14671a6124601dbdc6e89966aa5bff6168d7e710d72d9c989439c23031e3723"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=darwin target=x86_64 +python ^python@3.12",
+      "binaries": [
+        [
+          "clingo-bootstrap",
+          "3b6iciy7ykvl3wrnkeqwx5zzzbfvm4u2",
+          "e7bd963d267d3ecca37cd26157e047273f7838d834dffac784b6c7fea8e3ad35"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=darwin target=x86_64 +python ^python@3.13",
+      "binaries": [
+        [
+          "clingo-bootstrap",
+          "4yswc5u7rpbnkr23ohc6fxhli3wxsgau",
+          "53463ded47b7f5f8c4c8487f810d0eb20f69d20379e89be437a627b4b2e6965a"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=darwin target=x86_64 +python ^python@3.14",
+      "binaries": [
+        [
+          "clingo-bootstrap",
+          "xct5cptjtv7vtqq6lfskahhiknkk65bf",
+          "9f4bafe3eaa4181cfe35de069d74a184d63c2f97a3c72154a4b991f81a0e425a"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=darwin target=x86_64 +python ^python@3.15",
+      "binaries": [
+        [
+          "clingo-bootstrap",
+          "xxrave7bljm7h5pm37wbdbwlz653t66k",
+          "55b1393de0174ec08bcb3e129ccd06deaf207599da71549094f4ed50c6ba2a0c"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=darwin target=x86_64 +python ^python@3.8",
+      "binaries": [
+        [
+          "clingo-bootstrap",
+          "2iphcwwy4aq5mkwnbcb3rckczuhxoh32",
+          "6c4a6f3896283a1ace2c6510f6d89262d1ca634e03f01eadf9ec3f67da9cc96b"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=darwin target=x86_64 +python ^python@3.9",
+      "binaries": [
+        [
+          "clingo-bootstrap",
+          "pm7flafev6jlu5jwiosphyybpxrhmdui",
+          "5c702b1e3432c5d97dab0cfb4997662655d695d5aafb4d9ecd7a5fbf3f533ec3"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=linux target=aarch64 +python ^python@3.10",
+      "binaries": [
+        [
+          "gcc-runtime",
+          "5qiam4xmhiixr3ohj6qjuhoxxm6d4y4w",
+          "5fc997d37d1670a9006823cb1a255ee222dde0f057b5745e291751f923155d6e"
+        ],
+        [
+          "clingo-bootstrap",
+          "lt5eybbuhcpot4x6nu7yjrmcmiw4ryhx",
+          "13795d856795e78c498e1384fb1718a5aac179ad5550991dfd885e299b48c3f8"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=linux target=aarch64 +python ^python@3.11",
+      "binaries": [
+        [
+          "gcc-runtime",
+          "5qiam4xmhiixr3ohj6qjuhoxxm6d4y4w",
+          "5fc997d37d1670a9006823cb1a255ee222dde0f057b5745e291751f923155d6e"
+        ],
+        [
+          "clingo-bootstrap",
+          "oo3ahqwa5qeeqtphhu3ac5j3ie7e3h3l",
+          "446d1fdd856ed30adb02760a854cf81d71f6211a9270f2ef37dcb87068682dea"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=linux target=aarch64 +python ^python@3.12",
+      "binaries": [
+        [
+          "gcc-runtime",
+          "5qiam4xmhiixr3ohj6qjuhoxxm6d4y4w",
+          "5fc997d37d1670a9006823cb1a255ee222dde0f057b5745e291751f923155d6e"
+        ],
+        [
+          "clingo-bootstrap",
+          "cxqc5agxran6xcc2lvdrlobir2kd4dpi",
+          "ca48ae752a791222c2c04078470bfa0429ffad5dd949bd9e4187ebeb96935b66"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=linux target=aarch64 +python ^python@3.13",
+      "binaries": [
+        [
+          "gcc-runtime",
+          "5qiam4xmhiixr3ohj6qjuhoxxm6d4y4w",
+          "5fc997d37d1670a9006823cb1a255ee222dde0f057b5745e291751f923155d6e"
+        ],
+        [
+          "clingo-bootstrap",
+          "neu5kyqqzwke6s5s4ddg6vaefcmzrshz",
+          "6e2a559a6b0f20b6d055cc2aa614ac35508c24ad27d403b52969a13aba4cbd78"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=linux target=aarch64 +python ^python@3.14",
+      "binaries": [
+        [
+          "gcc-runtime",
+          "5qiam4xmhiixr3ohj6qjuhoxxm6d4y4w",
+          "5fc997d37d1670a9006823cb1a255ee222dde0f057b5745e291751f923155d6e"
+        ],
+        [
+          "clingo-bootstrap",
+          "elo6rynlm4mdl7u3zo3rrozh4mchthbc",
+          "5c822572d49414a6dcf03e88f54795e324137022272a9f0f14af882315e2a89d"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=linux target=aarch64 +python ^python@3.15",
+      "binaries": [
+        [
+          "gcc-runtime",
+          "5qiam4xmhiixr3ohj6qjuhoxxm6d4y4w",
+          "5fc997d37d1670a9006823cb1a255ee222dde0f057b5745e291751f923155d6e"
+        ],
+        [
+          "clingo-bootstrap",
+          "bvdkxw7ryapqk6w2nqujxakola63pky2",
+          "6a3be4b9da984e9a4796a4f2c870a76d5e2b07acdd7edafd1ef9aac28c79bb3d"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=linux target=aarch64 +python ^python@3.6",
+      "binaries": [
+        [
+          "gcc-runtime",
+          "5qiam4xmhiixr3ohj6qjuhoxxm6d4y4w",
+          "5fc997d37d1670a9006823cb1a255ee222dde0f057b5745e291751f923155d6e"
+        ],
+        [
+          "clingo-bootstrap",
+          "hmaxuala6sxhvk3s37ldiduynou2jy44",
+          "efb74a4abb8d0e0b9fb204bda6dcf285d0e2b378fac5855af5094d0b156275e4"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=linux target=aarch64 +python ^python@3.7",
+      "binaries": [
+        [
+          "gcc-runtime",
+          "5qiam4xmhiixr3ohj6qjuhoxxm6d4y4w",
+          "5fc997d37d1670a9006823cb1a255ee222dde0f057b5745e291751f923155d6e"
+        ],
+        [
+          "clingo-bootstrap",
+          "xhyrh64wcf5y642bm5ndyl4v52hy6l3g",
+          "f51303a7e5653f4c4457cc21d7b3a15f9ea1f07a90274bed17ffcedc472ed157"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=linux target=aarch64 +python ^python@3.8",
+      "binaries": [
+        [
+          "gcc-runtime",
+          "5qiam4xmhiixr3ohj6qjuhoxxm6d4y4w",
+          "5fc997d37d1670a9006823cb1a255ee222dde0f057b5745e291751f923155d6e"
+        ],
+        [
+          "clingo-bootstrap",
+          "3lbq7jdhc7yxk34wrilc5fwllk3kxay7",
+          "eca4b13a38e25dd79497d7911d014300405af7649ad88c905f7bf84607510ec9"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=linux target=aarch64 +python ^python@3.9",
+      "binaries": [
+        [
+          "gcc-runtime",
+          "5qiam4xmhiixr3ohj6qjuhoxxm6d4y4w",
+          "5fc997d37d1670a9006823cb1a255ee222dde0f057b5745e291751f923155d6e"
+        ],
+        [
+          "clingo-bootstrap",
+          "qhisdtlnburthh4s4swtosj4pkiit5xx",
+          "080bcb93f76ce145543a6bad6a3eef6ec53a3683fdffa079830f9d2d9764f445"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=linux target=x86_64 +python ^python@3.10",
+      "binaries": [
+        [
+          "gcc-runtime",
+          "w7qdaqo5cpnsjynmk7lpt53frrplk4xc",
+          "e507962ca0b0d833744dbb1e3af45bd24fc67785e7ba731e2dfd203c21ea5b8a"
+        ],
+        [
+          "clingo-bootstrap",
+          "ugqoksrzuz7rb5yzijjzrmdbob5ez5bl",
+          "a4d1546d1d961cb6c33973c17cd96508e4bc6dee0655b84d3b9bafb3db65f265"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=linux target=x86_64 +python ^python@3.11",
+      "binaries": [
+        [
+          "gcc-runtime",
+          "w7qdaqo5cpnsjynmk7lpt53frrplk4xc",
+          "e507962ca0b0d833744dbb1e3af45bd24fc67785e7ba731e2dfd203c21ea5b8a"
+        ],
+        [
+          "clingo-bootstrap",
+          "v2pkj34f26lvvoojngejjjexpxhjcfss",
+          "a9330c2448cb0c9929d4ac226a4d3b06dc5bdac603887a9519c43b3d043a2e7f"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=linux target=x86_64 +python ^python@3.12",
+      "binaries": [
+        [
+          "gcc-runtime",
+          "w7qdaqo5cpnsjynmk7lpt53frrplk4xc",
+          "e507962ca0b0d833744dbb1e3af45bd24fc67785e7ba731e2dfd203c21ea5b8a"
+        ],
+        [
+          "clingo-bootstrap",
+          "5rwr3demw5lkitgga3kckeebmhcn5a4y",
+          "d8abb14c4d20a835a0e5504dcd2e1201982c6d3030392fe1174c9d763fffb2fa"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=linux target=x86_64 +python ^python@3.13",
+      "binaries": [
+        [
+          "gcc-runtime",
+          "w7qdaqo5cpnsjynmk7lpt53frrplk4xc",
+          "e507962ca0b0d833744dbb1e3af45bd24fc67785e7ba731e2dfd203c21ea5b8a"
+        ],
+        [
+          "clingo-bootstrap",
+          "dkaiqeub2xa7riq3vzw3sitbi2g3isj7",
+          "1ad23208b776f49ed0a0a299e6b8a08a234208057e6b6c6949865493eeec5638"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=linux target=x86_64 +python ^python@3.14",
+      "binaries": [
+        [
+          "gcc-runtime",
+          "w7qdaqo5cpnsjynmk7lpt53frrplk4xc",
+          "e507962ca0b0d833744dbb1e3af45bd24fc67785e7ba731e2dfd203c21ea5b8a"
+        ],
+        [
+          "clingo-bootstrap",
+          "gisfponxtx7sskp3lfyrozo7zindahcy",
+          "19fdb0d9127dea0b0891e796c48b32abcfdfb6bdfd2cb45314f919391a305165"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=linux target=x86_64 +python ^python@3.15",
+      "binaries": [
+        [
+          "gcc-runtime",
+          "w7qdaqo5cpnsjynmk7lpt53frrplk4xc",
+          "e507962ca0b0d833744dbb1e3af45bd24fc67785e7ba731e2dfd203c21ea5b8a"
+        ],
+        [
+          "clingo-bootstrap",
+          "bznkxsrucb5kjrgp2s5b6wgg46cdj2nl",
+          "e4cd5bf24ce4d016fa0619de5b01acfff9e8c50ff1a55a88343e74a797768a1c"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=linux target=x86_64 +python ^python@3.6",
+      "binaries": [
+        [
+          "gcc-runtime",
+          "w7qdaqo5cpnsjynmk7lpt53frrplk4xc",
+          "e507962ca0b0d833744dbb1e3af45bd24fc67785e7ba731e2dfd203c21ea5b8a"
+        ],
+        [
+          "clingo-bootstrap",
+          "nknqwk6btoffbbpyb7eiygwdo2bsl2vm",
+          "855f0904f71d139e07b2893e7479e4da59820737f023d5d95d60cab0ade6d6a2"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=linux target=x86_64 +python ^python@3.7",
+      "binaries": [
+        [
+          "gcc-runtime",
+          "w7qdaqo5cpnsjynmk7lpt53frrplk4xc",
+          "e507962ca0b0d833744dbb1e3af45bd24fc67785e7ba731e2dfd203c21ea5b8a"
+        ],
+        [
+          "clingo-bootstrap",
+          "tgo7iu5r2yy7ut4qihgldexhsmuobqbf",
+          "a821f70a592e9972f5626dbc3a80c6b62ab613031ec3eb518ad4d96b7833fc14"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=linux target=x86_64 +python ^python@3.8",
+      "binaries": [
+        [
+          "gcc-runtime",
+          "w7qdaqo5cpnsjynmk7lpt53frrplk4xc",
+          "e507962ca0b0d833744dbb1e3af45bd24fc67785e7ba731e2dfd203c21ea5b8a"
+        ],
+        [
+          "clingo-bootstrap",
+          "iseb5qsfz4pn5b6fiasinaz7353ma2in",
+          "fd095c327389eaf98e0cec4255dc72aa9a3e2dde7a49861a819e2854b6dd1b45"
+        ]
+      ]
+    },
+    {
+      "spec": "clingo-bootstrap@spack platform=linux target=x86_64 +python ^python@3.9",
+      "binaries": [
+        [
+          "gcc-runtime",
+          "w7qdaqo5cpnsjynmk7lpt53frrplk4xc",
+          "e507962ca0b0d833744dbb1e3af45bd24fc67785e7ba731e2dfd203c21ea5b8a"
+        ],
+        [
+          "clingo-bootstrap",
+          "ov2gngu4bvnfyvvdtet3gofomco7tqxy",
+          "cf6f4f79aee02a08593d00dacede8fa415a236c13349c4fd15ebc6ed47e21e74"
+        ]
+      ]
+    }
+  ]
+}
