@@ -187,11 +187,16 @@ class CDashHandler:
             self.site += f" ({runner})"
 
     def args(self):
+        build_name = self.build_name()
+        if build_name is None:
+            raise spack.error.SpackError(
+                "SPACK_CDASH_BUILD_NAME must be set to report to CDash from a CI job"
+            )
         return [
             "--cdash-upload-url",
             win_quote(self.upload_url),
             "--cdash-build",
-            win_quote(self.build_name()),
+            win_quote(build_name),
             "--cdash-site",
             win_quote(self.site),
             "--cdash-buildstamp",
