@@ -144,7 +144,10 @@ def location(parser, args):
 
     if args.repo is not False:
         if args.repo is None:
-            print(spack.repo.PATH.first_repo().root)
+            first_repo = spack.repo.PATH.first_repo()
+            if first_repo is None:
+                tty.die("no package repositories are configured")
+            print(first_repo.root)
             return
         try:
             print(spack.repo.PATH.get_repo(args.repo).root)
