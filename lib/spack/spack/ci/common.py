@@ -198,7 +198,7 @@ class CDashHandler:
             win_quote(self.build_stamp),
         ]
 
-    def build_name(self, spec: Optional[spack.spec.Spec] = None) -> Optional[str]:
+    def build_name(self, spec: Optional[spack.spec.Spec] = None) -> str:
         """Returns the CDash build name.
 
         A name will be generated if the ``spec`` is provided,
@@ -213,6 +213,10 @@ class CDashHandler:
             return build_name
 
         env_build_name = os.environ.get("SPACK_CDASH_BUILD_NAME")
+        if env_build_name is None:
+            raise spack.error.SpackError(
+                "SPACK_CDASH_BUILD_NAME must be set to report to CDash from a CI job"
+            )
         tty.debug(f"Using CDash build name ({env_build_name}) from the environment")
         return env_build_name
 
