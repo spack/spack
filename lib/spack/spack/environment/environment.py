@@ -1541,8 +1541,10 @@ class Environment:
         """Remove specs from an environment that match a query_spec.
 
         Returns:
-            False if the spec wasn't removed due to not being present in the
-            environment, otherwise True.
+            True if the spec was removed, False if it was not present and ``force=True``
+
+        Raises:
+            SpackEnvironmentError if the spec is not present and ``force=False``
 
         """
         err_msg_header = (
