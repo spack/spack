@@ -885,6 +885,9 @@ class Task:
         # initialize cache variables
         self._install_action = None
 
+        # overrides the policy derived from the request (e.g. to fall back to a source build)
+        self._install_policy: Optional[InstallPolicy] = None
+
     def start(self):
         """Start the work of this task."""
         raise NotImplementedError
@@ -1067,10 +1070,16 @@ class Task:
 
     @property
     def install_policy(self) -> InstallPolicy:
+        if self._install_policy is not None:
+            return self._install_policy
         if self.is_build_request:
             return self.request.install_args.get("root_policy", "auto")
         else:
             return self.request.install_args.get("dependencies_policy", "auto")
+
+    @install_policy.setter
+    def install_policy(self, value: InstallPolicy) -> None:
+        self._install_policy = value
 
     @property
     def key(self) -> Tuple[int, int]:
@@ -2302,8 +2311,7 @@ class PackageInstaller:
                 f"Failed to install {pkg.name} from binary cache due "
                 f"to {str(exc)}: Requeuing to install from source."
             )
-            # this overrides a full method, which is ugly.
-            task.install_policy = "source_only"  # type: ignore[misc]
+            task.install_policy = "source_only"
             self._requeue_task(task, install_status)
             return None
 
