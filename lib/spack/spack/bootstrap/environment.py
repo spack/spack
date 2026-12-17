@@ -42,7 +42,7 @@ class BootstrapEnvironment(spack.environment.Environment):
     @classmethod
     def spack_dev_requirements(cls) -> List[str]:
         """Spack development requirements"""
-        return [pytest_root_spec(), ruff_root_spec(), mypy_root_spec()]
+        return [pytest_root_spec(), ruff_root_spec(), ty_root_spec()]
 
     @classmethod
     def environment_root(cls) -> pathlib.Path:
@@ -50,8 +50,12 @@ class BootstrapEnvironment(spack.environment.Environment):
         bootstrap_root_path = root_path()
         python_part = spec_for_current_python().replace("@", "")
         arch_part = spack.vendor.archspec.cpu.host().family
-        interpreter_part = hashlib.md5(sys.exec_prefix.encode()).hexdigest()[:5]
-        environment_dir = f"{python_part}-{arch_part}-{interpreter_part}"
+        # Changing the requirements, or where they come from, needs a new environment, since
+        # spack.yaml is written only once
+        requirements = [*cls.spack_dev_requirements(), *dev_bootstrap_mirror_names()]
+        hash_input = "\n".join([sys.exec_prefix, *requirements])
+        hash_part = hashlib.md5(hash_input.encode()).hexdigest()[:5]
+        environment_dir = f"{python_part}-{arch_part}-{hash_part}"
         return pathlib.Path(
             spack.config.canonicalize_path(
                 os.path.join(bootstrap_root_path, "environments", environment_dir)
@@ -141,11 +145,6 @@ class BootstrapEnvironment(spack.environment.Environment):
         self.spack_yaml().write_text(template.render(context), encoding="utf-8")
 
 
-def mypy_root_spec() -> str:
-    """Return the root spec used to bootstrap mypy"""
-    return "py-mypy@0.900: ^py-mypy-extensions@:1.0"
-
-
 def pytest_root_spec() -> str:
     """Return the root spec used to bootstrap pytest"""
     return "py-pytest@6.2.4:"
@@ -153,17 +152,20 @@ def pytest_root_spec() -> str:
 
 def ruff_root_spec() -> str:
     """Return the root spec used to bootstrap ruff"""
-    return "py-ruff@0.15.0"
+    return "py-ruff@0.16.10"
+
+
+def ty_root_spec() -> str:
+    """Return the root spec used to bootstrap ty"""
+    return "py-ty@0.0.85"
 
 
 def dev_bootstrap_mirror_names() -> List[str]:
-    """Return the mirror names used for bootstrapping dev
-    requirements"""
-    return [
-        "developer-tools-darwin",
-        "developer-tools-x86_64_v3-linux-gnu",
-        "developer-tools-aarch64-linux-gnu",
-    ]
+    """Return the mirror names used for bootstrapping dev requirements. Each is also the name of
+    a build cache index view, in the ``develop`` build cache, for one of the
+    ``developer-bootstrap-*`` stacks in spack-packages, which build the versions of the root
+    specs above."""
+    return ["developer-bootstrap-x86_64_v3-linux-gnu", "developer-bootstrap-aarch64-linux-gnu"]
 
 
 def download_and_trust_key():
