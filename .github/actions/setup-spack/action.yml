@@ -43,7 +43,6 @@ runs:
         else
             spack bootstrap disable github-actions-v0.6
             spack bootstrap disable github-actions-v3
-            spack bootstrap disable github-actions-v2
         fi
   - name: Smoke tests
     shell: bash

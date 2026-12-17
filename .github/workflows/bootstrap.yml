@@ -49,7 +49,6 @@ jobs:
         run: |
           . share/spack/setup-env.sh
           spack bootstrap disable github-actions-v3
-          spack bootstrap disable github-actions-v2
           spack bootstrap disable github-actions-v0.6
           spack solve zlib
           tree $(spack bootstrap root)
@@ -75,7 +74,6 @@ jobs:
         run: |
           . share/spack/setup-env.sh
           spack bootstrap disable github-actions-v3
-          spack bootstrap disable github-actions-v2
           spack bootstrap disable github-actions-v0.6
           export PATH="$(brew --prefix bison)/bin:$(brew --prefix cmake)/bin:$PATH"
           spack solve zlib
@@ -105,7 +103,6 @@ jobs:
           . share/spack/setup-env.sh
           spack solve zlib
           spack bootstrap disable github-actions-v3
-          spack bootstrap disable github-actions-v2
           spack bootstrap disable github-actions-v0.6
           spack gpg list
           tree $(spack bootstrap root)
@@ -139,6 +136,7 @@ jobs:
             3.12
             3.13
             3.14
+            3.15
       - name: Set bootstrap sources
         run: |
           . share/spack/setup-env.sh
@@ -147,7 +145,7 @@ jobs:
       - name: Bootstrap clingo
         run: |
           . share/spack/setup-env.sh
-          for ver in 3.8 3.9 3.10 3.11 3.12 3.13 3.14; do
+          for ver in 3.8 3.9 3.10 3.11 3.12 3.13 3.14 3.15; do
             ver_dir="$(find "$RUNNER_TOOL_CACHE/Python" -wholename "*/${ver}.*/*/bin" | grep . || true)"
             export SPACK_PYTHON="$ver_dir/python3"
             if [ ! -d "$ver_dir" ] || ! "$SPACK_PYTHON" --version; then
@@ -182,7 +180,6 @@ jobs:
         run: |
           ./share/spack/setup-env.ps1
           spack bootstrap disable github-actions-v3
-          spack bootstrap disable github-actions-v2
           spack bootstrap disable github-actions-v0.6
           spack -d solve zlib
           ./share/spack/qa/validate_last_exit.ps1
