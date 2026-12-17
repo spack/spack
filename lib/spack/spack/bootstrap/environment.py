@@ -161,7 +161,7 @@ def dev_bootstrap_mirror_names() -> List[str]:
     a build cache index view, in the ``develop`` build cache, for one of the
     ``developer-bootstrap-*`` stacks in spack-packages, which build the versions of the root
     specs above."""
-    return ["developer-bootstrap-x86_64_v3-linux-gnu", "developer-bootstrap-aarch64-linux-gnu"]
+    return ["developer-bootstrap-x86_64_v3-linux-gnu"]
 
 
 def download_and_trust_key():
