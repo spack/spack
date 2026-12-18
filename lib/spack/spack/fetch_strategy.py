@@ -583,7 +583,10 @@ class URLFetchStrategy(FetchStrategy):
         """Check the downloaded archive against a checksum digest.
         No-op if this stage checks code out of a repository."""
         if not self.digest:
-            raise NoDigestError(f"Attempt to check {self.__class__.__name__} with no digest.")
+            raise NoDigestError(
+                f"There is no checksum on file for {self.url}",
+                "Add a checksum to the package recipe, or use --no-checksum to skip this check.",
+            )
 
         verify_checksum(self.archive_file, self.digest, self.url, self._effective_url)
 
