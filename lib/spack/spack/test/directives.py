@@ -24,6 +24,7 @@ from spack.directives import (
     drop_all_maintainers,
     drop_all_patches,
     drop_all_provides,
+    drop_all_redistribute,
     drop_all_resources,
     drop_all_variants,
     drop_can_splice,
@@ -34,6 +35,7 @@ from spack.directives import (
     drop_license,
     drop_maintainers,
     drop_provides,
+    drop_redistribute,
     drop_requires,
     drop_resource,
     drop_variant,
@@ -43,6 +45,7 @@ from spack.directives import (
     maintainers,
     patch,
     provides,
+    redistribute,
     requires,
     resource,
     variant,
@@ -266,6 +269,27 @@ def test_redistribute_directive(
     assert mock_packages.get_pkg_class(spec.fullname).redistribute_source(spec) == distribute_src
     concretized_spec = spack.concretize.concretize_one(spec)
     assert concretized_spec.package.redistribute_binary == distribute_bin
+
+
+def test_drop_redistribute():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-redistribute-parent"
+        redistribute(source=False, binary=False, when="@1:")
+
+    class Child(Parent):
+        name = "drop-redistribute-child"
+        drop_redistribute(source=False, when="@2:")
+
+    restrictions = Child.disable_redistribute  # type: ignore
+    assert set(restrictions) == {Spec("@1"), Spec("@2:")}
+    assert restrictions[Spec("@1")].source and restrictions[Spec("@1")].binary
+    assert not restrictions[Spec("@2:")].source and restrictions[Spec("@2:")].binary
+
+    class Grandchild(Child):
+        name = "drop-all-redistribute-grandchild"
+        drop_all_redistribute()
+
+    assert Grandchild.disable_redistribute == {}  # type: ignore
 
 
 def test_redistribute_override_when():

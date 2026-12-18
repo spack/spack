@@ -37,6 +37,7 @@ The available directives are:
 * ``drop_all_patches``
 * ``drop_all_provides``
 * ``drop_all_requires``
+* ``drop_all_redistribute``
 * ``drop_all_resources``
 * ``drop_all_variants``
 * ``drop_all_versions``
@@ -49,6 +50,7 @@ The available directives are:
 * ``drop_maintainers``
 * ``drop_patch``
 * ``drop_provides``
+* ``drop_redistribute``
 * ``drop_requires``
 * ``drop_resource``
 * ``drop_variant``
@@ -126,6 +128,7 @@ __all__ = [
     "drop_all_maintainers",
     "drop_all_patches",
     "drop_all_provides",
+    "drop_all_redistribute",
     "drop_all_requires",
     "drop_all_resources",
     "drop_all_variants",
@@ -139,6 +142,7 @@ __all__ = [
     "drop_maintainers",
     "drop_patch",
     "drop_provides",
+    "drop_redistribute",
     "drop_requires",
     "drop_resource",
     "drop_variant",
@@ -1291,6 +1295,12 @@ def drop_all_patches():
     return remove_all_directive("patches")
 
 
+@directive("disable_redistribute")
+def drop_all_redistribute():
+    """Removes all redistribution restrictions from a package."""
+    return remove_all_directive("disable_redistribute")
+
+
 @directive("requirements")
 def drop_all_requires():
     """Removes all requirements from a package.
@@ -1807,6 +1817,66 @@ class DropLicense(DropDirectiveBase):
         filtered[when] = directive_entry
 
 
+class DropRedistribute(DropDirectiveBase):
+    """Drop source and/or binary redistribution restrictions."""
+
+    name = "disable_redistribute"
+
+    def __init__(self, source, binary, when):
+        DropDirectiveBase.__init__(self, when)
+        if source is True or binary is True:
+            raise DirectiveError("drop_redistribute only accepts False or None")
+        self.drop_source = source is not None
+        self.drop_binary = binary is not None
+        if source is None and binary is None:
+            self.drop_source = self.drop_binary = True
+
+    def make_directive(self, pkg):
+        return (self.drop_source, self.drop_binary)
+
+    def add_to_filtered(self, filtered, when, directive_entry):
+        current = filtered.get(when)
+        if current is None:
+            filtered[when] = spack.package_base.DisableRedistribute(
+                directive_entry.source, directive_entry.binary
+            )
+        else:
+            current.source |= directive_entry.source
+            current.binary |= directive_entry.binary
+
+    def remove(self):
+        removal_when = self.removal_when
+        if not removal_when:
+            return None
+        complement = removal_when.versions.complement()
+
+        def _remove(pkg):
+            filtered = {}
+            for when, restriction in pkg.disable_redistribute.items():
+                if not when.versions.intersects(removal_when.versions):
+                    self.add_to_filtered(filtered, when, restriction)
+                    continue
+
+                outside = when.copy()
+                outside.versions = when.versions.intersection(complement)
+                if outside.versions != spack.version.VersionList():
+                    self.add_to_filtered(filtered, outside, restriction)
+
+                inside = when.copy()
+                inside.versions = when.versions.intersection(removal_when.versions)
+                source = restriction.source and not self.drop_source
+                binary = restriction.binary and not self.drop_binary
+                if inside.versions != spack.version.VersionList() and (source or binary):
+                    self.add_to_filtered(
+                        filtered, inside, spack.package_base.DisableRedistribute(source, binary)
+                    )
+
+            pkg.disable_redistribute.clear()
+            pkg.disable_redistribute.update(filtered)
+
+        return _remove
+
+
 class DropResource(DropDirectiveBase):
     """Drop a resource by name. ``resources`` is ``{when: [Resource]}``. Resources are not specs,
     so match by name and apply only the standard ``when``-axis trimming."""
@@ -2048,6 +2118,18 @@ def drop_variant(name: str, when: WhenType = None):
 def drop_license(license_identifier: str, when: WhenType = None):
     """Remove a license from a package."""
     return DropLicense(license_identifier, when).remove()
+
+
+@directive("disable_redistribute")
+def drop_redistribute(
+    source: Optional[bool] = None, binary: Optional[bool] = None, when: WhenType = None
+):
+    """Remove source and/or binary redistribution restrictions from a package.
+
+    Passing ``source=False`` or ``binary=False`` removes that restriction. If neither is
+    specified, both restrictions are removed.
+    """
+    return DropRedistribute(source, binary, when).remove()
 
 
 @directive("resources")
