@@ -412,8 +412,11 @@ def setup_parser(subparser: argparse.ArgumentParser):
 
 def _matching_specs(specs: List[Spec]) -> List[Spec]:
     """Disambiguate specs and return a list of matching specs"""
+    env = active_environment()
+    # Concrete env specs need not be installed
     return [
-        spack.cmd.disambiguate_spec(s, active_environment(), installed=InstallRecordStatus.ANY)
+        (env is not None and env.matching_spec(s))
+        or spack.cmd.disambiguate_spec(s, env, installed=InstallRecordStatus.ANY)
         for s in specs
     ]
 
