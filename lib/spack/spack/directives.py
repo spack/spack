@@ -30,6 +30,7 @@ The available directives are:
 * ``redistribute``
 * ``drop_all_conflicts``
 * ``drop_all_depends_on``
+* ``drop_all_licenses``
 * ``drop_all_maintainers``
 * ``drop_all_patches``
 * ``drop_all_provides``
@@ -40,6 +41,7 @@ The available directives are:
 * ``drop_conflicts``
 * ``drop_depends_on``
 * ``drop_extends``
+* ``drop_license``
 * ``drop_maintainers``
 * ``drop_patch``
 * ``drop_provides``
@@ -114,6 +116,7 @@ __all__ = [
     "can_splice",
     "drop_all_conflicts",
     "drop_all_depends_on",
+    "drop_all_licenses",
     "drop_all_maintainers",
     "drop_all_patches",
     "drop_all_provides",
@@ -124,6 +127,7 @@ __all__ = [
     "drop_conflicts",
     "drop_depends_on",
     "drop_extends",
+    "drop_license",
     "drop_maintainers",
     "drop_patch",
     "drop_provides",
@@ -1241,6 +1245,12 @@ def drop_all_depends_on():
     return remove_all_directive("dependencies")
 
 
+@directive("licenses")
+def drop_all_licenses():
+    """Removes all licenses from a package."""
+    return remove_all_directive("licenses")
+
+
 @directive(dicts=(), supports_when=False)
 def drop_all_maintainers():
     """Removes all maintainers from a package."""
@@ -1686,6 +1696,28 @@ class DropVariant(DropDirectiveBase):
         filtered.setdefault(when, {})[name] = variant_def
 
 
+class DropLicense(DropDirectiveBase):
+    """Drop a license by SPDX identifier."""
+
+    name = "licenses"
+
+    def __init__(self, license_identifier, when):
+        DropDirectiveBase.__init__(self, when)
+        self.license_identifier = license_identifier
+
+    def make_directive(self, pkg):
+        return self.license_identifier
+
+    def iterate_directives(self, directives):
+        return (directives,)
+
+    def directive_of(self, directive_entry):
+        return directive_entry
+
+    def add_to_filtered(self, filtered, when, directive_entry):
+        filtered[when] = directive_entry
+
+
 class DropResource(DropDirectiveBase):
     """Drop a resource by name. ``resources`` is ``{when: [Resource]}``. Resources are not specs,
     so match by name and apply only the standard ``when``-axis trimming."""
@@ -1909,6 +1941,12 @@ def drop_variant(name: str, when: WhenType = None):
     that does not exist.
     """
     return DropVariant(name, when).remove()
+
+
+@directive("licenses")
+def drop_license(license_identifier: str, when: WhenType = None):
+    """Remove a license from a package."""
+    return DropLicense(license_identifier, when).remove()
 
 
 @directive("resources")

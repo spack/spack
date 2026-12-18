@@ -17,6 +17,7 @@ from spack.directives import (
     conflicts,
     depends_on,
     deprecated,
+    drop_all_licenses,
     drop_all_maintainers,
     drop_all_patches,
     drop_all_provides,
@@ -25,6 +26,7 @@ from spack.directives import (
     drop_conflicts,
     drop_depends_on,
     drop_extends,
+    drop_license,
     drop_maintainers,
     drop_provides,
     drop_requires,
@@ -32,6 +34,7 @@ from spack.directives import (
     drop_variant,
     drop_version,
     extends,
+    license,
     maintainers,
     patch,
     provides,
@@ -170,9 +173,28 @@ def test_drop_maintainers():
 )
 def test_license_directive(config, mock_packages: RepoPath, package_name, expected_licenses):
     pkg_cls = mock_packages.get_pkg_class(package_name)
-    for license in expected_licenses:
-        assert spack.spec.Spec(license[1]) in pkg_cls.licenses
-        assert license[0] == pkg_cls.licenses[spack.spec.Spec(license[1])]
+    for license_entry in expected_licenses:
+        assert spack.spec.Spec(license_entry[1]) in pkg_cls.licenses
+        assert license_entry[0] == pkg_cls.licenses[spack.spec.Spec(license_entry[1])]
+
+
+def test_drop_license():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-license-parent"
+        license("MIT", when="@:1")
+        license("Apache-2.0", when="@2:")
+
+    class Child(Parent):
+        name = "drop-license-child"
+        drop_license("MIT")
+
+    assert Child.licenses == {spack.spec.Spec("@2:"): "Apache-2.0"}  # type: ignore
+
+    class Grandchild(Child):
+        name = "drop-all-licenses-grandchild"
+        drop_all_licenses()
+
+    assert Grandchild.licenses == {}  # type: ignore
 
 
 def test_duplicate_exact_range_license():
