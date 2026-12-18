@@ -5,7 +5,7 @@
 
 import json
 import os
-from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
+from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple, Union
 
 import spack.deptypes as dt
 import spack.spec
@@ -50,9 +50,12 @@ class RecordingUI(InstallerUI):
     def __init__(self) -> None:
         super().__init__()
         self.events: List[tuple] = []
+        #: Ids of the builds that forward their output from the start
+        self.echo: Set[str] = set()
 
     def on_build_added(self, info):
         self.events.append(("build_added", info.id, info.name))
+        return info.id in self.echo
 
     def on_build_removed(self, build_id):
         self.events.append(("build_removed", build_id))

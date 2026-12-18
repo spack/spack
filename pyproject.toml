@@ -1,12 +1,21 @@
 [project]
 name = "spack"
 description = "The spack package manager"
+readme = "README.md"
+license = "Apache-2.0 OR MIT"
+license-files = ["COPYRIGHT", "LICENSE-APACHE", "LICENSE-MIT", "NOTICE"]
 requires-python = ">=3.6"
 dependencies = ["clingo"]
 dynamic = ["version"]
 
+[project.urls]
+Homepage = "https://spack.io"
+Documentation = "https://spack.readthedocs.io"
+Repository = "https://github.com/spack/spack"
+
 [project.scripts]
-spack = "lib.spack.spack_installable.main:main"
+spack = "spack.main:cli_main"
+spack-python = "spack.main:python_main"
 
 [tool.hatch.version]
 path = "lib/spack/spack/__init__.py"
@@ -25,24 +34,30 @@ dev = [
 ci = ["pytest-cov", "codecov[toml]"]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
+# The wheel is the spack package with the read-only parts of etc, share and bin inside it,
+# which is how spack.paths tells an installed Spack from a source checkout.
 [tool.hatch.build.targets.wheel]
-include = [
-  "/bin",
-  "/etc",
-  "/lib",
-  "/share",
-  "/var",
-  "CITATION.cff",
-  "COPYRIGHT",
-  "LICENSE-APACHE",
-  "LICENSE-MIT",
-  "NOTICE",
-  "README.md",
-  "SECURITY.md",
+only-include = [
+  "lib/spack/spack",
+  "etc/spack",
+  "share/spack",
+  "bin/sbang",
+  "bin/spack.bat",
+  "bin/spack.ps1",
+  "bin/spack_cmd.bat",
+  "bin/spack_pwsh.ps1",
 ]
+# /** matches files, so that .gitignore negations do not add them back
+exclude = ["/lib/spack/spack/test/**", "/share/spack/qa/**"]
+
+[tool.hatch.build.targets.wheel.sources]
+"lib/spack" = ""
+"etc" = "spack/etc"
+"share" = "spack/share"
+"bin" = "spack/bin"
 
 [tool.hatch.envs.default]
 features = ["dev"]

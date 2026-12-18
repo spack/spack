@@ -613,7 +613,7 @@ def _env_untrack_or_remove(
     # anytime we cannot delete every environment the user asks for.
     # However, we should still process all the environments we know about
     # and delete them instead of failing on the first unknown environment.
-    if len(removed_env_names) < len(known_env_names):
+    if unknown_env_names or len(removed_env_names) < len(known_env_names):
         sys.exit(1)
 
 
@@ -1113,4 +1113,4 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
 def env(parser, args):
     """Look for a function called environment_<name> and call it."""
     action = subcommand_functions[args.env_command]
-    action(args)
+    return action(args)

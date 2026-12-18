@@ -155,6 +155,7 @@ def verify_libraries(args):
             pkg = spec.package
         except Exception:
             tty.warn(f"Skipping {spec.cformat('{name}{@version}{/hash}')} due to missing package")
+            continue
         error_msg = _verify_libraries(spec, pkg.unresolved_libraries)
         if error_msg is not None:
             errors += 1

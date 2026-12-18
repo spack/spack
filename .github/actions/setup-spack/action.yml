@@ -41,8 +41,7 @@ runs:
         if [ "$BOOTSTRAP" = "now" ]; then
             spack bootstrap now
         else
-            spack bootstrap disable github-actions-v0.6
-            spack bootstrap disable github-actions-v2
+            spack bootstrap disable github-actions-v3
         fi
   - name: Smoke tests
     shell: bash

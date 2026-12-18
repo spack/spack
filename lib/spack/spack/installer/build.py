@@ -418,6 +418,8 @@ class BuildRequest(NamedTuple):
     install_source: bool
     run_tests: bool
     log_path: str
+    #: Whether the build forwards its output to the parent process from the start
+    echo: bool
     stop_before: Optional[str]
     stop_at: Optional[str]
 
@@ -439,6 +441,7 @@ def _enter_job(
     tee_control_r: IpcChannel,
     tee_control_w: Optional[IpcChannel],
     log_path: str,
+    echo: bool,
     global_state: GlobalStateMarshaler,
 ) -> Tee:
     """Set up the process of a job: global state, process group, signal handlers, and output that
@@ -450,6 +453,7 @@ def _enter_job(
         tee_control_r: Read end of the control pipe; the parent sends echo on/off here
         tee_control_w: Write end of the control pipe; used to stop the tee thread on POSIX
         log_path: Log file that the output is written to
+        echo: Whether output is sent to the parent before it sends echo on
         global_state: Global state to restore
     """
     global_state.restore()
@@ -511,7 +515,7 @@ def _enter_job(
     os.dup2(sys.stdin.fileno(), 0)
 
     # Start the tee thread to forward output to the log file and parent process.
-    tee = Tee(tee_control_r, tee_control_w, parent, log_path)
+    tee = Tee(tee_control_r, tee_control_w, parent, log_path, echo)
 
     # Use closefd=False because of the connection objects. Use line buffering.
     # Replace sys.stdout/stderr AFTER the Tee redirected fds 1/2 so Python creates FileIO
@@ -547,7 +551,9 @@ def install_job(
     """
     spec, log_path = request.spec, request.log_path
     state_stream = make_state_stream(state)
-    tee = _enter_job(state, parent, tee_control_r, tee_control_w, log_path, global_state)
+    tee = _enter_job(
+        state, parent, tee_control_r, tee_control_w, log_path, request.echo, global_state
+    )
     makeflags.apply(os.environ)
     exit_code = ExitCode.SUCCESS
 
