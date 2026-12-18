@@ -26,13 +26,13 @@ Aggregating this information into an environment for processing has advantages o
 With environments, you concretize, install, or load (activate) all of the specs with a single command.
 Concretization fully configures the specs and dependencies of the environment in preparation for installing the software.
 This is a more robust solution than ad-hoc installation scripts.
-And you can share an environment or even re-use it on a different computer.
+And you can share an environment or even reuse it on a different computer.
 
 Environment definitions, especially *how* specs are configured, allow the software to remain stable and repeatable even when Spack packages are upgraded.
 Changes are only picked up when the environment is explicitly re-concretized.
 
 Defining *where* specs are installed supports a filesystem view of the environment.
-Yet Spack maintains a single installation of the software that can be re-used across multiple environments.
+Yet Spack maintains a single installation of the software that can be reused across multiple environments.
 
 Activating an environment determines *when* all of the associated (and installed) specs are loaded so limits the software loaded to those specs actually needed by the environment.
 Spack can even generate a script to load all modules related to an environment.

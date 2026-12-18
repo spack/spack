@@ -28,7 +28,7 @@ The following is an example ``packages.yaml`` that organizes a consistent set of
      hip:
        buildable: false
        externals:
-       - spec: "hip@10.1 %gcc@13.3.0" # define default GCC libstc++ that should be used
+       - spec: "hip@10.1 %gcc@13.3.0" # define default GCC libstdc++ that should be used
          prefix: /opt/rocm/core-10.1
      amdsmi:
        buildable: false

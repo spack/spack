@@ -1726,7 +1726,7 @@ def _format_edge(
     if when and edge.when != EMPTY_SPEC:
         attrs.append(f"when={edge.when}")
     attributes = f"[{' '.join(attrs)}] " if attrs else ""
-    # Use virtual assignemnt syntax ^c,cxx=gcc, but not for anonymous nodes (^cxx=* parses as a
+    # Use virtual assignment syntax ^c,cxx=gcc, but not for anonymous nodes (^cxx=* parses as a
     # variant). For anonymous nodes, use ^[virtuals=c,cxx] * foo=bar.
     virtuals = f"{','.join(edge.virtuals)}=" if edge.virtuals and not anonymous else ""
     if anonymous and not dep_format:

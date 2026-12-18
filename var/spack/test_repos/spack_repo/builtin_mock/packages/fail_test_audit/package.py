@@ -7,7 +7,7 @@ from spack.package import *
 
 
 class FailTestAudit(MakefilePackage):
-    """Simple package attempting to re-use stand-alone test method as a build check."""
+    """Simple package attempting to reuse stand-alone test method as a build check."""
 
     homepage = "http://github.com/dummy/fail-test-audit"
     url = "https://github.com/dummy/fail-test-audit/archive/v1.0.tar.gz"
