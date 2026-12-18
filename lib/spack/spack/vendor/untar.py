@@ -107,7 +107,7 @@ if sys.platform == "win32":
             _winapi.CloseHandle(handle)
 
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 __all__ = ["Error", "Member", "TarReader", "UnsupportedCompression", "extract"]
 
 REGTYPE = b"0"
@@ -920,11 +920,13 @@ class _Extractor:
         dir_mode: int,
         gid: Optional[int],
         mtime: Optional[float],
+        data: bool,
     ) -> None:
         self.file_mode = file_mode
         self.dir_mode = dir_mode
         self.gid = gid
         self.mtime = mtime
+        self.data = data
         self.root: List[str] = []
         self.descending = True
         self.marker_name = root_marker
@@ -1089,8 +1091,9 @@ class _Extractor:
         path, dir_fd = _at(parent, name)
         fd = _create(path, dir_fd, mode)
         try:
-            for data in chunks:
-                view = memoryview(data)
+            # Without data, the file stays empty: the reader skips what is not read from it
+            for chunk in chunks if self.data else ():
+                view = memoryview(chunk)
                 while view:
                     view = view[os.write(fd, view) :]
             self._attrs(fd, mode, self.chmod_files)
@@ -1353,6 +1356,7 @@ def extract(
     dir_mode: int = 0o755,
     gid: Optional[int] = None,
     mtime: Optional[float] = None,
+    data: bool = True,
 ) -> str:
     """Extract a tar archive ``src`` (a file path or readable binary stream) into ``dest`` (a
     directory path or open directory file descriptor).
@@ -1373,6 +1377,10 @@ def extract(
     Where links cannot be created, the file that a link points to is copied instead. A symlink
     that cannot be copied (one to a directory, or to a target outside the archive) is an error.
 
+    With ``data=False``, every entry is created, but regular files are left empty. The archive is
+    still read and verified to its end, and it is accepted or rejected as it would be with data:
+    that tells whether it can be extracted to this filesystem, without writing its contents.
+
     Raises ``untar.Error`` for an archive that is invalid or unsafe, its subclass
     ``untar.UnsupportedCompression`` for one that this Python cannot decompress, and ``OSError`` for
     an operation that the operating system refuses: notably ``FileExistsError`` for a name that
@@ -1385,7 +1393,7 @@ def extract(
         raise ValueError("gid is not supported on Windows")
     if dir_mode & 0o700 != 0o700:
         raise ValueError(f"dir_mode {oct(dir_mode)} must give the owner rwx (0o700)")
-    extractor = _Extractor(dest, root_marker, file_mode, dir_mode, gid, mtime)
+    extractor = _Extractor(dest, root_marker, file_mode, dir_mode, gid, mtime, data)
     try:
         with _open_archive(src) as stream:
             reader = TarReader(stream)

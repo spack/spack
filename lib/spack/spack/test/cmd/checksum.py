@@ -42,7 +42,7 @@ def can_fetch_versions(monkeypatch, no_add):
             v: "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890"
             for v in url_by_version
         }
-        return spack.stage.ChecksumResult(hashes=hashes, failures={})
+        return spack.stage.ChecksumResult(hashes=hashes, failures={}, invalid_tarballs={})
 
     def url_exists(url, curl=None):
         return True
@@ -62,7 +62,7 @@ def cannot_fetch_versions(monkeypatch, no_add):
         return {}
 
     def get_checksums_for_versions(url_by_version, package_name, **kwargs):
-        return spack.stage.ChecksumResult(hashes={}, failures={})
+        return spack.stage.ChecksumResult(hashes={}, failures={}, invalid_tarballs={})
 
     def url_exists(url, curl=None):
         return False

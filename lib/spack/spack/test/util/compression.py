@@ -125,3 +125,12 @@ def test_file_type_check_does_not_advance_stream(tmp_path: pathlib.Path, ext):
         computed_ext = compression.extension_from_magic_numbers_by_stream(f, decompress=True)
         assert computed_ext == f"tar.{ext}"
         assert f.tell() == 0
+
+
+# No extension, a compressed file that is not a tarball, and a tarball
+@pytest.mark.parametrize("name", ["Foo", "Foo.gz", "Foo.tgz"])
+def test_ensure_valid_tarball_valid(tmp_path, name):
+    """Valid tarballs pass, and other files are not checked."""
+    shutil.copy(os.path.join(datadir, name), tmp_path)
+    compression.ensure_valid_tarball(str(tmp_path / name))
+    assert os.listdir(tmp_path) == [name]
