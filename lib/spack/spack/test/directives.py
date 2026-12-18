@@ -17,6 +17,7 @@ from spack.directives import (
     conflicts,
     depends_on,
     deprecated,
+    drop_all_patches,
     drop_all_provides,
     drop_all_resources,
     drop_all_variants,
@@ -474,7 +475,7 @@ def test_directive_descriptor_init():
     # source-declaration order at run time (see DirectiveDictDescriptor.__get__), so this list
     # is only sorted for determinism.
     patches = DirectiveDictDescriptor("patches")
-    assert patches.directives_to_run == ["drop_patch", "patch"]
+    assert patches.directives_to_run == ["drop_all_patches", "drop_patch", "patch"]
     assert patches.dicts_to_init == ["patches"]
 
 
@@ -953,6 +954,21 @@ def test_drop_all_provides():
 
     assert Child.provided == {}  # type: ignore
     assert Child.provided_together == {}  # type: ignore
+
+
+def test_drop_all_patches():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-all-patches-parent"
+        fullname = "drop-all-patches-parent"
+        patch("https://example.com/one.patch", sha256="a" * 64)
+        patch("https://example.com/two.patch", sha256="b" * 64)
+
+    class Child(Parent):
+        name = "drop-all-patches-child"
+        fullname = "drop-all-patches-child"
+        drop_all_patches()
+
+    assert Child.patches == {}  # type: ignore
 
 
 def test_drop_all_variants():

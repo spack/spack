@@ -30,6 +30,7 @@ The available directives are:
 * ``redistribute``
 * ``drop_all_conflicts``
 * ``drop_all_depends_on``
+* ``drop_all_patches``
 * ``drop_all_provides``
 * ``drop_all_requires``
 * ``drop_all_resources``
@@ -111,6 +112,7 @@ __all__ = [
     "can_splice",
     "drop_all_conflicts",
     "drop_all_depends_on",
+    "drop_all_patches",
     "drop_all_provides",
     "drop_all_requires",
     "drop_all_resources",
@@ -1229,6 +1231,16 @@ def drop_all_depends_on():
     desires different dependencies than those available in the parent package.
     """
     return remove_all_directive("dependencies")
+
+
+@directive("patches")
+def drop_all_patches():
+    """Removes all patches from a package.
+
+    This is typically used when inheriting from another package if the author
+    desires different patches than those available in the parent package.
+    """
+    return remove_all_directive("patches")
 
 
 @directive("requirements")
