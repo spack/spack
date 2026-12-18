@@ -104,7 +104,7 @@ def setup_combined_multiple_env():
 
 
 def _get_cmds_from_script(env_output, shell):
-    """Returns commands from the cached activation script."""
+    """Returns commands from the cached activate/deactivate script."""
     if not env_output:
         assert False, "No output from activate/deactivate command"
 
@@ -863,7 +863,7 @@ spack:
     )
 
     initial_output = env("activate", "--sh", str(env_dir))
-    assert "MY_VAR value1" in initial_output
+    assert "export MY_VAR=value1" in initial_output
 
     included_config.write_text(
         """\
@@ -874,7 +874,7 @@ env_vars:
     )
 
     updated_output = env("activate", "--sh", str(env_dir))
-    assert "MY_VAR value2" in updated_output
+    assert "export MY_VAR=value2" in updated_output
 
 
 @pytest.mark.parametrize(
@@ -1584,9 +1584,8 @@ spack:
         manifest_path = pathlib.Path(test.manifest_path)
         # the mock mpileaks package sets FOOBAR in its run environment
         activate_output = env("activate", "--sh", "test")
-        activate_content = _get_cmds_from_script(activate_output, "sh")
 
-        assert "_spack_env_set FOOBAR mpileaks" in activate_output
+        assert "FOOBAR=mpileaks" in activate_output, activate_output
 
     extra = "  - spec: callpath\n    install: false\n"
     manifest_path.write_text(manifest.format(extra=extra, view=view_dir), encoding="utf-8")
@@ -1599,8 +1598,7 @@ spack:
     assert not (view_dir / ".spack" / "mpileaks").exists()
 
     activate_output = env("activate", "--sh", "test")
-    activate_content = _get_cmds_from_script(activate_output, "sh")
-    assert "_spack_env_set FOOBAR mpileaks" not in activate_content
+    assert "FOOBAR=mpileaks" not in activate_output
 
 
 @pytest.mark.parametrize("command", [("concretize",), ("env", "view", "regenerate")])
@@ -4374,8 +4372,8 @@ spack:
 
     activate_output = env("activate", "--sh", "test")
 
-    assert "_spack_env_set SPACK_ENVAR_SET_IN_ENV_LOAD True" in activate_output
-    assert "_spack_env_set CONFIG_ENVAR_SET_IN_ENV_LOAD True" in activate_output
+    assert "export SPACK_ENVAR_SET_IN_ENV_LOAD=True" in activate_output
+    assert "export CONFIG_ENVAR_SET_IN_ENV_LOAD=True" in activate_output
 
     with test_env:
         with spack.util.environment.set_env(
@@ -4383,8 +4381,8 @@ spack:
         ):
             deactivate_output = env("deactivate", "--sh")
 
-            assert "_spack_env_unset SPACK_ENVAR_SET_IN_ENV_LOAD" in deactivate_output
-            assert "_spack_env_unset CONFIG_ENVAR_SET_IN_ENV_LOAD" in deactivate_output
+            assert "unset SPACK_ENVAR_SET_IN_ENV_LOAD" in deactivate_output
+            assert "unset CONFIG_ENVAR_SET_IN_ENV_LOAD" in deactivate_output
 
 
 def test_stack_view_no_activate_without_default(

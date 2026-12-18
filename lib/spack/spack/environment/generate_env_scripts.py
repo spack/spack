@@ -22,9 +22,9 @@ def get_activate_commands(
             or plain shell commands (export, setenv, etc.)
 
     Returns:
-        ``(prefix_cmds, cmds)``, where ``prefix_cmds`` is the shell commands for prefix
-            inspections, and ``cmds`` is the shell commands for setting ``SPACK_ENV``,
-            ``SPACK_ENV_VIEW``, and spec-specific modification.
+        (prefix_cmds, cmds), where prefix_cmds is the shell commands for prefix inspections,
+        and cmds is the shell commands for setting ``SPACK_ENV``, ``SPACK_ENV_VIEW``,
+        and spec-specific modification.
     """
     with env.manifest.use_config():
         prefix_mods, env_mods = spack.environment.shell.activate(env=env, view=view)
@@ -36,13 +36,13 @@ def get_activate_commands(
     cmds += env_mods.shell_modifications(shell, cache=use_cache)
 
     if prefix_mods:
-        prefix_cmds += prefix_mods.shell_modifications(shell, cache=use_cache)
+        prefix_cmds += prefix_mods.shell_modifications(shell, cache=False)
 
     return prefix_cmds, cmds
 
 
 def get_activate_prefix_commands(
-    env, view: Optional[str] = None, shell: str = "sh", use_cache: bool = True
+    env, view: Optional[str] = None, shell: str = "sh"
 ) -> str:
     with env.manifest.use_config():
         prefix_mods, _ = spack.environment.shell.activate(env=env, view=view)
@@ -50,7 +50,7 @@ def get_activate_prefix_commands(
     prefix_cmds = ""
 
     if prefix_mods:
-        prefix_cmds += prefix_mods.shell_modifications(shell, cache=use_cache)
+        prefix_cmds += prefix_mods.shell_modifications(shell, cache=False)
 
     return prefix_cmds
 
@@ -81,13 +81,13 @@ def get_deactivate_commands(
     cmds += env_mods.shell_modifications(shell, cache=use_cache)
 
     if prefix_mods:
-        prefix_cmds += prefix_mods.shell_modifications(shell, cache=use_cache)
+        prefix_cmds += prefix_mods.shell_modifications(shell, cache=False)
 
     return prefix_cmds, cmds
 
 
 def get_deactivate_prefix_commands(
-    env, view: Optional[str] = None, shell: str = "sh", use_cache: bool = True
+    env, view: Optional[str] = None, shell: str = "sh"
 ) -> str:
     """Get ONLY the prefix inspection reversal commands for deactivation.
 
@@ -95,8 +95,6 @@ def get_deactivate_prefix_commands(
         env: The environment to deactivate
         view: The name of the environment's view (e.g., "default")
         shell: The shell that the user is running (sh, csh, fish, bat, pwsh)
-        use_cache: Whether to use cached helper functions (_spack_env_unset, etc.)
-            or plain shell commands (unset, unsetenv, etc.)
 
     Returns:
         Shell commands to reverse prefix inspections
@@ -106,18 +104,17 @@ def get_deactivate_prefix_commands(
     prefix_cmds = ""
 
     if prefix_mods:
-        prefix_cmds = prefix_mods.shell_modifications(shell, cache=use_cache)
+        prefix_cmds = prefix_mods.shell_modifications(shell, cache=False)
 
     return prefix_cmds
 
 
-def _script_matches_env(env, script_path: str, view: Optional[str] = None) -> bool:
+def _script_matches_env(env, script_path: str) -> bool:
     """Check if a script matches the environment.
 
     Args:
         env: the environment to check against
         script_path: path to the cached activation/deactivation script
-        view: the name of the environment's view
     Returns:
         True if the script matches the environment, False otherwise
     """
@@ -154,7 +151,13 @@ def _script_needs_update(lockfile_mtime: float, script_path: str) -> bool:
 def _write_env_script(
     env: "spack.environment.Environment", view: Optional[str] = None, activate: bool = True
 ):
-    """Helper method for write_env_(de)activate_script methods"""
+    """Helper method for write_env_(de)activate_script methods.
+
+    Args:
+        env: the environment whose shell script we are writing
+        view: the name of the environment's view
+        activate: true to write the activation or false to write the deactivation script
+    """
 
     # Ensure .env subdir exists
     env.ensure_env_directory_exists(dot_env=True)
@@ -173,7 +176,7 @@ def _write_env_script(
         script_path = path_to_env_script(env, shell, script_type, view)
 
         if _script_needs_update(lockfile_mtime, script_path) or (
-            script_type == "activate" and not _script_matches_env(env, script_path, view)
+            script_type == "activate" and not _script_matches_env(env, script_path)
         ):
             if activate:
                 _, cmds = get_activate_commands(env, view=view, shell=shell, use_cache=True)

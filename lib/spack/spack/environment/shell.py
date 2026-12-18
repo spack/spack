@@ -214,7 +214,7 @@ def activate(
     try:
         if view and env.has_view(view):
             with spack.store.STORE.db.read_transaction():
-                prefix_mods, spec_mods = env.add_view_to_env(env_mods, view)
+                prefix_mods, env_mods = env.add_view_to_env(env_mods, view)
 
     except (spack.repo.UnknownPackageError, spack.repo.UnknownNamespaceError) as e:
         tty.error(e)

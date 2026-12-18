@@ -130,18 +130,11 @@ def test_install_multiple_specs_shell_scripts(
     with open(path_to_hypre, "r", encoding="utf-8") as f:
         hypre_script = f.read()
 
-    dyninst_cmd = _get_shell_cmd_invocation(
-        "_spack_env_prepend", "CMAKE_PREFIX_PATH", dyninst_spec.prefix, shell
-    )
-    hypre_cmd = _get_shell_cmd_invocation(
-        "_spack_env_prepend", "CMAKE_PREFIX_PATH", hypre_spec.prefix, shell
-    )
+    assert str(dyninst_spec.prefix) in dyninst_output
+    assert str(hypre_spec.prefix) not in dyninst_output
 
-    assert dyninst_cmd in dyninst_output
-    assert hypre_cmd not in dyninst_output
-
-    assert hypre_cmd in hypre_output
-    assert dyninst_cmd not in hypre_output
+    assert str(hypre_spec.prefix) in hypre_output
+    assert str(dyninst_spec.prefix) not in hypre_output
 
     assert hypre_spec.dag_hash() not in dyninst_script
     assert dyninst_spec.dag_hash() not in hypre_script

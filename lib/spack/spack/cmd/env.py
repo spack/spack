@@ -389,8 +389,8 @@ def env_activate(args):
         env_cmds += f"{despacktivate_cmds}\n"
 
         if not prefix_cmds and current_view:
-            prefix_cmds, _ = env_script.get_activate_commands(
-                active_env, view=current_view, shell=args.shell, use_cache=True
+            prefix_cmds = env_script.get_activate_prefix_commands(
+                active_env, view=current_view, shell=args.shell
             )
 
         if prefix_cmds:
@@ -463,7 +463,7 @@ def env_activate(args):
 
     if not prefix_env_cmds:
         prefix_env_cmds = env_script.get_activate_prefix_commands(
-            active_env, view=view, shell=args.shell, use_cache=True
+            active_env, view=view, shell=args.shell
         )
 
     env_cmds += prefix_env_cmds
@@ -573,7 +573,7 @@ def env_deactivate(args):
 
     if not prefix_env_cmds:
         prefix_env_cmds = env_script.get_deactivate_prefix_commands(
-            current_env, view=view, shell=args.shell, use_cache=True
+            current_env, view=view, shell=args.shell
         )
 
     if prefix_env_cmds:

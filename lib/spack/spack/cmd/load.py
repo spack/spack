@@ -142,6 +142,6 @@ def load(parser, args):
 
     all_prefix_mods = uenv.prefix_inspections_environment_modifications(specs)
     prefix_commands = (
-        all_prefix_mods.shell_modifications(shell, cache=True) if all_prefix_mods else ""
+        all_prefix_mods.shell_modifications(shell, cache=False) if all_prefix_mods else ""
     )
     sys.stdout.write(prefix_commands)

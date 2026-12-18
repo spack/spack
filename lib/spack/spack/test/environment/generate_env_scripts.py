@@ -263,13 +263,23 @@ def test_custom_env_vars_in_activation_script(
 
     test_env = ev.read(env_name)
 
-    set_my_setting = _get_shell_cmd_invocation(shell, "_spack_env_set", "MY_SETTING", "on")
-    set_my_other_var = _get_shell_cmd_invocation(
-        shell, "_spack_env_set", "MY_OTHER_VAR", "test_value"
-    )
-
-    assert set_my_setting in activate_output
-    assert set_my_other_var in activate_output
+    # Custom env_vars should appear in the activate output (not in cached scripts)
+    # They are prefix modifications and use plain shell commands, not cached functions
+    if shell == "sh":
+        assert "export MY_SETTING=on" in activate_output or "export MY_SETTING='on'" in activate_output
+        assert "export MY_OTHER_VAR=test_value" in activate_output or "export MY_OTHER_VAR='test_value'" in activate_output
+    elif shell == "csh":
+        assert "setenv MY_SETTING on" in activate_output or "setenv MY_SETTING 'on'" in activate_output
+        assert "setenv MY_OTHER_VAR test_value" in activate_output or "setenv MY_OTHER_VAR 'test_value'" in activate_output
+    elif shell == "fish":
+        assert "set -gx MY_SETTING on" in activate_output or "set -gx MY_SETTING 'on'" in activate_output
+        assert "set -gx MY_OTHER_VAR test_value" in activate_output or "set -gx MY_OTHER_VAR 'test_value'" in activate_output
+    elif shell == "bat":
+        assert 'SET "MY_SETTING=on"' in activate_output
+        assert 'SET "MY_OTHER_VAR=test_value"' in activate_output
+    elif shell == "pwsh":
+        assert "$Env:MY_SETTING = 'on'" in activate_output
+        assert "$Env:MY_OTHER_VAR = 'test_value'" in activate_output
 
 
 @pytest.mark.parametrize(
