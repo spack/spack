@@ -915,21 +915,17 @@ class ClosedOpenRange(VersionType):
         raise TypeError(f"'intersection()' not supported for instances of {type(other)}")
 
     def complement(self):
-        def above():
-            return ClosedOpenRange(self.hi, StandardVersion.typemax())
-
-        def below():
-            return ClosedOpenRange(StandardVersion.typemin(), self.lo)
-
         if self.lo <= StandardVersion.typemin():
             if self.hi >= StandardVersion.typemax():
                 return VersionList()
-            else:
-                return above()
-        elif self.hi >= StandardVersion.typemax():
-            return below()
-        else:
-            return below().union(above())
+            return ClosedOpenRange(self.hi, StandardVersion.typemax())
+
+        if self.hi >= StandardVersion.typemax():
+            return ClosedOpenRange(StandardVersion.typemin(), self.lo)
+
+        below = ClosedOpenRange(StandardVersion.typemin(), self.lo)
+        above = ClosedOpenRange(self.hi, StandardVersion.typemax())
+        return below.union(above)
 
 
 def _is_ranged_ref(v: VersionType) -> bool:
