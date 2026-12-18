@@ -1390,12 +1390,13 @@ def drop_all_requires(when: WhenType = None):
     return remove_all_directive("requirements", when=when)
 
 
-@directive("versions")
+@directive("versions", supports_when=False)
 def drop_all_versions():
     """Removes all versions from a package.
 
-    This is typically used when inheriting from another package if the author
-    desires different versions than those available in the parent package.
+    Versions do not have a ``when`` axis, so this directive cannot be conditional. This is
+    typically used when inheriting from another package if the author desires different versions
+    than those available in the parent package.
     """
     return remove_all_directive("versions")
 

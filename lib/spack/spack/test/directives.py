@@ -29,6 +29,7 @@ from spack.directives import (
     drop_all_redistribute,
     drop_all_resources,
     drop_all_variants,
+    drop_all_versions,
     drop_can_splice,
     drop_conflicts,
     drop_depends_on,
@@ -55,6 +56,7 @@ from spack.directives import (
 )
 from spack.directives_meta import DirectiveDictDescriptor, DirectiveError, DirectiveMeta
 from spack.enums import LEGACY_DEPRECATION_LABEL, DeprecationReason, DeprecationSeverity
+from spack.multimethod import when
 from spack.repo import RepoPath
 from spack.spec import Spec
 
@@ -455,6 +457,18 @@ def test_remove_modify_skip_directives(mock_directive_class):
 def test_drop_all_versions(mock_packages):
     cls = spack.repo.PATH.get_pkg_class("drop-all-versions")
     assert len(cls.versions) == 0
+
+
+def test_drop_all_versions_rejects_when_context():
+    with pytest.raises(DirectiveError, match="cannot be used within"):
+        with when("@1:"):
+            drop_all_versions()
+
+
+def test_drop_all_maintainers_rejects_when_context():
+    with pytest.raises(DirectiveError, match="cannot be used within"):
+        with when("@1:"):
+            drop_all_maintainers()
 
 
 def test_drop_all_conflicts(mock_packages):
