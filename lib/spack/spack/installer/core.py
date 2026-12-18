@@ -815,7 +815,8 @@ class PackageInstaller:
         spec = build.spec
         dag_hash = spec.dag_hash()
         try:
-            push = self.launcher(PushRequest(spec, build.log_path), jobserver)
+            # The UI does not know that this is another process
+            push = self.launcher(PushRequest(spec, build.log_path, build.echo), jobserver)
         except OSError as e:
             _append_to_log(build.log_path, f"Cannot start the push of {spec.name}: {e}")
             self._release_slot(jobserver)
@@ -824,11 +825,9 @@ class PackageInstaller:
             return
         push.push = True
         self.running_builds[dag_hash] = push
+        push.echo = build.echo
         push.register_with_selector(selector, dag_hash)
         self.ui.on_state_changed(dag_hash, "pushing")
-        # The UI does not know that this is another process
-        if build.echo:
-            self._set_echo(dag_hash, True)
 
     def _finish_prefix(self, build: ChildInfo, exitcode: int) -> int:
         """Called after a build has exited to clean up or defer cleanup of garbage directories.
@@ -1057,6 +1056,7 @@ class PackageInstaller:
         child_info.prefix_lock = prefix_lock
         child_info.pivoter = pivoter
         self.running_builds[dag_hash] = child_info
+        child_info.echo = echo
         child_info.register_with_selector(selector, dag_hash)
         self.report_data.start_record(spec)
 

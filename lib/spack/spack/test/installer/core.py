@@ -951,11 +951,18 @@ def test_no_push_while_stopping(temporary_store, mock_packages, autopush_mirror)
 
 
 def test_echo_carries_over_to_push(temporary_store, mock_packages, autopush_mirror):
-    """A push job forwards its output if its build was told to."""
-    spec = _make_concrete("trivial-install-test-package")
-    launcher = ScriptedLauncher({spec.name: [Script(), Script()]})
+    """A push job forwards its output from the start if its build does when it exits."""
+    a, b, c = _make_concrete("pkg-a"), _make_concrete("pkg-b"), _make_concrete("pkg-c")
+    scripts = [Script(), Script()]
+    launcher = ScriptedLauncher({a.name: scripts, b.name: scripts, c.name: scripts})
     ui = RecordingUI()
-    ui.commands.append(SetEcho(spec.dag_hash(), True))
-    _install(launcher, spec, ui=ui)
+    # a is launched with echo, b is told to echo later, c never
+    ui.echo.add(a.dag_hash())
+    ui.commands.append(SetEcho(b.dag_hash(), True))
+    _install(launcher, a, b, c, ui=ui, concurrent_packages=3)
 
-    assert read_connection(launcher.builds[1].channels.control_r, 16) == b"1"
+    assert {p.spec.name: p.echo for p in launcher.pushes} == {
+        a.name: True,
+        b.name: True,
+        c.name: False,
+    }

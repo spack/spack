@@ -429,6 +429,8 @@ class PushRequest(NamedTuple):
 
     spec: spack.spec.Spec
     log_path: str
+    #: Whether the job forwards its output to the parent process from the start
+    echo: bool
 
 
 #: The input of a job launcher
@@ -607,7 +609,9 @@ def autopush_job(
     autopush enabled, appending its output to the log of the build. The arguments other than
     ``request`` are those of ``_enter_job``."""
     state_stream = make_state_stream(state)
-    tee = _enter_job(state, parent, tee_control_r, tee_control_w, request.log_path, global_state)
+    tee = _enter_job(
+        state, parent, tee_control_r, tee_control_w, request.log_path, request.echo, global_state
+    )
     exit_code = ExitCode.SUCCESS
 
     try:
