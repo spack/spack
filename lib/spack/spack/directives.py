@@ -31,6 +31,7 @@ The available directives are:
 * ``drop_all_can_splice``
 * ``drop_all_conflicts``
 * ``drop_all_depends_on``
+* ``drop_all_deprecated``
 * ``drop_all_licenses``
 * ``drop_all_maintainers``
 * ``drop_all_patches``
@@ -41,6 +42,7 @@ The available directives are:
 * ``drop_all_versions``
 * ``drop_can_splice``
 * ``drop_conflicts``
+* ``drop_deprecated``
 * ``drop_depends_on``
 * ``drop_extends``
 * ``drop_license``
@@ -119,6 +121,7 @@ __all__ = [
     "drop_all_can_splice",
     "drop_all_conflicts",
     "drop_all_depends_on",
+    "drop_all_deprecated",
     "drop_all_licenses",
     "drop_all_maintainers",
     "drop_all_patches",
@@ -129,6 +132,7 @@ __all__ = [
     "drop_all_versions",
     "drop_can_splice",
     "drop_conflicts",
+    "drop_deprecated",
     "drop_depends_on",
     "drop_extends",
     "drop_license",
@@ -1271,6 +1275,12 @@ def drop_all_maintainers():
     return _drop_all_maintainers
 
 
+@directive("deprecations", supports_when=False)
+def drop_all_deprecated():
+    """Removes all deprecations from a package."""
+    return remove_all_directive("deprecations")
+
+
 @directive("patches")
 def drop_all_patches():
     """Removes all patches from a package.
@@ -1571,6 +1581,41 @@ class DropConflicts(DropDirectiveBase):
         return (new_spec, msg)
 
 
+class DropDeprecated(DropConflicts):
+    """Drop deprecations by their spec constraint."""
+
+    name = "deprecations"
+
+    def __init__(self, spec):
+        # Deprecated constraints are dictionary keys rather than a separate ``when`` axis.
+        DropDirectiveBase.__init__(self, None)
+        self.spec = spec
+
+    def make_directive(self, pkg):
+        return get_spec(self.spec) if self.spec is not None else EMPTY_SPEC
+
+    def remove(self):
+        def _remove(pkg):
+            removal_spec = self.make_directive(pkg)
+            filtered = {}
+            for constraint, entries in pkg.deprecations.items():
+                if constraint.satisfies(removal_spec):
+                    continue
+                if self._differs_only_in_top_level_version(
+                    constraint, removal_spec
+                ) and constraint.versions.intersects(removal_spec.versions):
+                    versions = constraint.versions.intersection(removal_spec.versions.complement())
+                    if versions == spack.version.VersionList():
+                        continue
+                    constraint = constraint.copy()
+                    constraint.versions = versions
+                filtered.setdefault(constraint, []).extend(entries)
+            pkg.deprecations.clear()
+            pkg.deprecations.update(filtered)
+
+        return _remove
+
+
 class DropDependsOn(DropConflicts):
     name = "dependencies"
 
@@ -1851,6 +1896,12 @@ def drop_conflicts(conflict_spec: SpecType, when: WhenType = None):
     that does not exist.
     """
     return DropConflicts(conflict_spec, when).remove()
+
+
+@directive("deprecations", supports_when=False)
+def drop_deprecated(spec: Optional[SpecType] = None):
+    """Remove deprecations matching a spec constraint from a package."""
+    return DropDeprecated(spec).remove()
 
 
 @directive("dependencies")

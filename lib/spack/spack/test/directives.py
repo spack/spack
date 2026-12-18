@@ -19,6 +19,7 @@ from spack.directives import (
     depends_on,
     deprecated,
     drop_all_can_splice,
+    drop_all_deprecated,
     drop_all_licenses,
     drop_all_maintainers,
     drop_all_patches,
@@ -28,6 +29,7 @@ from spack.directives import (
     drop_can_splice,
     drop_conflicts,
     drop_depends_on,
+    drop_deprecated,
     drop_extends,
     drop_license,
     drop_maintainers,
@@ -1193,6 +1195,38 @@ class TestDeprecatedDirective:
             spack.directives._Deprecated(
                 spec="@1.0", reason="vuln", severity="high", labels="CVE-1"
             )(mock_pkg)
+
+
+def test_drop_deprecated():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-deprecated-parent"
+        version("1.0", deprecated=True)
+        deprecated("@2:", reason="retired")
+
+    class Child(Parent):
+        name = "drop-deprecated-child"
+        drop_deprecated("@=1.0")
+
+    assert Spec("@=1.0") not in Child.deprecations  # type: ignore
+    assert Spec("@2:") in Child.deprecations  # type: ignore
+
+    class Grandchild(Child):
+        name = "drop-all-deprecated-grandchild"
+        drop_all_deprecated()
+
+    assert Grandchild.deprecations == {}  # type: ignore
+
+
+def test_drop_deprecated_subtracts_version_range():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-deprecated-range-parent"
+        deprecated("@1:", reason="retired")
+
+    class Child(Parent):
+        name = "drop-deprecated-range-child"
+        drop_deprecated("@2:")
+
+    assert list(Child.deprecations) == [Spec("@1")]  # type: ignore
 
 
 def test_deprecated_directive_refuses_the_reserved_label():
