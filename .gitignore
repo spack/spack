@@ -47,6 +47,9 @@ __pycache__/
 
 # C extensions
 *.so
+# Tracked test data, so hatchling's sdist does not depend on where it is built
+# (https://github.com/pypa/hatch/issues/1964)
+!/lib/spack/spack/test/data/directory_search/**/*.so
 
 # Distribution / packaging
 .Python

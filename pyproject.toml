@@ -50,7 +50,8 @@ only-include = [
   "bin/spack_cmd.bat",
   "bin/spack_pwsh.ps1",
 ]
-exclude = ["/lib/spack/spack/test", "/share/spack/qa"]
+# /** matches files, so that .gitignore negations do not add them back
+exclude = ["/lib/spack/spack/test/**", "/share/spack/qa/**"]
 
 [tool.hatch.build.targets.wheel.sources]
 "lib/spack" = ""
