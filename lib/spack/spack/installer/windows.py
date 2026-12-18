@@ -198,7 +198,6 @@ class WindowsTee(Tee):
     redirected via SetStdHandle so the child process inherits the write end of the pipe."""
 
     def run(self, log_r: int, log_file: io.BufferedWriter) -> None:
-        self._echo = False
         threading.Thread(target=self._control_reader, daemon=True).start()
         try:
             with log_file:
@@ -211,7 +210,7 @@ class WindowsTee(Tee):
                         break
                     log_file.write(data)
                     log_file.flush()
-                    if self._echo:
+                    if self.echo:
                         try:
                             self.parent.sendall(data)
                         except OSError:
@@ -228,7 +227,7 @@ class WindowsTee(Tee):
                 break
             if not data:
                 break
-            self._echo = data == b"1"
+            self.echo = data == b"1"
 
     def _setup_handles(self) -> None:
         kernel32 = ctypes.windll.kernel32
