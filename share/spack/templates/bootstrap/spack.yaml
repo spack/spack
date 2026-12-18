@@ -55,7 +55,7 @@ spack:
   mirrors::
 {% for mirror in bootstrap_mirrors %}
     {{mirror}}:
-      url: https://binaries.spack.io/develop
+      url: https://binaries.spack.io/releases/v2026.12
       view: {{mirror}}
       signed: true
 {% endfor %}
