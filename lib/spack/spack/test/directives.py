@@ -20,6 +20,7 @@ from spack.directives import (
     deprecated,
     drop_all_can_splice,
     drop_all_deprecated,
+    drop_all_extends,
     drop_all_licenses,
     drop_all_maintainers,
     drop_all_patches,
@@ -527,6 +528,7 @@ def test_directive_descriptor_init():
     assert dependencies.directives_to_run == [
         "depends_on",
         "drop_all_depends_on",
+        "drop_all_extends",
         "drop_depends_on",
         "drop_extends",
         "extends",
@@ -982,9 +984,8 @@ def test_drop_resource_no_match_keeps_others():
     assert surviving == ["s"]
 
 
-def test_drop_extends_removes_extendee_and_dependency():
-    """``drop_extends`` removes both the extendee entry and the dependency that ``extends()``
-    created. Extending ``python`` also adds a ``python-venv`` dependency, which is removed too."""
+def test_drop_extends_only_removes_extendee():
+    """``drop_extends`` leaves dependencies created by ``extends()`` intact."""
 
     class Parent(metaclass=DirectiveMeta):
         name = "extends-parent"
@@ -1002,7 +1003,22 @@ def test_drop_extends_removes_extendee_and_dependency():
         drop_extends("python")
 
     assert Child.extendees == {}  # type: ignore
-    assert Child.dependencies == {}  # type: ignore
+    child_deps = sorted(name for inner in Child.dependencies.values() for name in inner)  # type: ignore
+    assert child_deps == ["python", "python-venv"]
+
+
+def test_drop_all_extends_only_removes_extendees():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-all-extends-parent"
+        extends("perl")
+
+    class Child(Parent):
+        name = "drop-all-extends-child"
+        drop_all_extends()
+
+    assert Child.extendees == {}  # type: ignore
+    surviving = sorted(name for inner in Child.dependencies.values() for name in inner)  # type: ignore
+    assert surviving == ["perl"]
 
 
 def test_drop_extends_no_match_is_noop():

@@ -32,6 +32,7 @@ The available directives are:
 * ``drop_all_conflicts``
 * ``drop_all_depends_on``
 * ``drop_all_deprecated``
+* ``drop_all_extends``
 * ``drop_all_licenses``
 * ``drop_all_maintainers``
 * ``drop_all_patches``
@@ -124,6 +125,7 @@ __all__ = [
     "drop_all_conflicts",
     "drop_all_depends_on",
     "drop_all_deprecated",
+    "drop_all_extends",
     "drop_all_licenses",
     "drop_all_maintainers",
     "drop_all_patches",
@@ -1263,6 +1265,16 @@ def drop_all_depends_on():
     return remove_all_directive("dependencies")
 
 
+@directive("extendees")
+def drop_all_extends():
+    """Removes all extension relationships from a package.
+
+    This only clears the extension metadata. Use ``drop_all_depends_on()`` as well to remove the
+    dependencies that the corresponding ``extends()`` directives created.
+    """
+    return remove_all_directive("extendees")
+
+
 @directive("licenses")
 def drop_all_licenses():
     """Removes all licenses from a package."""
@@ -1898,19 +1910,17 @@ class DropResource(DropDirectiveBase):
 
 
 class DropExtends(DropDirectiveBase):
-    """Drop an extends. ``extendees`` is ``{name: (spec, when_spec)}`` -- keyed by name, not by
-    ``when`` -- and ``extends()`` also registers a ``depends_on`` (plus a ``python-venv``
-    dependency when extending python). So this does not use the ``{when: entries}``
-    :meth:`filter_directives` framework: it removes the extendee entry by name and then reuses
-    :class:`DropDependsOn` to remove the dependency edges. The extendee is removed wholesale by
-    name; there is no per-version granularity because ``extendees`` has no ``when`` axis."""
+    """Drop an extension relationship without removing any dependencies.
+
+    ``extendees`` is keyed by name rather than by ``when``, so the entry is removed wholesale by
+    name. Use ``drop_depends_on()`` separately to remove dependencies created by ``extends()``.
+    """
 
     name = "extendees"
 
     def __init__(self, spec, when):
         DropDirectiveBase.__init__(self, when)
         self.spec = spec
-        self._when_arg = when
 
     def make_directive(self, pkg):
         return spack.spec.Spec(self.spec)
@@ -1926,17 +1936,6 @@ class DropExtends(DropDirectiveBase):
         def _remove(pkg):
             name = spack.spec.Spec(self.spec).name
             pkg.extendees.pop(name, None)
-
-            # Remove the depends_on that extends() created, matching drop_depends_on semantics.
-            drop_dep = DropDependsOn(self.spec, self._when_arg).remove()
-            if drop_dep is not None:
-                drop_dep(pkg)
-
-            # extends("python") also adds a python-venv dependency (see _Extends.__call__).
-            if name == "python" and pkg.name != "python-venv":
-                drop_venv = DropDependsOn("python-venv", self._when_arg).remove()
-                if drop_venv is not None:
-                    drop_venv(pkg)
 
         return _remove
 
@@ -2056,17 +2055,17 @@ def drop_requires(spec: SpecType, when: WhenType = None):
     return DropRequire(spec, when).remove()
 
 
-@directive(("extendees", "dependencies"))
+@directive("extendees")
 def drop_extends(spec: SpecType, when: WhenType = None):
     """Remove an extends from a package.
 
     This is typically used when inheriting from another package if the author
     desires to keep some of the extends in the parent package but delete others.
 
-    Because ``extends()`` also registers a ``depends_on`` (and, when extending ``python``, a
-    ``python-venv`` dependency), this removes *both* the extendee entry and those dependency
-    edges. Extendees are keyed by name, not by ``when``, so the extendee is removed wholesale by
-    name (there is no version subtraction on the extendee itself).
+    This removes only the extension relationship. Since ``extends()`` also registers a
+    dependency, use ``drop_depends_on()`` as well to fully undo an ``extends()`` directive. When
+    dropping ``extends("python")``, the generated ``python-venv`` dependency must also be dropped
+    separately. Extendees are keyed by name, so the entry is removed wholesale by name.
 
     This code will not throw an error if the user inputs an extends to delete
     that does not exist.
