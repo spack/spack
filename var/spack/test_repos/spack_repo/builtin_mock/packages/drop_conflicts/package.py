@@ -7,7 +7,10 @@ from spack_repo.builtin_mock.build_systems.generic import Package
 from spack.package import *
 
 
-class DropConflictRange(Package):
+class DropConflicts(Package):
     version("1.0")
-    conflicts("mpi", when="@3:")
-    drop_conflict("mpi", when="@5:")
+    conflicts("%gcc", when="@1.0")
+    conflicts("%clang")
+    conflicts("^hdf5", when="@1.0")
+    drop_conflicts("%clang")
+    drop_conflicts("^hdf5", when="@1.0")

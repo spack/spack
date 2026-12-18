@@ -7,10 +7,7 @@ from spack_repo.builtin_mock.build_systems.generic import Package
 from spack.package import *
 
 
-class DropRequire(Package):
+class DropConflictsRange(Package):
     version("1.0")
-    requires("hdf5")
-    requires("mpi", when="@1.0")
-    requires("netcdf-c", when="@1.0")
-    drop_require("hdf5")
-    drop_require("netcdf-c", when="@1.0")
+    conflicts("mpi", when="@3:")
+    drop_conflicts("mpi", when="@5:")

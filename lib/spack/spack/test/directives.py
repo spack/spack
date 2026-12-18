@@ -20,11 +20,11 @@ from spack.directives import (
     drop_all_provides,
     drop_all_resources,
     drop_all_variants,
-    drop_conflict,
+    drop_conflicts,
     drop_depends_on,
     drop_extends,
     drop_provides,
-    drop_require,
+    drop_requires,
     drop_resource,
     drop_variant,
     drop_version,
@@ -395,13 +395,13 @@ def test_drop_version(mock_packages):
     assert cls.versions == {spack.version.Version("1.2"): {}}
 
 
-def test_drop_conflict(mock_packages):
-    cls = spack.repo.PATH.get_pkg_class("drop-conflict")
+def test_drop_conflicts(mock_packages):
+    cls = spack.repo.PATH.get_pkg_class("drop-conflicts")
     assert cls.conflicts == {spack.spec.Spec("@1.0"): [(spack.spec.Spec("%gcc"), None)]}
 
 
-def test_drop_conflict_range(mock_packages):
-    cls = spack.repo.PATH.get_pkg_class("drop-conflict-range")
+def test_drop_conflicts_range(mock_packages):
+    cls = spack.repo.PATH.get_pkg_class("drop-conflicts-range")
     assert cls.conflicts == {spack.spec.Spec("@3:4"): [(spack.spec.Spec("mpi"), None)]}
 
 
@@ -412,8 +412,8 @@ def test_drop_depends_on(mock_packages):
     }
 
 
-def test_drop_require(mock_packages):
-    cls = spack.repo.PATH.get_pkg_class("drop-require")
+def test_drop_requires(mock_packages):
+    cls = spack.repo.PATH.get_pkg_class("drop-requires")
     assert cls.requirements == {
         spack.spec.Spec("@1.0"): [((spack.spec.Spec("mpi"),), "one_of", None)]
     }
@@ -547,7 +547,7 @@ def test_drop_directive_when_rejects_non_version_constraints(when, offender):
     etc. (a general ``Spec.complement`` is infeasible -- see PR #48947). Anything else must
     fail loudly at package-definition time."""
     with pytest.raises(DirectiveError, match="may only constrain versions"):
-        drop_conflict("mpi", when=when)
+        drop_conflicts("mpi", when=when)
 
 
 @pytest.mark.parametrize("when", ["@1.0:2.0", "@1.0:2.0,3.0", "@=1.0", None, True])
@@ -555,7 +555,7 @@ def test_drop_directive_when_accepts_version_only_constraints(when):
     """Version-only ``when=`` clauses (and the unconstrained ``None``/``True`` cases) are
     accepted by drop directives."""
     # Should not raise.
-    drop_conflict("mpi", when=when)
+    drop_conflicts("mpi", when=when)
 
 
 def test_drop_depends_on_matches_by_satisfaction():
@@ -647,8 +647,8 @@ def test_drop_depends_on_does_not_mutate_interned_dependency():
     assert Child.dependencies[spack.spec.Spec()]["mpi"] is not parent_dep  # type: ignore
 
 
-def test_drop_conflict_subtracts_top_level_version():
-    """Version subtraction also applies to ``drop_conflict``."""
+def test_drop_conflicts_subtracts_top_level_version():
+    """Version subtraction also applies to ``drop_conflicts``."""
 
     class Parent(metaclass=DirectiveMeta):
         name = "conflict-subtract-parent"
@@ -656,13 +656,13 @@ def test_drop_conflict_subtracts_top_level_version():
 
     class Child(Parent):
         name = "conflict-subtract-child"
-        drop_conflict("mpi@1:")
+        drop_conflicts("mpi@1:")
 
     surviving = [spec for lst in Child.conflicts.values() for spec, _ in lst]  # type: ignore
     assert [str(s) for s in surviving] == ["mpi@:0"]
 
 
-def test_drop_conflict_compiler_node_version_not_subtracted():
+def test_drop_conflicts_compiler_node_version_not_subtracted():
     """Version subtraction is scoped to *top-level* versions. A version carried on a child node
     (e.g. the compiler in ``%gcc@14:``) is out of scope: the entry is left unchanged. This is a
     deliberate, documented limitation -- only top-level versions have a representable
@@ -674,14 +674,14 @@ def test_drop_conflict_compiler_node_version_not_subtracted():
 
     class Child(Parent):
         name = "conflict-compiler-child"
-        drop_conflict("%gcc@14:")
+        drop_conflicts("%gcc@14:")
 
     surviving = [spec for lst in Child.conflicts.values() for spec, _ in lst]  # type: ignore
     assert [str(s) for s in surviving] == ["%gcc"]
 
 
-def test_drop_require_subtracts_top_level_version():
-    """Version subtraction also applies to ``drop_require``; the requirement's policy and
+def test_drop_requires_subtracts_top_level_version():
+    """Version subtraction also applies to ``drop_requires``; the requirement's policy and
     message are preserved."""
 
     class Parent(metaclass=DirectiveMeta):
@@ -690,7 +690,7 @@ def test_drop_require_subtracts_top_level_version():
 
     class Child(Parent):
         name = "require-subtract-child"
-        drop_require("mpi@1:")
+        drop_requires("mpi@1:")
 
     entries = [entry for lst in Child.requirements.values() for entry in lst]  # type: ignore
     assert len(entries) == 1
@@ -721,8 +721,8 @@ def test_drop_depends_on_subtraction_composes_with_when_trim():
     assert rendered == {"@2,4": {"mpi": "mpi@:0"}}
 
 
-def test_drop_conflict_and_require_match_by_satisfaction():
-    """Satisfaction-based matching also applies to ``drop_conflict`` and ``drop_require``:
+def test_drop_conflicts_and_require_match_by_satisfaction():
+    """Satisfaction-based matching also applies to ``drop_conflicts`` and ``drop_requires``:
     dropping ``%gcc`` removes an inherited ``%gcc@14:`` conflict/requirement."""
 
     class ConflictParent(metaclass=DirectiveMeta):
@@ -731,7 +731,7 @@ def test_drop_conflict_and_require_match_by_satisfaction():
 
     class ConflictChild(ConflictParent):
         name = "conflict-sat-child"
-        drop_conflict("%gcc", when="@1.0")
+        drop_conflicts("%gcc", when="@1.0")
 
     assert ConflictChild.conflicts == {}  # type: ignore
 
@@ -741,7 +741,7 @@ def test_drop_conflict_and_require_match_by_satisfaction():
 
     class RequireChild(RequireParent):
         name = "require-sat-child"
-        drop_require("%gcc", when="@1.0")
+        drop_requires("%gcc", when="@1.0")
 
     assert RequireChild.requirements == {}  # type: ignore
 

@@ -35,12 +35,12 @@ The available directives are:
 * ``drop_all_resources``
 * ``drop_all_variants``
 * ``drop_all_versions``
-* ``drop_conflict``
+* ``drop_conflicts``
 * ``drop_depends_on``
 * ``drop_extends``
 * ``drop_patch``
 * ``drop_provides``
-* ``drop_require``
+* ``drop_requires``
 * ``drop_resource``
 * ``drop_variant``
 * ``drop_version``
@@ -116,12 +116,12 @@ __all__ = [
     "drop_all_resources",
     "drop_all_variants",
     "drop_all_versions",
-    "drop_conflict",
+    "drop_conflicts",
     "drop_depends_on",
     "drop_extends",
     "drop_patch",
     "drop_provides",
-    "drop_require",
+    "drop_requires",
     "drop_resource",
     "drop_variant",
     "drop_version",
@@ -1721,7 +1721,7 @@ class DropExtends(DropDirectiveBase):
 
 
 @directive("conflicts")
-def drop_conflict(conflict_spec: SpecType, when: WhenType = None):
+def drop_conflicts(conflict_spec: SpecType, when: WhenType = None):
     """Remove a conflict from a package.
 
     This is typically used when inheriting from another package if the author
@@ -1731,7 +1731,7 @@ def drop_conflict(conflict_spec: SpecType, when: WhenType = None):
     ``conflict_spec`` (i.e. ``conflict_spec`` is equal to or more general than it). In addition,
     when the two specs differ *only* in their top-level version, the removal's version range is
     subtracted out of the existing conflict's own range rather than removing it wholesale -- so
-    ``drop_conflict("mpi@1:")`` turns ``conflicts("mpi")`` into ``conflicts("mpi@:0")``. Versions
+    ``drop_conflicts("mpi@1:")`` turns ``conflicts("mpi")`` into ``conflicts("mpi@:0")``. Versions
     carried on a child node (e.g. the compiler in ``%gcc@14:``) are out of scope for this
     subtraction and leave the entry unchanged, since only top-level versions have a representable
     complement (a general ``Spec.complement`` is infeasible -- see PR #48947).
@@ -1791,7 +1791,7 @@ def drop_patch(
 
 
 @directive("requirements")
-def drop_require(spec: SpecType, when: WhenType = None):
+def drop_requires(spec: SpecType, when: WhenType = None):
     """Remove a requirement from a package.
 
     This is typically used when inheriting from another package if the author
@@ -1801,7 +1801,7 @@ def drop_require(spec: SpecType, when: WhenType = None):
     satisfies ``spec`` (i.e. ``spec`` is equal to or more general than it). In addition, when the
     two specs differ *only* in their top-level version, the removal's version range is subtracted
     out of the existing requirement's own range rather than removing it wholesale -- so
-    ``drop_require("mpi@1:")`` turns ``requires("mpi")`` into ``requires("mpi@:0")``. Versions
+    ``drop_requires("mpi@1:")`` turns ``requires("mpi")`` into ``requires("mpi@:0")``. Versions
     carried on a child node (e.g. the compiler in ``%gcc@14:``) are out of scope for this
     subtraction and leave the entry unchanged, since only top-level versions have a representable
     complement (a general ``Spec.complement`` is infeasible -- see PR #48947).
