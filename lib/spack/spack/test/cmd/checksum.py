@@ -413,3 +413,18 @@ def test_checksum_of_a_shadowed_package(mock_packages, repo_builder, can_fetch_v
     with spack.repo.use_repositories(repo_builder.root, override=False):
         output = spack_checksum("builtin_mock.deprecated-versions", "1.1.0")
     assert "Version 1.1.0 is deprecated" in output
+
+
+def test_checksum_warns_about_requested_versions_not_found(
+    mock_packages, can_fetch_versions, monkeypatch
+):
+    """Tests that spack checksum warns about each requested version it cannot find, and
+    checksums the others.
+    """
+    monkeypatch.setattr(spack.util.web, "url_exists", lambda url, curl=None: "99.99" not in url)
+
+    with pytest.warns(UserWarning, match="Skipping zlib@99.99.99: not found on the remote"):
+        output = spack_checksum("--batch", "zlib", "1.2.11", "99.99.99")
+
+    assert 'version("1.2.11"' in output
+    assert 'version("99.99.99"' not in output
