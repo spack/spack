@@ -490,8 +490,12 @@ def test_complement():
 
     # Test VersionLists
     check_complement(":1,4,7:develop", "2:3,5:6")
-    check_complement(":0,2:develop", "=1")
-    check_complement(":2.4,2.6:develop", "=2.5")
+    check_complement(":0,2:develop", "1")
+    check_complement(":2.4,2.6:develop", "2.5")
+    check_complement([":0", "1.A-alpha:develop"], "=1")
+    assert ver("=1.1.2").satisfies(ver("=1").complement())
+    assert not ver("=1").satisfies(ver("=1").complement())
+    check_complement([":2.4", "2.5.A-alpha:develop"], "=2.5")
 
 
 def test_union_with_containment():

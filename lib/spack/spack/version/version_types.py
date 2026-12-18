@@ -402,12 +402,16 @@ class StandardVersion(ConcreteVersion):
         case of a single version (``@=x``), which appears as a bare ``StandardVersion`` in a
         ``VersionList``. Needed so that ``drop_*`` directives with a ``when="@=x"`` clause can
         compute the complement of the removal range (see PR #48947)."""
-        below = ClosedOpenRange(StandardVersion.typemin(), self)
-        above = ClosedOpenRange(_next_version(self), StandardVersion.typemax())
         if self <= StandardVersion.typemin():
-            return VersionList([above])
+            return VersionList(
+                [ClosedOpenRange(_exact_version_successor(self), StandardVersion.typemax())]
+            )
+
+        below = ClosedOpenRange(StandardVersion.typemin(), self)
         if self >= StandardVersion.typemax():
             return VersionList([below])
+
+        above = ClosedOpenRange(_exact_version_successor(self), StandardVersion.typemax())
         return VersionList([below, above])
 
     def isdevelop(self) -> bool:
@@ -1315,6 +1319,23 @@ def _prev_version_str_component(v: VersionStrComponent) -> VersionStrComponent:
             break
 
     return VersionStrComponent(data)
+
+
+def _exact_version_successor(v: StandardVersion) -> StandardVersion:
+    """Return the least version greater than the exact version ``v``."""
+    release, prerelease = v.version
+    if prerelease[0] != FINAL:
+        if len(prerelease) > 1:
+            prerelease = (prerelease[0], prerelease[1] + 1)
+            separators = v.separators
+        else:
+            prerelease = (prerelease[0], 0)
+            separators = v.separators + ("",)
+        return StandardVersion("", (release, prerelease), separators)
+
+    release = release + (VersionStrComponent("A"),)
+    separators = v.separators[:-1] + (v.separators[-1] or ".", "-", "")
+    return StandardVersion("", (release, (ALPHA,)), separators)
 
 
 def _next_version(v: StandardVersion) -> StandardVersion:
