@@ -711,7 +711,7 @@ class PackageInstaller:
             lines.extend(f"{s}: {self.log_paths[s.dag_hash()]}" for s in failures)
         if push_failures:
             lines.append(
-                "The following packages were installed, but could not be pushed to a build cache "
+                "The following packages were installed, but not pushed to a build cache "
                 "(they can be pushed with `spack buildcache push`):"
             )
             lines.extend(f"{s}: {self.log_paths[s.dag_hash()]}" for s in push_failures)
@@ -740,8 +740,8 @@ class PackageInstaller:
             self._release_slot(jobserver)
             if exitcode == ExitCode.SUCCESS:
                 self.ui.on_state_changed(dag_hash, "finished")
-            elif not self.stopping:
-                # As for builds, it may be a consequence of us terminating the push
+            else:
+                # Unlike a build, a push that we terminated is reported: the spec is installed
                 push_failures.append(build.spec)
                 self.ui.on_state_changed(dag_hash, "failed")
             return
@@ -799,8 +799,7 @@ class PackageInstaller:
     def _is_pushed(self, spec: spack.spec.Spec) -> bool:
         """Whether a spec that was installed successfully is pushed to a build cache."""
         return (
-            not self.stopping
-            and bool(spack.binary_distribution.autopush_mirrors(spec))
+            bool(spack.binary_distribution.autopush_mirrors(spec))
             and not spec.package.installed_from_binary_cache
         )
 
@@ -811,15 +810,19 @@ class PackageInstaller:
         selector: selectors.BaseSelector,
         push_failures: List[spack.spec.Spec],
     ) -> None:
-        """Start the push job of a build that has exited. It takes over the capacity and the
-        jobserver token of the build, and appends to its log."""
+        """Start the push job of a build that has exited, unless the builds are being stopped. It
+        takes over the capacity and the jobserver token of the build, and appends to its log."""
         spec = build.spec
         dag_hash = spec.dag_hash()
-        try:
-            # The UI does not know that this is another process
-            push = self.launcher(PushRequest(spec, build.log_path, build.echo), jobserver)
-        except OSError as e:
-            _append_to_log(build.log_path, f"Cannot start the push of {spec.name}: {e}")
+        push, reason = None, "the builds are being stopped"
+        if not self.stopping:
+            try:
+                # The UI does not know that this is another process
+                push = self.launcher(PushRequest(spec, build.log_path, build.echo), jobserver)
+            except OSError as e:
+                reason = str(e)
+        if push is None:
+            _append_to_log(build.log_path, f"Cannot start the push of {spec.name}: {reason}")
             self._release_slot(jobserver)
             push_failures.append(spec)
             self.ui.on_state_changed(dag_hash, "failed")

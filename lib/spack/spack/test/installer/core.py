@@ -880,7 +880,7 @@ def test_failed_push_keeps_installation(temporary_store, mock_packages, autopush
         {spec.name: [Script(), Script(exitcode=ExitCode.BUILD_ERROR, output=b"push error\n")]}
     )
     ui = RecordingUI()
-    with pytest.raises(spack.error.InstallError, match="could not be pushed") as exc_info:
+    with pytest.raises(spack.error.InstallError, match="not pushed") as exc_info:
         _install(launcher, spec, ui=ui)
 
     assert "failed to install" not in str(exc_info.value)
@@ -903,7 +903,7 @@ def test_push_that_cannot_be_launched_fails(temporary_store, mock_packages, auto
             raise OSError("cannot launch")
         return launcher(request, jobserver)
 
-    with pytest.raises(spack.error.InstallError, match="could not be pushed"):
+    with pytest.raises(spack.error.InstallError, match="not pushed"):
         _install(launch, a, b, concurrent_packages=1)
 
     assert len(launcher.requests) == 2
@@ -919,7 +919,7 @@ def test_fail_fast_stops_after_failed_push(temporary_store, mock_packages, autop
     a, b = _make_concrete("pkg-a"), _make_concrete("pkg-b")
     scripts = [Script(), Script(exitcode=ExitCode.BUILD_ERROR)]
     launcher = ScriptedLauncher({a.name: scripts, b.name: scripts})
-    with pytest.raises(spack.error.InstallError, match="could not be pushed"):
+    with pytest.raises(spack.error.InstallError, match="not pushed"):
         _install(launcher, a, b, fail_fast=True, concurrent_packages=1)
 
     assert len(launcher.requests) == 1
@@ -928,7 +928,7 @@ def test_fail_fast_stops_after_failed_push(temporary_store, mock_packages, autop
 @pytest.mark.disable_clean_stage_check  # failed builds keep their log file in the stage root
 def test_no_push_while_stopping(temporary_store, mock_packages, autopush_mirror):
     """A build that finishes successfully while the builds are being stopped is added to the
-    database, and not pushed."""
+    database, and reported as not pushed."""
     bad, slow = _make_concrete("pkg-a"), _make_concrete("pkg-b")
     launcher = ScriptedLauncher(
         {
@@ -942,12 +942,38 @@ def test_no_push_while_stopping(temporary_store, mock_packages, autopush_mirror)
             launcher.hanging[0].finish()
 
     ui = DrivingUI(tick)
-    with pytest.raises(spack.error.InstallError):
+    with pytest.raises(spack.error.InstallError, match=f"not pushed.*\n{slow.name}@"):
         _install(launcher, bad, slow, ui=ui, fail_fast=True, concurrent_packages=2)
 
     assert not launcher.pushes
     assert _record(temporary_store, slow) is not None
-    assert ("state_changed", slow.dag_hash(), "finished") in ui.events
+    assert ("state_changed", slow.dag_hash(), "failed") in ui.events
+
+
+@pytest.mark.disable_clean_stage_check  # failed builds keep their log file in the stage root
+def test_terminated_push_is_reported(temporary_store, mock_packages, autopush_mirror):
+    """A push job that is terminated because the builds are being stopped is reported: its spec
+    is installed, and not pushed."""
+    bad, good = _make_concrete("pkg-a"), _make_concrete("pkg-b")
+    launcher = ScriptedLauncher(
+        {
+            bad.name: Script(exitcode=ExitCode.BUILD_ERROR, hang=True),
+            good.name: [Script(), Script(hang=True)],
+        }
+    )
+
+    def tick():
+        # The build of bad fails while the push of good is running
+        if launcher.pushes:
+            launcher.hanging[0].finish()
+
+    ui = DrivingUI(tick)
+    with pytest.raises(spack.error.InstallError, match=f"not pushed.*\n{good.name}@"):
+        _install(launcher, bad, good, ui=ui, fail_fast=True, concurrent_packages=2)
+
+    assert launcher.hanging[1].terminated
+    assert _record(temporary_store, good) is not None
+    assert ("state_changed", good.dag_hash(), "failed") in ui.events
 
 
 def test_echo_carries_over_to_push(temporary_store, mock_packages, autopush_mirror):
