@@ -1287,13 +1287,36 @@ def drop_all_depends_on(when: WhenType = None):
 
 
 @directive("extendees")
-def drop_all_extends():
+def drop_all_extends(when: WhenType = None):
     """Removes all extension relationships from a package.
 
     This only clears the extension metadata. Use ``drop_all_depends_on()`` as well to remove the
     dependencies that the corresponding ``extends()`` directives created.
     """
-    return remove_all_directive("extendees")
+    removal_when = _make_when_spec(when)
+    _assert_when_is_version_only(removal_when)
+
+    def _drop_all_extends(pkg):
+        if removal_when == EMPTY_SPEC:
+            pkg.extendees.clear()
+            return
+
+        complement = removal_when.versions.complement()
+        filtered = {}
+        for name, (spec, condition) in pkg.extendees.items():
+            if not condition.versions.intersects(removal_when.versions):
+                filtered[name] = (spec, condition)
+                continue
+
+            condition = condition.copy()
+            condition.versions = condition.versions.intersection(complement)
+            if condition.versions != spack.version.VersionList():
+                filtered[name] = (spec, condition)
+
+        pkg.extendees.clear()
+        pkg.extendees.update(filtered)
+
+    return _drop_all_extends
 
 
 @directive("licenses")
@@ -1313,9 +1336,32 @@ def drop_all_maintainers():
 
 
 @directive("deprecations", supports_when=False)
-def drop_all_deprecated():
-    """Removes all deprecations from a package."""
-    return remove_all_directive("deprecations")
+def drop_all_deprecated(when: WhenType = None):
+    """Removes all deprecations from a package, optionally over a version range."""
+    removal_when = _make_when_spec(when)
+    _assert_when_is_version_only(removal_when)
+
+    def _drop_all_deprecated(pkg):
+        if removal_when == EMPTY_SPEC:
+            pkg.deprecations.clear()
+            return
+
+        complement = removal_when.versions.complement()
+        filtered = {}
+        for constraint, entries in pkg.deprecations.items():
+            if not constraint.versions.intersects(removal_when.versions):
+                filtered[constraint] = entries
+                continue
+
+            constraint = constraint.copy()
+            constraint.versions = constraint.versions.intersection(complement)
+            if constraint.versions != spack.version.VersionList():
+                filtered.setdefault(constraint, []).extend(entries)
+
+        pkg.deprecations.clear()
+        pkg.deprecations.update(filtered)
+
+    return _drop_all_deprecated
 
 
 @directive("patches")

@@ -1077,6 +1077,20 @@ def test_drop_extends_only_removes_extendee():
     assert child_deps == ["python", "python-venv"]
 
 
+def test_drop_all_extends_when():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-all-extends-when-parent"
+        extends("perl", when="@1:")
+
+    class Child(Parent):
+        name = "drop-all-extends-when-child"
+        drop_all_extends(when="@2:")
+
+    assert Child.extendees == {  # type: ignore
+        "perl": (Spec("perl"), Spec("@1"))
+    }
+
+
 def test_drop_all_extends_only_removes_extendees():
     class Parent(metaclass=DirectiveMeta):
         name = "drop-all-extends-parent"
@@ -1351,6 +1365,18 @@ def test_drop_deprecated():
         drop_all_deprecated()
 
     assert Grandchild.deprecations == {}  # type: ignore
+
+
+def test_drop_all_deprecated_when():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-all-deprecated-when-parent"
+        deprecated("@1:", reason="retired")
+
+    class Child(Parent):
+        name = "drop-all-deprecated-when-child"
+        drop_all_deprecated(when="@2:")
+
+    assert list(Child.deprecations) == [Spec("@1")]  # type: ignore
 
 
 def test_drop_deprecated_subtracts_version_range():
