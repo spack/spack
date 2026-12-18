@@ -11,6 +11,7 @@ import spack.cmd.checksum
 import spack.concretize
 import spack.error
 import spack.package_base
+import spack.repo
 import spack.stage
 import spack.util.web
 from spack.main import SpackCommand
@@ -402,3 +403,13 @@ class Zlib(Package):
 
 
 # ruff: enable[E501]
+
+
+def test_checksum_of_a_shadowed_package(mock_packages, repo_builder, can_fetch_versions):
+    """Tests that a namespace selects the recipe from that repository, when a repository with
+    higher priority has a recipe with the same name.
+    """
+    repo_builder.add_package("deprecated-versions")
+    with spack.repo.use_repositories(repo_builder.root, override=False):
+        output = spack_checksum("builtin_mock.deprecated-versions", "1.1.0")
+    assert "Version 1.1.0 is deprecated" in output
