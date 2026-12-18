@@ -17,6 +17,7 @@ from spack.directives import (
     conflicts,
     depends_on,
     deprecated,
+    drop_all_maintainers,
     drop_all_patches,
     drop_all_provides,
     drop_all_resources,
@@ -24,12 +25,14 @@ from spack.directives import (
     drop_conflicts,
     drop_depends_on,
     drop_extends,
+    drop_maintainers,
     drop_provides,
     drop_requires,
     drop_resource,
     drop_variant,
     drop_version,
     extends,
+    maintainers,
     patch,
     provides,
     requires,
@@ -135,6 +138,31 @@ def test_error_on_anonymous_dependency(config, mock_packages: RepoPath):
 def test_maintainer_directive(config, mock_packages: RepoPath, package_name, expected_maintainers):
     pkg_cls = mock_packages.get_pkg_class(package_name)
     assert pkg_cls.maintainers == expected_maintainers
+
+
+def test_drop_maintainers():
+    class Base(metaclass=DirectiveMeta):
+        maintainers = []
+
+    class Parent(Base):
+        __module__ = "spack.pkg.test.drop_maintainers_parent"
+        name = "drop-maintainers-parent"
+        maintainers("alice", "bob")
+
+    class Child(Parent):
+        __module__ = "spack.pkg.test.drop_maintainers_child"
+        name = "drop-maintainers-child"
+        drop_maintainers("alice")
+
+    assert Parent.maintainers == ["alice", "bob"]
+    assert Child.maintainers == ["bob"]
+
+    class Grandchild(Child):
+        __module__ = "spack.pkg.test.drop_all_maintainers_grandchild"
+        name = "drop-all-maintainers-grandchild"
+        drop_all_maintainers()
+
+    assert Grandchild.maintainers == []
 
 
 @pytest.mark.parametrize(

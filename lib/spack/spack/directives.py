@@ -30,6 +30,7 @@ The available directives are:
 * ``redistribute``
 * ``drop_all_conflicts``
 * ``drop_all_depends_on``
+* ``drop_all_maintainers``
 * ``drop_all_patches``
 * ``drop_all_provides``
 * ``drop_all_requires``
@@ -39,6 +40,7 @@ The available directives are:
 * ``drop_conflicts``
 * ``drop_depends_on``
 * ``drop_extends``
+* ``drop_maintainers``
 * ``drop_patch``
 * ``drop_provides``
 * ``drop_requires``
@@ -112,6 +114,7 @@ __all__ = [
     "can_splice",
     "drop_all_conflicts",
     "drop_all_depends_on",
+    "drop_all_maintainers",
     "drop_all_patches",
     "drop_all_provides",
     "drop_all_requires",
@@ -121,6 +124,7 @@ __all__ = [
     "drop_conflicts",
     "drop_depends_on",
     "drop_extends",
+    "drop_maintainers",
     "drop_patch",
     "drop_provides",
     "drop_requires",
@@ -1237,6 +1241,16 @@ def drop_all_depends_on():
     return remove_all_directive("dependencies")
 
 
+@directive(dicts=(), supports_when=False)
+def drop_all_maintainers():
+    """Removes all maintainers from a package."""
+
+    def _drop_all_maintainers(pkg):
+        pkg.maintainers = []
+
+    return _drop_all_maintainers
+
+
 @directive("patches")
 def drop_all_patches():
     """Removes all patches from a package.
@@ -1734,6 +1748,17 @@ class DropExtends(DropDirectiveBase):
                     drop_venv(pkg)
 
         return _remove
+
+
+@directive(dicts=(), supports_when=False)
+def drop_maintainers(*names: str):
+    """Remove maintainers from a package."""
+
+    def _drop_maintainers(pkg):
+        removed = set(names)
+        pkg.maintainers = [name for name in pkg.maintainers if name not in removed]
+
+    return _drop_maintainers
 
 
 @directive("conflicts")

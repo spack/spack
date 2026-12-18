@@ -90,7 +90,9 @@ class DirectiveMeta(type):
             # Historically, maintainers was not a directive. They were simply set as class
             # attributes `maintainers = ["alice", "bob"]`. Therefore, we execute these directives
             # eagerly.
-            for _, directive in DirectiveMeta._queued_directives(cls, "maintainers"):
+            for directive in DirectiveMeta._ordered_directives(
+                cls, ["maintainers", "drop_maintainers", "drop_all_maintainers"]
+            ):
                 directive(cls)
         super(DirectiveMeta, cls).__init__(name, bases, attr_dict)
 
