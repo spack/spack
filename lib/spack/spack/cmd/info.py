@@ -27,7 +27,6 @@ from spack.package_base import PackageBase
 from spack.util import tty
 from spack.util.tty import color
 from spack.util.tty.colify import colify
-from spack.util.typing import SupportsRichComparison
 
 description = "get detailed information on a particular package"
 section = "query"
@@ -148,10 +147,10 @@ def format_deptype(depflag: int) -> str:
 
 
 class DependencyFormatter(Formatter):
-    def format_name(self, dep: spack.dependency.Dependency) -> str:
+    def format_name(self, dep: spack.dependency.Dependency) -> str:  # ty: ignore[invalid-method-override]
         return dep.spec.clong_spec
 
-    def format_values(self, dep: spack.dependency.Dependency) -> str:
+    def format_values(self, dep: spack.dependency.Dependency) -> str:  # ty: ignore[invalid-method-override]
         return str(format_deptype(dep.depflag))
 
 
@@ -475,12 +474,13 @@ def print_by_name(
 
     indent = 4
 
-    def unconditional_first(definition: Any) -> SupportsRichComparison:
+    def unconditional_first(definition: Any) -> Any:
         spec = getattr(definition, "spec", None)
         if spec:
             return (spec != spack.spec.Spec(spec.name), spec)
         else:
-            return getattr(definition, "name", None)  # type: ignore[return-value]
+            # plain values (e.g. license strings) have no name and sort together
+            return getattr(definition, "name", None)
 
     for subkey in spack.package_base._subkeys(when_indexed_dictionary):
         for when, definition in sorted(
@@ -525,12 +525,12 @@ def print_definitions(
 
 
 class VariantFormatter(Formatter):
-    def format_name(self, variant: spack.variant.Variant) -> str:
+    def format_name(self, variant: spack.variant.Variant) -> str:  # ty: ignore[invalid-method-override]
         return color.colorize(
             f"@c{{{variant.name}}} @C{{[{_fmt_variant_value(variant.default)}]}}"
         )
 
-    def format_values(self, variant: spack.variant.Variant) -> str:
+    def format_values(self, variant: spack.variant.Variant) -> str:  # ty: ignore[invalid-method-override]
         values = (
             [variant.values]
             if not isinstance(variant.values, (tuple, list, spack.variant.DisjointSetsOfValues))
@@ -542,7 +542,7 @@ class VariantFormatter(Formatter):
 
         return color.colorize(f"@c{{{', '.join(_fmt_variant_value(v) for v in sorted_values)}}}")
 
-    def format_description(self, variant: spack.variant.Variant) -> str:
+    def format_description(self, variant: spack.variant.Variant) -> str:  # ty: ignore[invalid-method-override]
         return variant.description
 
 

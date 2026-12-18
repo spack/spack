@@ -190,7 +190,10 @@ def gpg_publish(args):
 
     with tempfile.TemporaryDirectory(dir=spack.stage.stage_root(spack.config.CONFIG)) as tmpdir:
         spack.binary_distribution._url_push_keys(
-            mirror, keys=args.keys, tmpdir=tmpdir, update_index=args.update_index
+            mirror,  # ty: ignore[invalid-argument-type]
+            keys=args.keys,
+            tmpdir=tmpdir,
+            update_index=args.update_index,
         )
 
 

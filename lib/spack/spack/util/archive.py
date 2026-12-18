@@ -37,7 +37,7 @@ class ChecksumWriter(io.BufferedIOBase):
             length = data.nbytes
 
         if length > 0:
-            self.fileobj.write(data)
+            self.fileobj.write(data)  # ty: ignore[unresolved-attribute]
             self.hasher.update(data)
 
         self.length += length
@@ -61,14 +61,14 @@ class ChecksumWriter(io.BufferedIOBase):
         fileobj = self.fileobj
         if fileobj is None:
             return
-        self.fileobj.close()
+        self.fileobj.close()  # ty: ignore[unresolved-attribute]
         self.fileobj = None
 
     def flush(self):
-        self.fileobj.flush()
+        self.fileobj.flush()  # ty: ignore[unresolved-attribute]
 
     def fileno(self):
-        return self.fileobj.fileno()
+        return self.fileobj.fileno()  # ty: ignore[unresolved-attribute]
 
     def rewind(self):
         raise OSError("Can't rewind while computing checksum")
@@ -83,7 +83,7 @@ class ChecksumWriter(io.BufferedIOBase):
         return True
 
     def tell(self):
-        return self.fileobj.tell()
+        return self.fileobj.tell()  # ty: ignore[unresolved-attribute]
 
     def seek(self, offset, whence=io.SEEK_SET):
         # In principle forward seek is possible with b"0" padding,
@@ -266,7 +266,7 @@ def retrieve_commit_from_archive(archive_path, ref):
                     prefix = name[:-4]
                     break
             if f"{prefix}.git/HEAD" in names:
-                head = tar.extractfile(f"{prefix}.git/HEAD").read().decode("utf-8").strip()
+                head = tar.extractfile(f"{prefix}.git/HEAD").read().decode("utf-8").strip()  # ty: ignore[unresolved-attribute]
                 if is_git_commit_sha(head):
                     # detached HEAD/ lightweight tag
                     return head
@@ -274,7 +274,7 @@ def retrieve_commit_from_archive(archive_path, ref):
                     # refs in had have the format "ref <relative path to ref>"
                     ref = head.split()[1]
                     contents = (
-                        tar.extractfile(f"{prefix}.git/{ref}").read().decode("utf-8").strip()
+                        tar.extractfile(f"{prefix}.git/{ref}").read().decode("utf-8").strip()  # ty: ignore[unresolved-attribute]
                     )
                     if is_git_commit_sha(contents):
                         return contents

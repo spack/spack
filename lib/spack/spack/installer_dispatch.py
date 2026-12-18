@@ -64,11 +64,11 @@ def create_installer(
 
     # The old installer dumps the full log from the command layer instead.
     if use_old_installer:
-        from spack.old_installer import PackageInstaller  # type: ignore
+        from spack.old_installer import PackageInstaller
 
         extra = {}
     else:
-        from spack.installer import PackageInstaller  # type: ignore
+        from spack.installer import PackageInstaller
 
         extra = {"show_log_on_error": show_log_on_error}
 
@@ -96,5 +96,5 @@ def create_installer(
         root_policy=root_policy,
         dependencies_policy=dependencies_policy,
         create_reports=create_reports,
-        **extra,
+        **extra,  # ty: ignore[invalid-argument-type]
     )

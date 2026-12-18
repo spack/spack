@@ -75,7 +75,7 @@ class Mirror:
     """
 
     def __init__(self, data: Union[str, dict], name: Optional[str] = None) -> None:
-        self._data = data
+        self._data: Union[str, Dict[str, Any]] = data
         self._name = name
 
     @staticmethod
@@ -481,7 +481,7 @@ class MirrorCollection(Mapping[str, Mirror]):
             if mirrors is not None
             else config.get_config("mirrors", scope=scope).items()
         )
-        mirrors = (Mirror(data=mirror, name=name) for name, mirror in mirrors_data)
+        mirror_gen = (Mirror(data=mirror, name=name) for name, mirror in mirrors_data)
 
         def _filter(m: Mirror):
             if source is not None and m.source != source:
@@ -492,7 +492,7 @@ class MirrorCollection(Mapping[str, Mirror]):
                 return False
             return True
 
-        self._mirrors = {m.name: m for m in mirrors if _filter(m)}
+        self._mirrors: Dict[str, Mirror] = {m.name: m for m in mirror_gen if _filter(m)}
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, MirrorCollection):

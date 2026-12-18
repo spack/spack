@@ -21,9 +21,9 @@ from typing import (
     Any,
     Callable,
     Dict,
+    Generator,
     Generic,
     Iterable,
-    Iterator,
     List,
     Mapping,
     Optional,
@@ -208,7 +208,7 @@ def key_ordering(cls):
 
 
 #: sentinel for testing that iterators are done in lazy_lexicographic_ordering
-done = object()
+done: Any = object()
 
 
 def tuplify(seq):
@@ -585,7 +585,9 @@ def pretty_string_to_date(date_str: str, now: Optional[datetime] = None) -> date
     pretty_regex = re.compile(r"(a|\d+)\s*(year|month|week|day|hour|minute|second)s?\s*ago")
 
     def _n_xxx_ago(x):
-        how_many, time_period = pretty_regex.search(x).groups()
+        match = pretty_regex.search(x)
+        assert match is not None  # only called on strings that matched pretty_regex
+        how_many, time_period = match.groups()
 
         how_many = 1 if how_many == "a" else int(how_many)
 
@@ -744,7 +746,7 @@ def get_entry_points(*, group: str):
     """
 
     try:
-        import importlib.metadata  # type: ignore  # novermin
+        import importlib.metadata  # novermin
     except ImportError:
         return []
 
@@ -783,6 +785,8 @@ def load_module_from_file(module_name, module_path):
     # This recipe is adapted from https://stackoverflow.com/a/67692/771663
 
     spec = importlib.util.spec_from_file_location(module_name, module_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load module '{module_name}' from '{module_path}'")
     module = importlib.util.module_from_spec(spec)
     # The module object needs to exist in sys.modules before the
     # loader executes the module code.
@@ -1149,7 +1153,7 @@ class PriorityOrderedMapping(Mapping[KT, VT]):
 
 
 @contextlib.contextmanager
-def open_controlling_terminal() -> Iterator[Optional[typing.TextIO]]:
+def open_controlling_terminal() -> Generator[Optional[typing.TextIO], None, None]:
     """Open the controlling terminal for an interactive prompt, bypassing stdin/stderr.
 
     Yields a read/write text stream on the terminal, or ``None`` when the process has no

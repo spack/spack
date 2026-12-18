@@ -189,7 +189,7 @@ def _get_scope_and_section(args):
 
     # set scope defaults
     elif not scope:
-        scope = spack.config.CONFIG.default_modify_scope(section)
+        scope = spack.config.CONFIG.default_modify_scope(section)  # ty: ignore[invalid-argument-type]
 
     # special handling for commands that take value instead of section
     if path:
@@ -278,7 +278,7 @@ def config_edit(args):
     elif env_error:
         # The rest of the config system wasn't set up fully, but spack.main was allowed
         # to progress so the user can open the malformed environment file
-        config_file = env_error.filename
+        config_file = env_error.filename  # ty: ignore[unresolved-attribute]
     elif spack_env and not args.scope:
         # Don't use the scope object for envs, as `config edit` can be called
         # for a malformed environment. Use SPACK_ENV to find spack.yaml.
@@ -293,8 +293,8 @@ def config_edit(args):
     if args.print_file:
         print(config_file)
     else:
-        fs.mkdirp(os.path.dirname(config_file))
-        editor(config_file)
+        fs.mkdirp(os.path.dirname(config_file))  # ty: ignore[no-matching-overload]
+        editor(config_file)  # ty: ignore[invalid-argument-type]
 
 
 def config_list(args):
@@ -386,7 +386,7 @@ def config_add(args):
     This is a stateful operation that edits the config files."""
     if not (args.file or args.path):
         tty.error("No changes requested. Specify a file or value.")
-        setup_parser.add_parser.print_help()
+        args.subparser.print_help()
         exit(1)
 
     scope, section = _get_scope_and_section(args)

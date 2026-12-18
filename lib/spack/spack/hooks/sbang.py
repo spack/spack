@@ -34,7 +34,7 @@ else:
         pass
 
 #: Spack itself also limits the shebang line to at most 4KB, which should be plenty.
-spack_shebang_limit = 4096
+spack_shebang_limit: int = 4096
 
 interpreter_regex = re.compile(b"#![ \t]*?([^ \t\0\n]+)")
 

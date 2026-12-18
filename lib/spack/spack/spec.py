@@ -75,6 +75,7 @@ from typing import (
     Set,
     Tuple,
     Type,
+    TypeVar,
     Union,
     overload,
 )
@@ -1577,7 +1578,7 @@ def tree(
     show_types: bool = False,
     depth_first: bool = False,
     recurse_dependencies: bool = True,
-    status_fn: Optional[Callable[["Spec"], InstallStatus]] = None,
+    status_fn: Optional[Callable[["Spec"], Union[InstallStatus, bool]]] = None,
     prefix: Optional[Callable[["Spec"], str]] = None,
     key: Callable[["Spec"], Any] = id,
     version_style_fn: Optional[Callable[["Spec"], spack.enums.PartStyle]] = None,
@@ -1915,6 +1916,10 @@ class Spec:
         def __gt__(self, other: Any) -> bool: ...
         def __ge__(self, other: Any) -> bool: ...
 
+        #: set on externals read from a Cray manifest, and recorded as the origin of their
+        #: database record (read with ``getattr``, so it is unset on other specs)
+        origin: str
+
     @staticmethod
     def default_arch():
         """Return an anonymous spec for the default architecture"""
@@ -2000,6 +2005,8 @@ class Spec:
 
     @property
     def external_path(self):
+        if self._external_path is None:
+            return None
         return spack.util.path.path_to_os_path(self._external_path)[0]
 
     @external_path.setter
@@ -2736,12 +2743,12 @@ class Spec:
                         },
                     }
                     if dspec.direct:
-                        dep_attrs["parameters"]["direct"] = True
+                        dep_attrs["parameters"]["direct"] = True  # ty: ignore[invalid-assignment]
                     if not self._concrete:
                         if dspec.when != EMPTY_SPEC:
-                            dep_attrs["parameters"]["when"] = str(dspec.when)
+                            dep_attrs["parameters"]["when"] = str(dspec.when)  # ty: ignore[invalid-assignment]
                         if dspec.propagation != PropagationPolicy.NONE:
-                            dep_attrs["parameters"]["propagation"] = dspec.propagation.name
+                            dep_attrs["parameters"]["propagation"] = dspec.propagation.name  # ty: ignore[invalid-assignment]
                     dependencies.append(dep_attrs)
 
             d["dependencies"] = dependencies
@@ -2753,7 +2760,7 @@ class Spec:
         # Annotations
         d["annotations"] = {"original_specfile_version": self.annotations.original_spec_format}
         if self.annotations.original_spec_format < 5:
-            d["annotations"]["compiler"] = str(self.annotations.compiler_node_attribute)
+            d["annotations"]["compiler"] = str(self.annotations.compiler_node_attribute)  # ty: ignore[invalid-assignment]
 
         return d
 
@@ -3614,7 +3621,7 @@ class Spec:
         changed |= self.propagated_variants.constrain(other.propagated_variants)
         return changed
 
-    @property  # type: ignore[misc] # decorated prop not supported in mypy
+    @property
     def patches(self):
         """Return patch objects for any patch sha256 sums on this Spec.
 
@@ -4015,7 +4022,7 @@ class Spec:
 
             # the node_ids dict generates consistent ids based on BFS traversal order
             # these are used to identify edges later
-            node_ids = collections.defaultdict(lambda: len(node_ids))
+            node_ids = collections.defaultdict(lambda: len(node_ids))  # ty: ignore[invalid-argument-type]
             node_ids[id(self)]  # self is 0
             for spec in l1_specs:
                 node_ids[id(spec)]  # l1 starts at 1
@@ -4051,7 +4058,7 @@ class Spec:
                 return
 
             # level 1 edges all start with zero
-            for i, edge in enumerate(sorted_l1_edges, start=1):
+            for i, edge in enumerate(sorted_l1_edges, start=1):  # ty: ignore[invalid-argument-type]
                 yield (0, i, edge.depflag, edge.virtuals, edge.direct, edge.propagation, edge.when)
 
             # yield remaining edges in the order they were encountered during traversal
@@ -4603,7 +4610,7 @@ class Spec:
         show_types: bool = False,
         depth_first: bool = False,
         recurse_dependencies: bool = True,
-        status_fn: Optional[Callable[["Spec"], InstallStatus]] = None,
+        status_fn: Optional[Callable[["Spec"], Union[InstallStatus, bool]]] = None,
         prefix: Optional[Callable[["Spec"], str]] = None,
         key=id,
         version_style_fn: Optional[Callable[["Spec"], spack.enums.PartStyle]] = None,
@@ -4665,15 +4672,21 @@ class Spec:
 
     @property
     def platform(self):
-        return self.architecture.platform
+        arch = self.architecture
+        assert arch is not None
+        return arch.platform
 
     @property
     def os(self):
-        return self.architecture.os
+        arch = self.architecture
+        assert arch is not None
+        return arch.os
 
     @property
     def target(self):
-        return self.architecture.target
+        arch = self.architecture
+        assert arch is not None
+        return arch.target
 
     @property
     def build_spec(self):
@@ -5357,7 +5370,10 @@ class DepSpecComponents(NamedTuple):
 _SPECFILE_READERS: Dict[int, Type["SpecfileReaderBase"]] = {}
 
 
-def register_reader(cls: Type["SpecfileReaderBase"]) -> Type["SpecfileReaderBase"]:
+SpecfileReaderT = TypeVar("SpecfileReaderT", bound=Type["SpecfileReaderBase"])
+
+
+def register_reader(cls: SpecfileReaderT) -> SpecfileReaderT:
     """Register a SpecfileReaderBase subclass under its SPEC_VERSION."""
     if "SPEC_VERSION" not in cls.__dict__:
         raise TypeError(f"{cls.__name__} must define SPEC_VERSION to be registered")
@@ -5381,6 +5397,10 @@ class SpecfileReaderBase(abc.ABC):
     def extract_build_spec_info_from_node_dict(
         cls, node, hash_type="hash"
     ) -> Tuple[str, str, str]: ...
+
+    @classmethod
+    @abc.abstractmethod
+    def name_and_data(cls, node) -> Tuple[Any, Dict[str, Any]]: ...
 
     @classmethod
     def from_node_dict(cls, node):
@@ -5824,7 +5844,7 @@ class LazySpecCache(collections.defaultdict):
         super().__init__(Spec)
 
     def __missing__(self, key):
-        value = self.default_factory(key)
+        value = Spec(key)
         self[key] = value
         return value
 
@@ -5970,7 +5990,7 @@ def _inject_patches_variant(root: Spec, *, repo: spack.repo.RepoPath) -> None:
         )
         variant.set(*(p.sha256 for p in patches))
         # FIXME: Monkey patches variant to store patches order
-        ordered_hashes = [(*p.ordering_key, p.sha256) for p in patches if p.ordering_key]
+        ordered_hashes = [(*p.ordering_key, p.sha256) for p in patches]
         ordered_hashes.sort()
         tty.debug(
             f"Ordered hashes [{spec.name}]: "
