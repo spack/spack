@@ -20,6 +20,7 @@ from spack.directives import (
     deprecated,
     drop_all_can_splice,
     drop_all_conflicts,
+    drop_all_depends_on,
     drop_all_deprecated,
     drop_all_extends,
     drop_all_licenses,
@@ -497,6 +498,68 @@ def test_drop_all_when_rejects_non_version_constraints():
         drop_all_conflicts(when="+foo")
 
 
+def test_drop_all_merges_list_entries_after_when_collision():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-all-list-collision-parent"
+        conflicts("%gcc", when="@1:3")
+        conflicts("%clang", when="@1:4")
+
+    class Child(Parent):
+        name = "drop-all-list-collision-child"
+        drop_all_conflicts(when="@4")
+
+    assert sorted(str(spec) for spec, _ in Child.conflicts[Spec("@1:3")]) == [  # type: ignore
+        "%clang",
+        "%gcc",
+    ]
+
+
+def test_drop_all_unions_set_entries_after_when_collision():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-all-set-collision-parent"
+        provides("blas", when="@1:3")
+        provides("lapack", when="@1:4")
+
+    class Child(Parent):
+        name = "drop-all-set-collision-child"
+        drop_all_provides(when="@4")
+
+    assert {str(spec) for spec in Child.provided[Spec("@1:3")]} == {  # type: ignore
+        "blas",
+        "lapack",
+    }
+
+
+def test_drop_all_merges_dependency_entries_after_when_collision():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-all-dependency-collision-parent"
+        depends_on("mpi@1:", when="@1:3", type="build")
+        depends_on("mpi@1:", when="@1:4", type="link")
+
+    class Child(Parent):
+        name = "drop-all-dependency-collision-child"
+        drop_all_depends_on(when="@4")
+
+    dependency = Child.dependencies[Spec("@1:3")]["mpi"]  # type: ignore
+    assert str(dependency.spec) == "mpi@1:"
+    assert dependency.depflag == (spack.deptypes.BUILD | spack.deptypes.LINK)
+
+
+def test_drop_all_merges_redistribute_entries_after_when_collision():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-all-redistribute-collision-parent"
+        redistribute(source=False, when="@1:3")
+        redistribute(binary=False, when="@1:4")
+
+    class Child(Parent):
+        name = "drop-all-redistribute-collision-child"
+        drop_all_redistribute(when="@4")
+
+    restriction = Child.disable_redistribute[Spec("@1:3")]  # type: ignore
+    assert restriction.source
+    assert restriction.binary
+
+
 def test_drop_all_depends_on(mock_packages):
     cls = spack.repo.PATH.get_pkg_class("drop-all-depends-on")
     assert len(cls.dependencies) == 0
@@ -823,6 +886,34 @@ def test_drop_depends_on_matches_by_satisfaction():
 
     assert "mpi" in Parent.dependencies[spack.spec.Spec()]  # type: ignore
     assert Child.dependencies == {}  # type: ignore
+
+
+def test_targeted_drop_merges_dependency_entries_after_when_collision():
+    class Parent(metaclass=DirectiveMeta):
+        name = "targeted-dependency-collision-parent"
+        depends_on("mpi@1:", when="@1:3", type="build")
+        depends_on("mpi@1:", when="@1:4", type="link")
+
+    class Child(Parent):
+        name = "targeted-dependency-collision-child"
+        drop_depends_on("mpi@1:", when="@4")
+
+    dependency = Child.dependencies[Spec("@1:3")]["mpi"]  # type: ignore
+    assert str(dependency.spec) == "mpi@1:"
+    assert dependency.depflag == (spack.deptypes.BUILD | spack.deptypes.LINK)
+
+
+def test_targeted_drop_keeps_variant_precedence_after_when_collision():
+    class Parent(_VariantPackage):
+        name = "targeted-variant-collision-parent"
+        variant("foo", default=False, when="@1:3")
+        variant("foo", default=True, when="@1:4")
+
+    class Child(Parent):
+        name = "targeted-variant-collision-child"
+        drop_variant("foo", when="@4")
+
+    assert Child.variants[Spec("@1:3")]["foo"].default is True  # type: ignore
 
 
 def test_drop_depends_on_subtracts_version_from_general_entry():

@@ -1235,6 +1235,63 @@ class _Requires(NamedTuple):
 # count nouns are pluralized so names like ``drop_all_versions`` read naturally, while existing
 # plural nouns and verb phrases are left unchanged. This is grammatically consistent without
 # introducing awkward names like ``drop_all_depends_ons``.
+def _merge_dependency_entry(entries, name, dependency):
+    """Add a dependency to an existing condition without losing an entry on key collisions."""
+    existing = entries.get(name)
+    if existing is None:
+        entries[name] = dependency
+        return
+
+    merged_spec = existing.spec.copy()
+    merged_spec.constrain(dependency.spec, deps=False)
+    merged = Dependency(merged_spec, depflag=existing.depflag | dependency.depflag)
+
+    if existing.patches or dependency.patches:
+        merged.patches = {}
+        for patches in (existing.patches, dependency.patches):
+            if patches:
+                for condition, patch_list in patches.items():
+                    merged.patches.setdefault(condition, []).extend(patch_list)
+        entries[name] = merged
+    else:
+        entries[name] = intern_dependency(merged)
+
+
+def _add_to_directive_dict(filtered, directive_name, condition, entries):
+    """Reinsert already validated entries, merging if filtering created a key collision."""
+    if directive_name in ("conflicts", "patches", "provided_together", "requirements", "resources"):
+        filtered.setdefault(condition, []).extend(entries)
+    elif directive_name == "provided":
+        filtered.setdefault(condition, set()).update(entries)
+    elif directive_name == "dependencies":
+        dependencies = filtered.setdefault(condition, {})
+        for name, dependency in entries.items():
+            _merge_dependency_entry(dependencies, name, dependency)
+    elif directive_name == "variants":
+        # This matches variant() semantics: later definitions of the same name take precedence.
+        filtered.setdefault(condition, {}).update(entries)
+    elif directive_name == "disable_redistribute":
+        current = filtered.get(condition)
+        if current is None:
+            filtered[condition] = spack.package_base.DisableRedistribute(
+                entries.source, entries.binary
+            )
+        else:
+            current.source |= entries.source
+            current.binary |= entries.binary
+    elif directive_name == "licenses":
+        existing = filtered.get(condition)
+        if existing is not None and existing != entries:
+            raise OverlappingLicenseError(
+                f"filtering license directives created conflicting licenses for {condition}: "
+                f"{existing} and {entries}"
+            )
+        filtered[condition] = entries
+    else:
+        # can_splice() uses the last declaration for a condition.
+        filtered[condition] = entries
+
+
 def remove_all_directive(*directive_names, when: WhenType = None):
     removal_when = _make_when_spec(when)
     _assert_when_is_version_only(removal_when)
@@ -1252,13 +1309,13 @@ def remove_all_directive(*directive_names, when: WhenType = None):
             filtered = {}
             for condition, entries in directive_dict.items():
                 if not condition.versions.intersects(removal_when.versions):
-                    filtered[condition] = entries
+                    _add_to_directive_dict(filtered, directive_name, condition, entries)
                     continue
 
                 condition = condition.copy()
                 condition.versions = condition.versions.intersection(complement)
                 if condition.versions != spack.version.VersionList():
-                    filtered[condition] = entries
+                    _add_to_directive_dict(filtered, directive_name, condition, entries)
 
             directive_dict.clear()
             directive_dict.update(filtered)
@@ -1656,6 +1713,11 @@ class DropCanSplice(DropDirectiveBase):
         return (new_spec, match_variants)
 
     def add_to_filtered(self, filtered, when, directive_entry):
+        existing = filtered.get(when)
+        if existing is not None and existing != directive_entry:
+            raise DirectiveError(
+                f"filtering can_splice directives created conflicting entries for {when}"
+            )
         filtered[when] = directive_entry
 
 
@@ -1732,8 +1794,8 @@ class DropDependsOn(DropConflicts):
     name = "dependencies"
 
     def add_to_filtered(self, filtered, when, directive_entry):
-        name, directive = directive_entry
-        filtered.setdefault(when, {})[name] = directive
+        name, dependency = directive_entry
+        _merge_dependency_entry(filtered.setdefault(when, {}), name, dependency)
 
     def iterate_directives(self, directives):
         return directives.items()
@@ -1904,7 +1966,7 @@ class DropLicense(DropDirectiveBase):
         return directive_entry
 
     def add_to_filtered(self, filtered, when, directive_entry):
-        filtered[when] = directive_entry
+        _add_to_directive_dict(filtered, "licenses", when, directive_entry)
 
 
 class DropRedistribute(DropDirectiveBase):
