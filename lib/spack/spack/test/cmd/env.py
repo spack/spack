@@ -2997,10 +2997,13 @@ def test_env_updates_view_force_remove(
     check_viewdir_removal(view_dir)
 
 
-def test_env_activate_view_fails(mock_stage, mock_fetch, install_mockery):
-    """Sanity check on env activate to make sure it requires shell support"""
-    out = env("activate", "test")
+@pytest.mark.parametrize("args", [("activate", "test"), ("deactivate",)])
+def test_env_activate_view_fails(args, mock_stage, mock_fetch, install_mockery):
+    """Tests that env activate and deactivate without shell support print instructions and
+    fail."""
+    out = env(*args, fail_on_error=False)
     assert "To set up shell support" in out
+    assert env.returncode == 1
 
 
 def test_stack_yaml_definitions(tmp_path: pathlib.Path):
@@ -4304,7 +4307,7 @@ def test_create_and_activate_managed(tmp_path: pathlib.Path):
         assert str(tmp_path) in active_env_var
         active_ev = active_environment()
         assert active_ev and "foo" == active_ev.name
-        env("deactivate")
+        env("deactivate", "--sh")
 
 
 def test_create_and_activate_independent(tmp_path: pathlib.Path):
@@ -4314,7 +4317,7 @@ def test_create_and_activate_independent(tmp_path: pathlib.Path):
         active_env_var = next(line for line in shell.splitlines() if ev.spack_env_var in line)
         assert str(env_dir) in active_env_var
         assert ev.is_env_dir(env_dir)
-        env("deactivate")
+        env("deactivate", "--sh")
 
 
 def test_activate_default(monkeypatch):

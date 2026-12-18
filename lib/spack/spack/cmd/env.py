@@ -1113,4 +1113,4 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
 def env(parser, args):
     """Look for a function called environment_<name> and call it."""
     action = subcommand_functions[args.env_command]
-    action(args)
+    return action(args)
