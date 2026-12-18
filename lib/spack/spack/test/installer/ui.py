@@ -94,10 +94,10 @@ def on_build_added(
     prefix: Optional[str] = None,
     explicit: bool = True,
     log_path: Optional[str] = None,
-) -> None:
+) -> bool:
     """Add a build with plain data, defaulting name and prefix from the build id."""
     name = name if name is not None else build_id
-    tui.on_build_added(
+    return tui.on_build_added(
         inst.BuildInfo(
             build_id,
             name=name,
@@ -1400,10 +1400,9 @@ class TestTerminalUIVerbose:
         """First on_build_added for verbose non-TTY sets tracked_build_id and enables echoing."""
         tui, _, _ = create_tui(is_tty=False, verbose=True, total=4)
 
-        on_build_added(tui, "trivial-install-test-package")
+        assert on_build_added(tui, "trivial-install-test-package")
 
         assert tui.tracked_build_id == "trivial-install-test-package"
-        assert tui.commands == [inst.SetEcho("trivial-install-test-package", True)]
 
     def test_verbose_does_not_track_when_already_tracking(self):
         """Second on_build_added() while already tracking does not switch tracking."""
@@ -1412,12 +1411,10 @@ class TestTerminalUIVerbose:
         on_build_added(tui, "pkg1")
         first_tracked = tui.tracked_build_id
 
-        on_build_added(tui, "pkg2", explicit=False)
+        # Echoing should not be enabled for the second build
+        assert not on_build_added(tui, "pkg2", explicit=False)
         assert tui.tracked_build_id == first_tracked
         assert tui.tracked_build_id == "pkg1"
-
-        # Echoing should not have been enabled for the second build
-        assert tui.commands == [inst.SetEcho("pkg1", True)]
 
     def test_verbose_switches_on_finish(self):
         """After the tracked build finishes, tracked_build_id is cleared."""

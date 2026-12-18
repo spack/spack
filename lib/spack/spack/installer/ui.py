@@ -117,8 +117,10 @@ class InstallerUI:
         #: The frontend appends commands to this list to request actions from the event loop.
         self.commands: List[UiCommand] = []
 
-    def on_build_added(self, info: BuildInfo) -> None:
-        """A build was started, or a spec was found installed by another process."""
+    def on_build_added(self, info: BuildInfo) -> bool:
+        """A build is about to start, or a spec was found installed by another process. Returns
+        whether the build forwards its output from the start."""
+        return False
 
     def on_build_removed(self, build_id: str) -> None:
         """A build was removed after a binary cache miss; it is added back via
@@ -258,7 +260,7 @@ class TerminalUI(InstallerUI):
             return None
         return SPINNER_INTERVAL
 
-    def on_build_added(self, info: BuildInfo) -> None:
+    def on_build_added(self, info: BuildInfo) -> bool:
         """Add a new build to the display and mark the display as dirty."""
         info.start_time = int(self.get_time())
         self.builds[info.id] = info
@@ -267,7 +269,8 @@ class TerminalUI(InstallerUI):
         # only in non-TTY verbose mode.
         if self.verbose and not self.tracked_build_id:
             self.tracked_build_id = info.id
-            self.commands.append(SetEcho(info.id, True))
+            return True
+        return False
 
     def on_build_removed(self, build_id: str) -> None:
         """Remove a build from the display (e.g. after a binary cache miss before retry)."""

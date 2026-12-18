@@ -20,6 +20,8 @@ from spack.installer.posix import (
     FifoMakeflags,
     PipeMakeflags,
     PosixJobServer,
+    PosixTee,
+    create_build_channels,
     create_jobserver_fifo,
     get_jobserver_config,
     open_existing_jobserver_fifo,
@@ -522,3 +524,21 @@ class TestApplyMakeflags:
                 os.close(w)
         finally:
             js.close()
+
+
+@pytest.mark.parametrize("echo", [True, False])
+def test_tee_starts_with_echo(echo: bool, tmp_path: pathlib.Path):
+    """Without a control byte from the parent, output goes to the parent if the tee starts with
+    echo, and to the log file either way."""
+    channels = create_build_channels()
+    log_path = tmp_path / "build.log"
+    tee = PosixTee(
+        channels.control_r, channels.tee_control_w, channels.output_w, str(log_path), echo
+    )
+    try:
+        os.write(1, b"output\n")
+    finally:
+        tee.close()
+
+    assert log_path.read_bytes() == b"output\n"
+    assert os.read(channels.output_r.fileno(), 16) == (b"output\n" if echo else b"")
