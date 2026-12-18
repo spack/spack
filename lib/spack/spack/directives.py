@@ -28,6 +28,7 @@ The available directives are:
 * ``version``
 * ``requires``
 * ``redistribute``
+* ``drop_all_can_splice``
 * ``drop_all_conflicts``
 * ``drop_all_depends_on``
 * ``drop_all_licenses``
@@ -38,6 +39,7 @@ The available directives are:
 * ``drop_all_resources``
 * ``drop_all_variants``
 * ``drop_all_versions``
+* ``drop_can_splice``
 * ``drop_conflicts``
 * ``drop_depends_on``
 * ``drop_extends``
@@ -114,6 +116,7 @@ __all__ = [
     "requires",
     "redistribute",
     "can_splice",
+    "drop_all_can_splice",
     "drop_all_conflicts",
     "drop_all_depends_on",
     "drop_all_licenses",
@@ -124,6 +127,7 @@ __all__ = [
     "drop_all_resources",
     "drop_all_variants",
     "drop_all_versions",
+    "drop_can_splice",
     "drop_conflicts",
     "drop_depends_on",
     "drop_extends",
@@ -1225,6 +1229,12 @@ def remove_all_directive(*directive_names):
     return _remove_all_directive
 
 
+@directive("splice_specs")
+def drop_all_can_splice():
+    """Removes all splice declarations from a package."""
+    return remove_all_directive("splice_specs")
+
+
 @directive("conflicts")
 def drop_all_conflicts():
     """Removes all conflicts from a package.
@@ -1503,6 +1513,28 @@ class DropDirectiveBase(ABC):
 
     def iterate_directives(self, directives):
         return directives
+
+
+class DropCanSplice(DropDirectiveBase):
+    """Drop a splice declaration by target spec."""
+
+    name = "splice_specs"
+
+    def __init__(self, target, when):
+        DropDirectiveBase.__init__(self, when)
+        self.target = target
+
+    def make_directive(self, pkg):
+        return get_spec(self.target)
+
+    def iterate_directives(self, directives):
+        return (directives,)
+
+    def directive_of(self, directive_entry):
+        return directive_entry[0]
+
+    def add_to_filtered(self, filtered, when, directive_entry):
+        filtered[when] = directive_entry
 
 
 class DropConflicts(DropDirectiveBase):
@@ -1791,6 +1823,12 @@ def drop_maintainers(*names: str):
         pkg.maintainers = [name for name in pkg.maintainers if name not in removed]
 
     return _drop_maintainers
+
+
+@directive("splice_specs")
+def drop_can_splice(target: SpecType, when: WhenType = None):
+    """Remove a splice declaration from a package."""
+    return DropCanSplice(target, when).remove()
 
 
 @directive("conflicts")

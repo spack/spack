@@ -14,15 +14,18 @@ import spack.spec
 import spack.version
 from spack.directives import (
     _make_when_spec,
+    can_splice,
     conflicts,
     depends_on,
     deprecated,
+    drop_all_can_splice,
     drop_all_licenses,
     drop_all_maintainers,
     drop_all_patches,
     drop_all_provides,
     drop_all_resources,
     drop_all_variants,
+    drop_can_splice,
     drop_conflicts,
     drop_depends_on,
     drop_extends,
@@ -1004,6 +1007,27 @@ def test_drop_all_provides():
 
     assert Child.provided == {}  # type: ignore
     assert Child.provided_together == {}  # type: ignore
+
+
+def test_drop_can_splice():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-can-splice-parent"
+        can_splice("replacement@1", when="@1")
+        can_splice("replacement@2", when="@2")
+
+    class Child(Parent):
+        name = "drop-can-splice-child"
+        drop_can_splice("replacement@1")
+
+    assert Child.splice_specs == {  # type: ignore
+        spack.spec.Spec("@2"): (spack.spec.Spec("replacement@2"), None)
+    }
+
+    class Grandchild(Child):
+        name = "drop-all-can-splice-grandchild"
+        drop_all_can_splice()
+
+    assert Grandchild.splice_specs == {}  # type: ignore
 
 
 def test_drop_all_patches():
