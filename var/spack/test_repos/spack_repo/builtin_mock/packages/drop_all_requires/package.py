@@ -11,4 +11,4 @@ class DropAllRequires(Package):
     version("1.0")
     requires("%gcc", when="@1.0")
     requires("%clang")
-    drop_all_conflicts()
+    drop_all_requires()
