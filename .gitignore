@@ -21,9 +21,12 @@ CLAUDE.md
 /isolate/
 
 # Configuration: Ignore everything in /etc/spack,
-# except defaults and site scopes that ship with spack
+# except what ships with spack
 /etc/spack/*
+!/etc/spack/README.md
+!/etc/spack/include.yaml
 !/etc/spack/defaults
+!/etc/spack/standard_scopes
 !/etc/spack/site/README.md
 
 ###########################
@@ -44,6 +47,9 @@ __pycache__/
 
 # C extensions
 *.so
+# Tracked test data, so hatchling's sdist does not depend on where it is built
+# (https://github.com/pypa/hatch/issues/1964)
+!/lib/spack/spack/test/data/directory_search/**/*.so
 
 # Distribution / packaging
 .Python
