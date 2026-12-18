@@ -1205,6 +1205,10 @@ class _Requires(NamedTuple):
         requirement_list.append((requirements, policy, msg_with_name))
 
 
+# Drop directive names follow the names of the directives they affect. For ``drop_all_*``, singular
+# count nouns are pluralized so names like ``drop_all_versions`` read naturally, while existing
+# plural nouns and verb phrases are left unchanged. This is grammatically consistent without
+# introducing awkward names like ``drop_all_depends_ons``.
 def remove_all_directive(*directive_names):
     def _remove_all_directive(pkg):
         for directive_name in directive_names:
