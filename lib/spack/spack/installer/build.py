@@ -20,7 +20,7 @@ import sys
 import tempfile
 import traceback
 from gzip import GzipFile
-from multiprocessing import Process
+from multiprocessing import Process, get_start_method
 from typing import TYPE_CHECKING, List, NamedTuple, Optional
 
 from spack.vendor.typing_extensions import Protocol
@@ -42,6 +42,7 @@ import spack.util.lock
 import spack.util.timer
 import spack.util.tty
 from spack.installer.base import (
+    STOP_SIGNALS,
     ExitCode,
     FdInfo,
     InstallPolicy,
@@ -511,6 +512,10 @@ def _enter_job(
     sys.stderr = os.fdopen(
         sys.stderr.fileno(), "w", buffering=1, encoding=_stderr_enc, closefd=False
     )
+
+    # Handle the signals that start_job blocked for a forked job
+    if sys.platform != "win32":
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, STOP_SIGNALS)
     return tee
 
 
@@ -873,7 +878,15 @@ def start_job(request: BuildRequest, jobserver: JobServerBase) -> ChildInfo:
             GlobalStateMarshaler(serialize_env=False),
         ),
     )
-    proc.start()
+    if sys.platform != "win32" and get_start_method() == "fork":
+        # Block signals so the child does not run our handlers before installing its own
+        old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+        try:
+            proc.start()
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
+    else:
+        proc.start()
 
     # The parent process does not need the write ends of the main pipes or the read end of control.
     channels.close_child_ends()
