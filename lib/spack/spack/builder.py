@@ -134,9 +134,6 @@ def _create(pkg: spack.package_base.PackageBase) -> "Builder":
 
     class _ForwardToBaseBuilder:
         def __init__(self, wrapped_pkg_object, root_builder):
-            self.wrapped_package_object = wrapped_pkg_object
-            self.root_builder = root_builder
-
             package_cls = type(wrapped_pkg_object)
             wrapper_cls = type(self)
             bases = (package_cls, wrapper_cls)
@@ -147,6 +144,8 @@ def _create(pkg: spack.package_base.PackageBase) -> "Builder":
                 bases,
                 {
                     "__module__": package_cls.__module__,
+                    "wrapped_package_object": wrapped_pkg_object,
+                    "root_builder": root_builder,
                     "run_tests": property(lambda x: x.wrapped_package_object.run_tests),
                     "test_requires_compiler": property(
                         lambda x: x.wrapped_package_object.test_requires_compiler
@@ -156,7 +155,9 @@ def _create(pkg: spack.package_base.PackageBase) -> "Builder":
                 },
             )
             self.__class__ = new_cls
-            self.__dict__.update(wrapped_pkg_object.__dict__)
+            # Share the attributes with the package object, since they can be set after the builder
+            # is created (e.g. the stage).
+            self.__dict__ = wrapped_pkg_object.__dict__
 
         def __getattr__(self, item):
             result = getattr(super(type(self.root_builder), self.root_builder), item)
