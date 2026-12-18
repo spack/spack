@@ -107,7 +107,7 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
         "-m",
         "--mirror-name",
         metavar="mirror_name",
-        type=str,
+        type=arguments.mirror_name,
         help="find mirror to destroy by name",
     )
     destroy_target.add_argument(
@@ -773,8 +773,7 @@ def mirror_destroy(args):
     mirror_url = None
 
     if args.mirror_name:
-        result = spack.mirrors.mirror.MirrorCollection().lookup(args.mirror_name)
-        mirror_url = result.push_url
+        mirror_url = args.mirror_name.push_url
     elif args.mirror_url:
         mirror_url = args.mirror_url
 
