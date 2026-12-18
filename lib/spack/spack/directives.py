@@ -1886,8 +1886,10 @@ class DropProvides(DropConflicts):
             return _noop
 
         def _remove(pkg):
+            original_provided = {when: set(specs) for when, specs in pkg.provided.items()}
             base_remove(pkg)
-            self._prune_provided_together(pkg)
+            if pkg.provided != original_provided:
+                self._prune_provided_together(pkg)
 
         return _remove
 
@@ -1897,6 +1899,27 @@ class DropProvides(DropConflicts):
         pruned from a group only when it no longer appears anywhere in ``pkg.provided`` under an
         intersecting ``when`` (i.e. it was actually removed, not merely version-trimmed)."""
         removed_name = self.removal_directive.name
+        if self.removal_when != EMPTY_SPEC:
+            complement = self.removal_when.versions.complement()
+            pruned = {}
+            for when, groups in pkg.provided_together.items():
+                outside = when.copy()
+                outside.versions = when.versions.intersection(complement)
+                if outside.versions != spack.version.VersionList():
+                    pruned.setdefault(outside, []).extend(groups)
+
+                inside = when.copy()
+                inside.versions = when.versions.intersection(self.removal_when.versions)
+                if inside.versions != spack.version.VersionList():
+                    for group in groups:
+                        group = group - {removed_name}
+                        if len(group) >= 2:
+                            pruned.setdefault(inside, []).append(group)
+
+            pkg.provided_together.clear()
+            pkg.provided_together.update(pruned)
+            return
+
         surviving_names = {
             when: {spec.name for spec in specs} for when, specs in pkg.provided.items()
         }

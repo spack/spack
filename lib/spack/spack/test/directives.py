@@ -1139,6 +1139,83 @@ def test_drop_provides_prunes_provided_together():
     assert Child.provided_together == {}  # type: ignore
 
 
+def test_drop_provides_splits_two_member_group():
+    class Parent(metaclass=DirectiveMeta):
+        name = "provides-split-pair-parent"
+        provides("blas", "lapack", when="@1:")
+
+    class Child(Parent):
+        name = "provides-split-pair-child"
+        drop_provides("blas", when="@2:")
+
+    assert Child.provided == {  # type: ignore
+        Spec("@1"): {Spec("blas")},
+        Spec("@1:"): {Spec("lapack")},
+    }
+    assert Child.provided_together == {  # type: ignore
+        Spec("@1"): [{"blas", "lapack"}]
+    }
+
+
+def test_drop_provides_splits_larger_group():
+    class Parent(metaclass=DirectiveMeta):
+        name = "provides-split-group-parent"
+        provides("blas", "lapack", "scalapack", when="@1:")
+
+    class Child(Parent):
+        name = "provides-split-group-child"
+        drop_provides("blas", when="@2:")
+
+    assert Child.provided_together == {  # type: ignore
+        Spec("@1"): [{"blas", "lapack", "scalapack"}],
+        Spec("@2:"): [{"lapack", "scalapack"}],
+    }
+
+
+def test_drop_provides_splits_middle_of_group_condition():
+    class Parent(metaclass=DirectiveMeta):
+        name = "provides-split-middle-parent"
+        provides("blas", "lapack", when="@1:5")
+
+    class Child(Parent):
+        name = "provides-split-middle-child"
+        drop_provides("blas", when="@3")
+
+    assert Child.provided_together == {  # type: ignore
+        Spec("@1:2,4:5"): [{"blas", "lapack"}]
+    }
+
+
+def test_drop_provides_disjoint_condition_is_noop():
+    class Parent(metaclass=DirectiveMeta):
+        name = "provides-disjoint-parent"
+        provides("blas", "lapack", when="@1:2")
+
+    class Child(Parent):
+        name = "provides-disjoint-child"
+        drop_provides("blas", when="@4:")
+
+    assert Child.provided == Parent.provided  # type: ignore
+    assert Child.provided_together == Parent.provided_together  # type: ignore
+
+
+def test_drop_all_provides_trims_group_condition():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-all-provides-when-parent"
+        provides("blas", "lapack", when="@1:")
+
+    class Child(Parent):
+        name = "drop-all-provides-when-child"
+        drop_all_provides(when="@2:")
+
+    assert Child.provided == {  # type: ignore
+        Spec("@1"): {Spec("blas"), Spec("lapack")}
+    }
+    assert Child.provided_together == {  # type: ignore
+        Spec("@1"): [{"blas", "lapack"}]
+    }
+
+
 def test_drop_provides_keeps_larger_group():
     """A ``provides(...)`` group with three members loses only the dropped virtual and survives
     (still >= 2 members)."""
