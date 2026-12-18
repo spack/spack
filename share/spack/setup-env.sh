@@ -288,19 +288,16 @@ else
     _sp_share_dir="$(cd "$(dirname $_sp_source_file)" > /dev/null && pwd)"
     _sp_prefix="$(cd "$(dirname $(dirname $_sp_share_dir))" > /dev/null && pwd)"
 fi
-if [ -x "$_sp_prefix/bin/spack" ]; then
-    export SPACK_ROOT="${_sp_prefix}"
-else
+if [ ! -f "$_sp_prefix/share/spack/setup-env.sh" ]; then
     # If the shell couldn't find the sourced script, fall back to
-    # whatever the user set SPACK_ROOT to.
-    if [ -n "$SPACK_ROOT" ]; then
-        _sp_prefix="$SPACK_ROOT"
-        _sp_share_dir="$_sp_prefix/share/spack"
-    fi
+    # whatever the user set SPACK_ROOT to, and otherwise to the prefix
+    # of the spack script in PATH.
+    _sp_prefix="${SPACK_ROOT:-$(command spack location --spack-root 2> /dev/null || :)}"
+    _sp_share_dir="$_sp_prefix/share/spack"
 
-    # If SPACK_ROOT didn't work, fail.  We should need this rarely, as
+    # If that didn't work, fail.  We should need this rarely, as
     # the tricks above for finding the sourced file are pretty robust.
-    if [ ! -x "$_sp_prefix/bin/spack" ]; then
+    if [ ! -f "$_sp_share_dir/setup-env.sh" ]; then
         echo "==> Error: SPACK_ROOT must point to spack's prefix when using $_sp_shell"
         echo "Run this with the correct prefix before sourcing setup-env.sh:"
         echo "    export SPACK_ROOT=</path/to/spack>"
@@ -308,13 +305,23 @@ else
         return 1
     fi
 fi
+export SPACK_ROOT="${_sp_prefix}"
 _spack_pathadd PATH "${_sp_prefix%/}/bin"
+
+# A source checkout has the spack script in bin; the installer of a Spack
+# installed with pip puts it elsewhere in PATH. Look it up in a subshell, so
+# that an earlier spack function is ignored.
+if ! _sp_spack_script="$(unset -f spack 2> /dev/null || :; command -v spack)"; then
+    echo "==> Error: spack must be in PATH before sourcing setup-env.sh"
+    unset _sp_initializing
+    return 1
+fi
 
 # Define the spack shell function with some informative no-ops, so when users
 # run `which spack`, they see the path to spack and where the function is from.
 eval "spack() {
     : this is a shell function from: $_sp_share_dir/setup-env.sh
-    : the real spack script is here: $_sp_prefix/bin/spack
+    : the real spack script is here: $_sp_spack_script
     _spack_shell_wrapper \"\$@\"
     return \$?
 }"

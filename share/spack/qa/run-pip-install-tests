@@ -1,0 +1,81 @@
+#!/bin/sh -e
+#
+# Copyright Spack Project Developers. See COPYRIGHT file for details.
+#
+# SPDX-License-Identifier: (Apache-2.0 OR MIT)
+
+#
+# Description:
+#     Smoke tests for a Spack that was installed with pip. The spack command
+#     of that installation has to be in the PATH.
+#
+# Usage:
+#     run-pip-install-tests
+
+fail() {
+    echo "FAIL: $*" >&2
+    exit 1
+}
+
+# Run from an empty directory, so that nothing is picked up from a checkout
+work_dir="$(cd "$(mktemp -d)" && pwd -P)"
+cd "$work_dir"
+
+# The prefix is the spack Python package, and it has the files spack needs
+root="$(spack location --spack-root)"
+echo "==> Testing the Spack installed in $root"
+[ -f "$root/__init__.py" ] || fail "the prefix is not the spack package"
+[ ! -e "$root/bin/spack" ] || fail "this is a source checkout"
+[ -x "$root/bin/sbang" ] || fail "bin/sbang is not executable"
+[ -d "$root/etc/spack/defaults" ] || fail "etc/spack/defaults is missing"
+[ ! -e "$root/test" ] || fail "the unit tests are installed"
+
+# Spack does not write into its prefix
+chmod -R a-w "$root"
+trap 'chmod -R u+w "$root"' EXIT
+
+echo "==> Testing spack commands"
+spack config get config > /dev/null
+spack spec zlib
+spack-python -c "import spack"
+
+if spack unit-test > /dev/null 2>&1; then
+    fail "spack unit-test is expected to fail"
+fi
+
+# Activating an environment only works with shell support
+env_dir="$work_dir/env"
+spack env create -d "$env_dir" > /dev/null
+
+for shell in bash zsh dash; do
+    echo "==> Testing shell support in $shell"
+    "$shell" -e -c '
+        . "$1/share/spack/setup-env.sh"
+        spack env activate "$2"
+        [ "$SPACK_ENV" = "$2" ]
+        spack env deactivate
+        [ -z "${SPACK_ENV:-}" ]
+    ' "$shell" "$root" "$env_dir" || fail "shell support in $shell"
+done
+
+echo "==> Testing shell support in tcsh"
+cat > test.csh << EOF
+source "$root/share/spack/setup-env.csh"
+spack env activate "$env_dir"
+if ("\$SPACK_ENV" != "$env_dir") exit 1
+spack env deactivate
+if (\$?SPACK_ENV) exit 1
+EOF
+tcsh -e test.csh || fail "shell support in tcsh"
+
+echo "==> Testing shell support in fish"
+fish -c '
+    source $argv[1]/share/spack/setup-env.fish
+    spack env activate $argv[2]
+    test "$SPACK_ENV" = $argv[2]; or exit 1
+    spack env deactivate
+    set -q SPACK_ENV; and exit 1
+    exit 0
+' "$root" "$env_dir" || fail "shell support in fish"
+
+echo "==> All tests passed"
