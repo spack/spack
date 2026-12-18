@@ -16,6 +16,7 @@ import spack.mirrors.utils
 import spack.package_base
 import spack.spec
 import spack.util.crypto
+import spack.util.filesystem as fs
 import spack.util.git
 import spack.util.url as url_util
 import spack.version
@@ -835,3 +836,17 @@ def test_mirror_skip_placeholder_pkg(tmp_path: pathlib.Path):
     )
     assert result is False
     assert not mirror_stats.errors
+
+
+def test_mirror_destroy_unknown_name(mutable_config, tmp_path: pathlib.Path):
+    """Tests that spack mirror destroy -m with a name that is not configured fails, and leaves
+    a directory with that name in the working directory untouched.
+    """
+    (tmp_path / "nosuchmirror").mkdir()
+
+    with fs.working_dir(str(tmp_path)):
+        out = mirror("destroy", "-m", "nosuchmirror", fail_on_error=False)
+
+    assert mirror.returncode == 2
+    assert 'no mirror named "nosuchmirror"' in out
+    assert (tmp_path / "nosuchmirror").is_dir()
