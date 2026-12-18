@@ -70,47 +70,28 @@ They control the URL(s) from which Spack downloads its packages.
 
 You can create a mirror using the ``spack mirror create`` command, assuming you're on a machine where you can access the internet.
 
-The command will iterate through all of Spack's packages and download the safe ones into a directory structure like the one above.
+The command downloads the archives of the packages you list into a directory structure like the one above.
+Use ``-d`` or ``--directory`` to choose the directory.
+Without it, the archives are added to Spack's source cache (``config:source_cache``, by default ``$data_home/downloads``), which is where ``spack install`` downloads them.
 Here is what it looks like:
 
 .. code-block:: console
 
-   $ spack mirror create libelf libdwarf
-   ==> Created new mirror in spack-mirror-2014-06-24
-   ==> Trying to fetch from http://www.mr511.de/software/libelf-0.8.13.tar.gz
-   ##########################################################                81.6%
-   ==> Checksum passed for libelf@0.8.13
-   ==> Added libelf@0.8.13
-   ==> Trying to fetch from http://www.mr511.de/software/libelf-0.8.12.tar.gz
-   ######################################################################    98.6%
-   ==> Checksum passed for libelf@0.8.12
-   ==> Added libelf@0.8.12
-   ==> Trying to fetch from http://www.prevanders.net/libdwarf-20130207.tar.gz
-   ######################################################################    97.3%
-   ==> Checksum passed for libdwarf@20130207
-   ==> Added libdwarf@20130207
-   ==> Trying to fetch from http://www.prevanders.net/libdwarf-20130126.tar.gz
-   ########################################################                  78.9%
-   ==> Checksum passed for libdwarf@20130126
-   ==> Added libdwarf@20130126
-   ==> Trying to fetch from http://www.prevanders.net/libdwarf-20130729.tar.gz
-   #############################################################             84.7%
-   ==> Added libdwarf@20130729
-   ==> Added spack-mirror-2014-06-24/_source-cache/archive/4c/4cc5e2f7b7bd6abf71d7c9c8eee6656b13c81ff8f507b3f1732fd8a00752b971.tar.gz to mirror
-   ==> Added python@2.7.8.
-   ==> Successfully updated mirror in spack-mirror-2015-02-24.
-     Archive stats:
+   $ spack mirror create -d ./spack-mirror zlib@1.3.1 bzip2@1.0.8
+   ==> Adding package bzip2@1.0.8 to mirror
+   ==> Adding package zlib@1.3.1 to mirror
+   ==> Archive stats:
        0    already present
-       5    added
+       2    added
        0    failed to fetch.
 
-Once this is done, you can tar up the ``spack-mirror-2014-06-24`` directory and copy it over to the machine you want it hosted on.
+Once this is done, you can tar up the ``spack-mirror`` directory and copy it over to the machine you want it hosted on.
 
 Custom package sets
 ^^^^^^^^^^^^^^^^^^^
 
-Normally, ``spack mirror create`` downloads all the archives it has checksums for.
-If you want to only create a mirror for a subset of packages, you can do that by supplying a list of package specs on the command line after ``spack mirror create``.
+``spack mirror create --all`` downloads all the archives Spack has checksums for.
+To create a mirror for a subset of packages, list their specs on the command line after ``spack mirror create``.
 For example, this command:
 
 .. code-block:: console
@@ -174,19 +155,19 @@ If it's a directory, you can use a file URL like this one:
 
 .. code-block:: none
 
-   file://$HOME/spack-mirror-2014-06-24
+   file://$HOME/spack-mirror
 
 That points to the directory on the local filesystem.
 If it were on a web server, you could use a URL like this one:
 
-https://example.com/some/web-hosted/directory/spack-mirror-2014-06-24
+https://example.com/some/web-hosted/directory/spack-mirror
 
 Spack will use the URL as the root for all of the packages it fetches.
 You can tell your Spack installation to use that mirror like this:
 
 .. code-block:: console
 
-   $ spack mirror add local_filesystem file://$HOME/spack-mirror-2014-06-24
+   $ spack mirror add local_filesystem file://$HOME/spack-mirror
 
 Each mirror has a name so that you can refer to it again later.
 
@@ -200,7 +181,8 @@ To see all the mirrors Spack knows about, run ``spack mirror list``:
 .. code-block:: console
 
    $ spack mirror list
-   local_filesystem    file:///home/username/spack-mirror-2014-06-24
+   local_filesystem [sb] file:///home/username/spack-mirror
+   spack-public     [s ] https://mirror.spack.io
 
 .. _cmd-spack-mirror-remove:
 
@@ -212,19 +194,22 @@ To remove a mirror by name, run:
 .. code-block:: console
 
    $ spack mirror remove local_filesystem
+   ==> Removed mirror local_filesystem from user scope
    $ spack mirror list
-   ==> No mirrors configured.
+   spack-public [s ] https://mirror.spack.io
 
 Mirror precedence
 -----------------
 
-Adding a mirror really adds a line in ``~/.config/spack/mirrors.yaml``:
+``spack mirror add`` writes the mirror to the active environment, or otherwise to the user scope, ``~/.config/spack/mirrors.yaml``.
+Use ``--scope`` to write it to another scope.
+For example:
 
 .. code-block:: yaml
 
    mirrors:
-     local_filesystem: file:///home/username/spack-mirror-2014-06-24
-     remote_server: https://example.com/some/web-hosted/directory/spack-mirror-2014-06-24
+     local_filesystem: file:///home/username/spack-mirror
+     remote_server: https://example.com/some/web-hosted/directory/spack-mirror
 
 If you want to change the order in which mirrors are searched for packages, you can edit this file and reorder the sections.
 Spack will search the topmost mirror first and the bottom-most mirror last.
