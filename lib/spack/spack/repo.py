@@ -563,7 +563,7 @@ class PatchIndexer(Indexer):
     """Lifecycle methods for patch cache."""
 
     def _create(self) -> spack.patch.PatchCache:
-        return spack.patch.PatchCache(repository=self.repository)
+        return spack.patch.PatchCache(repository=self.repository, dependency_repository=PATH)
 
     def needs_update(self):
         # TODO: patches can change under a package and we should handle
@@ -573,7 +573,9 @@ class PatchIndexer(Indexer):
         return False
 
     def read(self, stream):
-        self.index = spack.patch.PatchCache.from_json(stream, repository=self.repository)
+        self.index = spack.patch.PatchCache.from_json(
+            stream, repository=self.repository, dependency_repository=PATH
+        )
 
     def write(self, stream):
         self.index.to_json(stream)
