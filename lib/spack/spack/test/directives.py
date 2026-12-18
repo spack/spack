@@ -1032,6 +1032,32 @@ def test_drop_can_splice():
     assert Grandchild.splice_specs == {}  # type: ignore
 
 
+def test_drop_can_splice_matches_by_satisfaction():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-can-splice-satisfaction-parent"
+        can_splice("replacement@1:", when="@1:")
+
+    class Child(Parent):
+        name = "drop-can-splice-satisfaction-child"
+        drop_can_splice("replacement")
+
+    assert Child.splice_specs == {}  # type: ignore
+
+
+def test_drop_can_splice_subtracts_target_version():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-can-splice-subtraction-parent"
+        can_splice("replacement", when="@1:", match_variants=["shared"])
+
+    class Child(Parent):
+        name = "drop-can-splice-subtraction-child"
+        drop_can_splice("replacement@2:")
+
+    assert Child.splice_specs == {  # type: ignore
+        Spec("@1:"): (Spec("replacement@:1"), ["shared"])
+    }
+
+
 def test_drop_all_patches():
     class Parent(metaclass=DirectiveMeta):
         name = "drop-all-patches-parent"

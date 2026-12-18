@@ -1482,7 +1482,9 @@ class DropDirectiveBase(ABC):
         infeasible -- see PR #48947). Versions carried on a child node (e.g. the compiler in
         ``%gcc@14:``) are out of scope and leave the entry unchanged."""
         existing_spec = self.directive_of(directive_entry)
-        if not self._differs_only_in_top_level_version(existing_spec, self.removal_directive):
+        if not self._differs_only_in_top_level_version(
+            existing_spec, self.removal_directive
+        ) or not existing_spec.versions.intersects(self.removal_directive.versions):
             return False
 
         new_versions = existing_spec.versions.intersection(
@@ -1501,7 +1503,9 @@ class DropDirectiveBase(ABC):
         # own ``when``. We still trim the ``when`` clause where it genuinely overlaps a versioned
         # removal ``when`` (e.g. ``drop_depends_on("mpi@1:", when="@3")``), composing the spec
         # trim with the when trim.
-        if when != removal_when and when.versions.intersects(removal_when.versions):
+        if removal_when == EMPTY_SPEC:
+            self.add_to_filtered(filtered, when, new_entry)
+        elif when != removal_when and when.versions.intersects(removal_when.versions):
             self.handle_intersection(when, new_entry, complement_versions, filtered)
         else:
             self.add_to_filtered(filtered, when, new_entry)
@@ -1529,6 +1533,7 @@ class DropCanSplice(DropDirectiveBase):
     """Drop a splice declaration by target spec."""
 
     name = "splice_specs"
+    supports_version_subtraction = True
 
     def __init__(self, target, when):
         DropDirectiveBase.__init__(self, when)
@@ -1537,11 +1542,18 @@ class DropCanSplice(DropDirectiveBase):
     def make_directive(self, pkg):
         return get_spec(self.target)
 
+    def entry_matches_removal(self, directive_entry):
+        return self.directive_of(directive_entry).satisfies(self.removal_directive)
+
     def iterate_directives(self, directives):
         return (directives,)
 
     def directive_of(self, directive_entry):
         return directive_entry[0]
+
+    def rebuild_entry(self, directive_entry, new_spec):
+        _, match_variants = directive_entry
+        return (new_spec, match_variants)
 
     def add_to_filtered(self, filtered, when, directive_entry):
         filtered[when] = directive_entry
