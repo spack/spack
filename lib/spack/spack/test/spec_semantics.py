@@ -3730,3 +3730,17 @@ def test_libs_default_handler_windows_prefix_optional(
         (tmp_path / "lib" / lib_name).touch()
 
     assert spec[pkg_name].libs.basenames == lib_names
+
+
+@pytest.mark.parametrize(
+    "fmt_str,expected",
+    [
+        ("{foo}", "spec has no attribute foo"),
+        ("{architecture.foo}", "spec.architecture has no attribute foo"),
+    ],
+)
+def test_format_error_names_the_object_without_the_attribute(fmt_str, expected):
+    """Tests that formatting an unknown attribute names the object that lacks it."""
+    spec = Spec("mpileaks arch=linux-ubuntu22.04-x86_64")
+    with pytest.raises(SpecFormatStringError, match=expected):
+        spec.format(fmt_str)
