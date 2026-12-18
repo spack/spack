@@ -19,6 +19,7 @@ from spack.directives import (
     depends_on,
     deprecated,
     drop_all_can_splice,
+    drop_all_conflicts,
     drop_all_deprecated,
     drop_all_extends,
     drop_all_licenses,
@@ -459,6 +460,27 @@ def test_drop_all_versions(mock_packages):
 def test_drop_all_conflicts(mock_packages):
     cls = spack.repo.PATH.get_pkg_class("drop-all-conflicts")
     assert len(cls.conflicts) == 0
+
+
+def test_drop_all_conflicts_when():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-all-conflicts-when-parent"
+        conflicts("%gcc", when="@1:")
+        conflicts("%clang", when="@:0")
+
+    class Child(Parent):
+        name = "drop-all-conflicts-when-child"
+        drop_all_conflicts(when="@2:")
+
+    assert Child.conflicts == {  # type: ignore
+        Spec("@1"): [(Spec("%gcc"), None)],
+        Spec("@:0"): [(Spec("%clang"), None)],
+    }
+
+
+def test_drop_all_when_rejects_non_version_constraints():
+    with pytest.raises(DirectiveError, match="may only constrain versions"):
+        drop_all_conflicts(when="+foo")
 
 
 def test_drop_all_depends_on(mock_packages):

@@ -1231,38 +1231,59 @@ class _Requires(NamedTuple):
 # count nouns are pluralized so names like ``drop_all_versions`` read naturally, while existing
 # plural nouns and verb phrases are left unchanged. This is grammatically consistent without
 # introducing awkward names like ``drop_all_depends_ons``.
-def remove_all_directive(*directive_names):
+def remove_all_directive(*directive_names, when: WhenType = None):
+    removal_when = _make_when_spec(when)
+    _assert_when_is_version_only(removal_when)
+
     def _remove_all_directive(pkg):
         for directive_name in directive_names:
-            getattr(pkg, directive_name).clear()
+            directive_dict = getattr(pkg, directive_name)
+            if removal_when == EMPTY_SPEC:
+                directive_dict.clear()
+                continue
+
+            complement = removal_when.versions.complement()
+            filtered = {}
+            for condition, entries in directive_dict.items():
+                if not condition.versions.intersects(removal_when.versions):
+                    filtered[condition] = entries
+                    continue
+
+                condition = condition.copy()
+                condition.versions = condition.versions.intersection(complement)
+                if condition.versions != spack.version.VersionList():
+                    filtered[condition] = entries
+
+            directive_dict.clear()
+            directive_dict.update(filtered)
 
     return _remove_all_directive
 
 
 @directive("splice_specs")
-def drop_all_can_splice():
+def drop_all_can_splice(when: WhenType = None):
     """Removes all splice declarations from a package."""
-    return remove_all_directive("splice_specs")
+    return remove_all_directive("splice_specs", when=when)
 
 
 @directive("conflicts")
-def drop_all_conflicts():
+def drop_all_conflicts(when: WhenType = None):
     """Removes all conflicts from a package.
 
     This is typically used when inheriting from another package if the author
     desires different conflicts than those available in the parent package.
     """
-    return remove_all_directive("conflicts")
+    return remove_all_directive("conflicts", when=when)
 
 
 @directive("dependencies")
-def drop_all_depends_on():
+def drop_all_depends_on(when: WhenType = None):
     """Removes all depends_on from a package.
 
     This is typically used when inheriting from another package if the author
     desires different dependencies than those available in the parent package.
     """
-    return remove_all_directive("dependencies")
+    return remove_all_directive("dependencies", when=when)
 
 
 @directive("extendees")
@@ -1276,9 +1297,9 @@ def drop_all_extends():
 
 
 @directive("licenses")
-def drop_all_licenses():
+def drop_all_licenses(when: WhenType = None):
     """Removes all licenses from a package."""
-    return remove_all_directive("licenses")
+    return remove_all_directive("licenses", when=when)
 
 
 @directive(dicts=(), supports_when=False)
@@ -1298,29 +1319,29 @@ def drop_all_deprecated():
 
 
 @directive("patches")
-def drop_all_patches():
+def drop_all_patches(when: WhenType = None):
     """Removes all patches from a package.
 
     This is typically used when inheriting from another package if the author
     desires different patches than those available in the parent package.
     """
-    return remove_all_directive("patches")
+    return remove_all_directive("patches", when=when)
 
 
 @directive("disable_redistribute")
-def drop_all_redistribute():
+def drop_all_redistribute(when: WhenType = None):
     """Removes all redistribution restrictions from a package."""
-    return remove_all_directive("disable_redistribute")
+    return remove_all_directive("disable_redistribute", when=when)
 
 
 @directive("requirements")
-def drop_all_requires():
+def drop_all_requires(when: WhenType = None):
     """Removes all requirements from a package.
 
     This is typically used when inheriting from another package if the author
     desires different dependencies than those available in the parent package.
     """
-    return remove_all_directive("requirements")
+    return remove_all_directive("requirements", when=when)
 
 
 @directive("versions")
@@ -1334,33 +1355,33 @@ def drop_all_versions():
 
 
 @directive(("provided", "provided_together"))
-def drop_all_provides():
+def drop_all_provides(when: WhenType = None):
     """Removes all provides from a package (including any ``provides(...)`` groups).
 
     This is typically used when inheriting from another package if the author
     desires different provides than those available in the parent package.
     """
-    return remove_all_directive("provided", "provided_together")
+    return remove_all_directive("provided", "provided_together", when=when)
 
 
 @directive("variants")
-def drop_all_variants():
+def drop_all_variants(when: WhenType = None):
     """Removes all variants from a package.
 
     This is typically used when inheriting from another package if the author
     desires different variants than those available in the parent package.
     """
-    return remove_all_directive("variants")
+    return remove_all_directive("variants", when=when)
 
 
 @directive("resources")
-def drop_all_resources():
+def drop_all_resources(when: WhenType = None):
     """Removes all resources from a package.
 
     This is typically used when inheriting from another package if the author
     desires different resources than those available in the parent package.
     """
-    return remove_all_directive("resources")
+    return remove_all_directive("resources", when=when)
 
 
 def _assert_when_is_version_only(when_spec: Optional[spack.spec.Spec]) -> None:
