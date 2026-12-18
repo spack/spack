@@ -161,6 +161,10 @@ PackageType = Type[spack.package_base.PackageBase]
 PatchesType = Union["_Patch", str, List[Union["_Patch", str]]]
 
 
+def _noop(pkg: PackageType) -> None:
+    """Directive callback for a statically false condition."""
+
+
 def _make_when_spec(value: Union[WhenType, Tuple[str, ...]]) -> Optional[spack.spec.Spec]:
     """Create a ``Spec`` that indicates when a directive should be applied.
 
@@ -1234,6 +1238,8 @@ class _Requires(NamedTuple):
 def remove_all_directive(*directive_names, when: WhenType = None):
     removal_when = _make_when_spec(when)
     _assert_when_is_version_only(removal_when)
+    if removal_when is None:
+        return _noop
 
     def _remove_all_directive(pkg):
         for directive_name in directive_names:
@@ -1295,6 +1301,8 @@ def drop_all_extends(when: WhenType = None):
     """
     removal_when = _make_when_spec(when)
     _assert_when_is_version_only(removal_when)
+    if removal_when is None:
+        return _noop
 
     def _drop_all_extends(pkg):
         if removal_when == EMPTY_SPEC:
@@ -1340,6 +1348,8 @@ def drop_all_deprecated(when: WhenType = None):
     """Removes all deprecations from a package, optionally over a version range."""
     removal_when = _make_when_spec(when)
     _assert_when_is_version_only(removal_when)
+    if removal_when is None:
+        return _noop
 
     def _drop_all_deprecated(pkg):
         if removal_when == EMPTY_SPEC:
@@ -1515,8 +1525,8 @@ class DropDirectiveBase(ABC):
 
     def remove(self):
         removal_when = self.removal_when
-        if not removal_when:
-            return
+        if removal_when is None:
+            return _noop
         complement_versions = removal_when.versions.complement()
 
         def _remove(pkg):
@@ -1810,8 +1820,8 @@ class DropProvides(DropConflicts):
 
     def remove(self):
         base_remove = DropConflicts.remove(self)
-        if base_remove is None:
-            return None
+        if self.removal_when is None:
+            return _noop
 
         def _remove(pkg):
             base_remove(pkg)
@@ -1926,8 +1936,8 @@ class DropRedistribute(DropDirectiveBase):
 
     def remove(self):
         removal_when = self.removal_when
-        if not removal_when:
-            return None
+        if removal_when is None:
+            return _noop
         complement = removal_when.versions.complement()
 
         def _remove(pkg):
@@ -1998,8 +2008,8 @@ class DropExtends(DropDirectiveBase):
         raise NotImplementedError
 
     def remove(self):
-        if not self.removal_when:
-            return None
+        if self.removal_when is None:
+            return _noop
 
         def _remove(pkg):
             name = spack.spec.Spec(self.spec).name

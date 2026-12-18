@@ -696,6 +696,93 @@ def test_non_commutative_directives_run_in_source_order():
     assert spack.version.Version("2.0") in DropBefore.versions  # type: ignore
 
 
+def test_targeted_drop_when_false_is_noop():
+    class Parent(metaclass=DirectiveMeta):
+        name = "targeted-drop-false-parent"
+        conflicts("%gcc")
+
+    class Child(Parent):
+        name = "targeted-drop-false-child"
+        drop_conflicts("%gcc", when=False)
+
+    assert Child.conflicts == Parent.conflicts  # type: ignore
+
+
+def test_drop_provides_when_false_is_noop():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-provides-false-parent"
+        provides("blas", "lapack")
+
+    class Child(Parent):
+        name = "drop-provides-false-child"
+        drop_provides("blas", when=False)
+
+    assert Child.provided == Parent.provided  # type: ignore
+    assert Child.provided_together == Parent.provided_together  # type: ignore
+
+
+def test_drop_redistribute_when_false_is_noop():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-redistribute-false-parent"
+        redistribute(source=False)
+
+    class Child(Parent):
+        name = "drop-redistribute-false-child"
+        drop_redistribute(source=False, when=False)
+
+    restrictions = Child.disable_redistribute  # type: ignore
+    assert len(restrictions) == 1
+    assert restrictions[Spec()].source
+
+
+def test_drop_extends_when_false_is_noop():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-extends-false-parent"
+        extends("perl")
+
+    class Child(Parent):
+        name = "drop-extends-false-child"
+        drop_extends("perl", when=False)
+
+    assert Child.extendees == Parent.extendees  # type: ignore
+
+
+def test_drop_all_when_false_is_noop():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-all-false-parent"
+        conflicts("%gcc")
+
+    class Child(Parent):
+        name = "drop-all-false-child"
+        drop_all_conflicts(when=False)
+
+    assert Child.conflicts == Parent.conflicts  # type: ignore
+
+
+def test_drop_all_deprecated_when_false_is_noop():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-all-deprecated-false-parent"
+        deprecated("@1:", reason="retired")
+
+    class Child(Parent):
+        name = "drop-all-deprecated-false-child"
+        drop_all_deprecated(when=False)
+
+    assert Child.deprecations == Parent.deprecations  # type: ignore
+
+
+def test_drop_all_extends_when_false_is_noop():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-all-extends-false-parent"
+        extends("perl")
+
+    class Child(Parent):
+        name = "drop-all-extends-false-child"
+        drop_all_extends(when=False)
+
+    assert Child.extendees == Parent.extendees  # type: ignore
+
+
 @pytest.mark.parametrize(
     "when,offender",
     [
