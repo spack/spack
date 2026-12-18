@@ -599,6 +599,43 @@ To automatically fix formatting and linting issues, you can do:
 You do not need any of these Python packages installed on your system for the checks to work!
 Spack will bootstrap install them from packages for your use.
 
+If you do choose to install the style tools yourself, it is on you to ensure they are the same version as the tools used in CI, otherwise your local style may conflict with the CI style checks.
+The CI style check is authoritative.
+
+Updating Style Tool Versions
+""""""""""""""""""""""""""""
+
+``spack style`` is meant to help developers lint Spack's code locally, before pushing where CI runs the same checks.
+
+Spack's CI currently sources ``ruff`` and ``ty`` from pip via a `requirements file <https://github.com/spack/spack/blob/develop/.github/workflows/requirements/style/requirements.txt>`__, while ``spack style`` will bootstrap them from the ``developer-bootstrap-*`` stacks provided by the Spack Public Binary Mirror.
+
+In order for ``spack style`` to be useful for local development, it must match what the CI expects.
+This means versions of style tools must match exactly between Spack's development bootstrap and the CI requirements.
+This requires a degree of care while updating these dependencies.
+
+We use Dependabot to automatically catch and PR updates to the software we reference in our ``requirements.txt`` files.
+That means on occasion, Dependabot will attempt to update one of our style tools.
+When Dependabot makes that PR, it *cannot* be merged until the proper steps have been followed.
+
+The same is true for manual updates of the style requirements file, or for updates to the ``developer-bootstrap-*`` stacks.
+
+To update a version of ``ty``, ``ruff``, or ``pytest``:
+
+1. Ensure the version is available in Spack in the ``py-ty``, ``py-ruff``, and ``py-pytest`` Spack packages.
+   In order for Spack to bootstrap this version, it needs to know about it.
+   If the version is not available, make a pull request adding it.
+   None of the following steps can move forward without this.
+2. Update the ``developer-bootstrap-*`` stacks in `spack/spack-packages <https://github.com/spack/spack-packages>`_ to pin the tool you are updating to the version you are updating it to, open a PR, and wait for it to merge.
+3. Update the Spack developer bootstrap environment to point to the correct public binary cache.
+   Ideally this would be a release binary mirror, but develop mirrors are acceptable for quick updates without waiting for a release.
+   To update the mirror, edit the template bootstrap environment `spack.yaml <https://github.com/spack/spack/blob/develop/share/spack/templates/bootstrap/spack.yaml>`__.
+   In the same PR, update `bootstrap/environment.py <https://github.com/spack/spack/blob/develop/lib/spack/spack/bootstrap/environment.py>`__: the version in ``ty_root_spec()``, ``ruff_root_spec()``, or ``pytest_root_spec()``, and the names in ``dev_bootstrap_mirror_names()`` if the stacks were renamed, added, or removed.
+4. Once step 3 is merged, update the versions CI installs to match what is available in the developer bootstrap cache.
+   They are set in the requirements files, and for ``ty`` and ``ruff`` also in the ``pip-install`` list of `unit_tests.yaml <https://github.com/spack/spack/blob/develop/.github/workflows/unit_tests.yaml>`__.
+
+Currently, due to the development style of ``ruff`` and ``ty``, versions between the developer bootstrap and the requirements file need to be kept in lockstep.
+Once ``ruff`` and ``ty`` stabilize development, traditional semver compatibility practices should apply, and this restriction can be relaxed.
+
 ``spack unit-test``
 ^^^^^^^^^^^^^^^^^^^
 
