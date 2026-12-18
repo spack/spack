@@ -91,6 +91,32 @@ from spack.util.remote_file_cache import raw_github_gitlab_url
 mirror_cmd = SpackCommand("mirror")
 
 
+@contextlib.contextmanager
+def _read_only_dir(path: Union[str, Path]):
+    """Make the directory *path* read-only (``chmod a-w``) and restore it on exit."""
+    if sys.platform == "win32":
+        # os.chmod only toggles the read-only attribute, which Windows ignores on directories
+        from spack.util.win_acl import read_only_directory
+
+        with read_only_directory(str(path)):
+            yield
+        return
+
+    old_mode = stat.S_IMODE(os.stat(path).st_mode)
+    os.chmod(path, old_mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))
+    try:
+        yield
+    finally:
+        os.chmod(path, old_mode)
+
+
+@pytest.fixture
+def read_only_dir():
+    """Context manager that makes a directory read-only for the current user,
+    restores it on exit"""
+    return _read_only_dir
+
+
 def _recursive_chmod(path: Path, mode: int):
     """Recursively change permissions of a directory and all its contents."""
     path.chmod(mode)
