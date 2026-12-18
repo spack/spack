@@ -1254,6 +1254,14 @@ def args_for_env_by_name(spec: Optional[spack.spec.Spec]):
     return [nullcontext(), [env.name]]
 
 
+def args_for_hashes_file(spec: Optional[spack.spec.Spec]):
+    """Build cache index view source is a file of spec hashes"""
+    env = create_env_from_concrete_spec(spec)
+    hashes_file = pathlib.Path(env.path) / "hashes.txt"
+    hashes_file.write_text("".join(f"{h}\n" for h in env.all_hashes()), encoding="utf-8")
+    return [nullcontext(), ["--hashes-file", str(hashes_file)]]
+
+
 def read_specs_in_index(mirror_directory, view):
     """Read specs hashes from a build cache index (ie. a database file)
 
@@ -1283,6 +1291,57 @@ def test_buildcache_create_view_failure(tmp_path, mutable_config, mutable_mock_e
     with pytest.raises(spack.error.SpackError, match=expect):
         command_args = ["update-index", "--name", "test_view", "my-mirror", "DEADBEEF"]
         buildcache(*command_args)
+
+
+def test_buildcache_create_view_hashes_file_errors(tmp_path, mutable_config):
+    mirror_directory = tmp_path / "mirror"
+    mirror("add", "--unsigned", "my-mirror", str(mirror_directory))
+    hashes_file = tmp_path / "hashes.txt"
+    hashes_file.write_text(f"{'a' * 32}\n/{'a' * 32}\n", encoding="utf-8")
+    view_args = ["update-index", "--name", "test_view", "--hashes-file", str(hashes_file)]
+
+    # A bad line is reported with its location, before the --append prompt
+    with pytest.raises(spack.error.SpackError, match=r"hashes.txt:2: expected a spec hash"):
+        buildcache(*view_args, "--append", "my-mirror")
+
+    # Environments and a hashes file can't be combined
+    with pytest.raises(spack.error.SpackError, match="not both"):
+        buildcache(*view_args, "my-mirror", "some-env")
+
+    # Neither attempt wrote the view
+    with pytest.raises(spack.binary_distribution.FetchIndexError):
+        read_specs_in_index(mirror_directory, "test_view")
+
+
+def test_buildcache_create_view_hashes_file_prefetch(
+    tmp_path, mutable_config, mutable_database, mutable_mock_env_path
+):
+    mirror_directory = tmp_path / "mirror"
+    mirror("add", "--unsigned", "my-mirror", str(mirror_directory))
+    spec = mutable_database.query_local("mpileaks")[0]
+    buildcache("push", "--only", "package", "my-mirror", spec.format("{/hash}"))
+    buildcache("update-index", "my-mirror")
+    known_specs = lambda: spack.binary_distribution.BINARY_INDEX.known_specs
+    assert spec.dag_hash() not in known_specs()
+
+    # A short file doesn't pull in the root index
+    hashes_file = tmp_path / "hashes.txt"
+    hashes_file.write_text(f"{spec.dag_hash()}\n", encoding="utf-8")
+    buildcache("update-index", "--name", "small", "--hashes-file", str(hashes_file), "my-mirror")
+    assert spec.dag_hash() not in known_specs()
+
+    # A long file does. Its padding hashes aren't in the mirror, so they're
+    # left out of the view and reported in a capped warning.
+    padding = [f"{i:032d}" for i in range(spack.cmd.buildcache.HASHES_FILE_PREFETCH_MIN)]
+    hashes_file.write_text("\n".join([spec.dag_hash(), *padding]) + "\n", encoding="utf-8")
+    out = buildcache(
+        "update-index", "--name", "large", "--hashes-file", str(hashes_file), "my-mirror"
+    )
+    assert spec.dag_hash() in known_specs()
+    assert f"{len(padding)} hash(es)" in out and f"and {len(padding) - 10} more" in out
+    assert padding[0] in out and padding[-1] not in out and spec.dag_hash() not in out
+    in_view = read_specs_in_index(mirror_directory, "large")
+    assert spec.dag_hash() in in_view and padding[0] not in in_view
 
 
 def test_buildcache_create_view_empty(
@@ -1347,7 +1406,8 @@ def test_get_entries_from_cache_lists_root_and_view_indices(
 
 
 @pytest.mark.parametrize(
-    "source_args", (args_for_active_env, args_for_env_by_path, args_for_env_by_name)
+    "source_args",
+    (args_for_active_env, args_for_env_by_path, args_for_env_by_name, args_for_hashes_file),
 )
 def test_buildcache_create_view(
     tmp_path, mutable_config, mutable_database, mutable_mock_env_path, source_args
@@ -1395,7 +1455,8 @@ def test_buildcache_create_view(
 
 
 @pytest.mark.parametrize(
-    "source_args", (args_for_active_env, args_for_env_by_path, args_for_env_by_name)
+    "source_args",
+    (args_for_active_env, args_for_env_by_path, args_for_env_by_name, args_for_hashes_file),
 )
 def test_buildcache_create_view_append(
     tmp_path, mutable_config, mutable_database, mutable_mock_env_path, source_args
@@ -1487,7 +1548,8 @@ def test_buildcache_create_view_append(
 
 
 @pytest.mark.parametrize(
-    "source_args", (args_for_active_env, args_for_env_by_path, args_for_env_by_name)
+    "source_args",
+    (args_for_active_env, args_for_env_by_path, args_for_env_by_name, args_for_hashes_file),
 )
 def test_buildcache_create_view_overwrite(
     tmp_path, mutable_config, mutable_database, mutable_mock_env_path, source_args

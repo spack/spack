@@ -189,6 +189,14 @@ If a list of environments is passed while inside of an active environment, the a
 
    $ spack buildcache update-index --name my-view my-mirror my-stack /path/to/environment/my-other-stack
 
+A view can also be created from a file of spec hashes, one per line, instead of from environments.
+Only specs whose hashes are listed and that are in the mirror are added to the view.
+The file must list every spec the view should contain; dependencies are not added automatically.
+
+.. code-block:: console
+
+   $ spack buildcache update-index --name my-view --hashes-file hashes.txt my-mirror
+
 .. _cmd-spack-buildcache-update-view:
 
 Updating a Build Cache Index View
