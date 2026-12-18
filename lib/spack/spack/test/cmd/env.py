@@ -5793,6 +5793,26 @@ def test_remove_reports_only_the_specs_it_removed(tmp_path: pathlib.Path):
         assert "mpileaks has been removed" in output
 
 
+@pytest.mark.parametrize(
+    "specs,removed",
+    [
+        (("mpileaks", "libelf", "libdwarf"), True),
+        (("libelf", "libdwarf", "mpileaks"), True),
+        (("libelf", "libdwarf"), False),
+    ],
+)
+def test_force_remove_reports_overall_result(tmp_path: pathlib.Path, specs, removed):
+    manifest = tmp_path / "spack.yaml"
+    manifest.write_text("spack: {specs: [mpileaks]}")
+
+    with ev.Environment(tmp_path):
+        output = remove("--force", *specs)
+
+    assert output.count("No manifest entries were removed") == (0 if removed else 1)
+    assert output.count("mpileaks has been removed") == (1 if removed else 0)
+    assert _read_manifest(manifest)["specs"] == ([] if removed else ["mpileaks"])
+
+
 def test_env_without_includes_ignores_included_specs_in_lockfile():
     """Tests that the specs of included environments in spack.lock are not part of the
     environment once spack.yaml includes no environment.
