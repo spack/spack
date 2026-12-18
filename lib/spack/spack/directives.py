@@ -2150,14 +2150,17 @@ def drop_resource(name: str, when: WhenType = None):
 
 @directive("versions", supports_when=False)
 def drop_version(ver: Union[str, int]):
-    """Try to remove a specific version from a package."""
-    version = StandardVersion.from_string(str(ver))
+    """Remove package versions that satisfy a version constraint.
+
+    An unadorned version is a prefix constraint, while ``=`` selects an exact version. The
+    constraint can also be a range or version list.
+    """
+    constraint = spack.version.ver(str(ver))
 
     def _drop_version(pkg):
-        try:
-            del pkg.versions[version]
-        except KeyError:
-            pass
+        for version in list(pkg.versions):
+            if version.satisfies(constraint):
+                del pkg.versions[version]
 
     return _drop_version
 

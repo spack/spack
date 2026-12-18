@@ -476,6 +476,54 @@ def test_drop_version(mock_packages):
     assert cls.versions == {spack.version.Version("1.2"): {}}
 
 
+def test_drop_version_constraint():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-version-constraint-parent"
+        version("14.2.0")
+        version("9.5.0")
+        version("8.5.0")
+        version("8.3.0")
+        version("5.4.0")
+        version("5.2.0")
+        version("4.9.3")
+        version("4.9.2")
+        version("4.9.1")
+
+    class Child(Parent):
+        name = "drop-version-constraint-child"
+        drop_version("=4.9.2,5.4.0:8,14")
+
+    assert set(Child.versions) == {  # type: ignore
+        spack.version.Version("9.5.0"),
+        spack.version.Version("5.2.0"),
+        spack.version.Version("4.9.3"),
+        spack.version.Version("4.9.1"),
+    }
+
+
+def test_drop_version_prefix_and_exact_constraints():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-version-prefix-parent"
+        version("14")
+        version("14.1")
+        version("15")
+
+    class PrefixChild(Parent):
+        name = "drop-version-prefix-child"
+        drop_version("14")
+
+    assert set(PrefixChild.versions) == {spack.version.Version("15")}  # type: ignore
+
+    class ExactChild(Parent):
+        name = "drop-version-exact-child"
+        drop_version("=14")
+
+    assert set(ExactChild.versions) == {  # type: ignore
+        spack.version.Version("14.1"),
+        spack.version.Version("15"),
+    }
+
+
 def test_drop_conflicts(mock_packages):
     cls = spack.repo.PATH.get_pkg_class("drop-conflicts")
     assert cls.conflicts == {spack.spec.Spec("@1.0"): [(spack.spec.Spec("%gcc"), None)]}
