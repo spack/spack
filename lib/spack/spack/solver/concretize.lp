@@ -1557,15 +1557,29 @@ attr("variant_selected", PackageNode, Variant, Value, VariantType, VariantID) :-
   variant_type(VariantID, VariantType).
 
 % a variant cannot be set if it is not a variant on the package
+variant_set_but_missing(PackageNode, Variant)
+  :- attr("variant_set", PackageNode, Variant),
+     not pkg_has_variant(PackageNode, Variant),
+     build(PackageNode).
+
+variant_has_condition(Package, Variant) :- pkg_fact(Package, variant_condition(Variant, _, _)).
+
+% e.g. "Cannot set variant 'java' for 'hdf5@1.8.19': Package hdf5 has variant 'java' when @1.10:"
+error(100, "Cannot set variant '{0}' for '{1}@{2}': {3}", Variant, Package, Version, Reason)
+  :- variant_set_but_missing(node(ID, Package), Variant),
+     attr("version", node(ID, Package), Version),
+     pkg_fact(Package, variant_condition(Variant, _, ConditionID)),
+     condition_reason(ConditionID, Reason).
+
 error(100, "Cannot set variant '{0}' for package '{1}' because the variant condition cannot be satisfied for the given spec", Variant, Package)
-  :- attr("variant_set", node(ID, Package), Variant),
-     not pkg_has_variant(node(ID, Package), Variant),
-     build(node(ID, Package)).
+  :- variant_set_but_missing(node(ID, Package), Variant),
+     not variant_has_condition(Package, Variant).
 
 % a variant cannot take on a value if it is not a variant of the package
 error(100, "Cannot set variant '{0}' for package '{1}' because the variant condition cannot be satisfied for the given spec", Variant, Package)
   :- attr("variant_value", node(ID, Package), Variant, _),
      not pkg_has_variant(node(ID, Package), Variant),
+     not attr("variant_set", node(ID, Package), Variant),
      build(node(ID, Package)).
 
 % at most one variant value for single-valued variants.
@@ -1592,9 +1606,6 @@ attr("variant_set", PackageNode, Variant) :- attr("variant_set", PackageNode, Va
 concrete_variant_value(PackageNode, Variant, Value, Origin) :- attr("concrete_variant_set", PackageNode, Variant, Value, Origin).
 
 attr("variant_set", PackageNode, Variant, Value) :- attr("concrete_variant_set", PackageNode, Variant, Value, _).
-
-% Concrete variant values must be in the answer set
-:- concrete_variant_value(PackageNode, Variant, Value, _), not attr("variant_value", PackageNode, Variant, Value).
 
 % Extra variant values are not allowed, if the variant is concrete
 variant_is_concrete(PackageNode, Variant, Origin) :- concrete_variant_value(PackageNode, Variant, _, Origin).
@@ -1629,8 +1640,19 @@ error(100, "{0} variant '{1}' cannot have values '{2}' and '{3}' as they come fr
      Set1 < Set2, % see[1]
      build(node(ID, Package)).
 
+% A value that is requested must be selected. If the node does not have the variant, the request is
+% reported by the "Cannot set variant" errors above.
 :- attr("variant_set", node(ID, Package), Variant, Value),
-   not attr("variant_value", node(ID, Package), Variant, Value).
+   not attr("variant_value", node(ID, Package), Variant, Value),
+   pkg_has_variant(node(ID, Package), Variant),
+   build(node(ID, Package)).
+
+% The weight is higher than the one of the `buildable:false` error, so that a request no external
+% satisfies is still reported by the latter.
+error(5000, "'{0}' is already concrete, and does not satisfy 'Spec({1}={2})'", Package, Variant, Value)
+  :- attr("variant_set", node(ID, Package), Variant, Value),
+     not attr("variant_value", node(ID, Package), Variant, Value),
+     concrete(node(ID, Package)).
 
 % In a case with `variant("foo", when="+bar")` and a user request for +foo or ~foo,
 % force +bar to be set too. This gives no penalty if `+bar` is not the default value, and

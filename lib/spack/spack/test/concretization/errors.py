@@ -164,6 +164,21 @@ def assert_actionable_error(exc_info, *required_part: str) -> None:
             ["quantum-espresso", "nonexistent", "No such variant"],
             id="variant_undefined",
         ),
+        # version_based has when="@2.0:". The error must name the variant, not the version.
+        pytest.param(
+            "conditional-variant-pkg@1.0+version_based",
+            ["Cannot set variant 'version_based' for 'conditional-variant-pkg@1.0'", "when @2.0:"],
+            id="variant_unavailable_at_version",
+        ),
+        # Same, with cxxstd having when="@1.60.0:" and an exact set of values being requested.
+        pytest.param(
+            "conditional-values-in-variant@1.50.0 cxxstd:=17",
+            [
+                "Cannot set variant 'cxxstd' for 'conditional-values-in-variant@1.50.0'",
+                "when @1.60.0:",
+            ],
+            id="exact_variant_unavailable_at_version",
+        ),
         # quantum-espresso has only version 1.0; @:0.1 cannot be satisfied.
         pytest.param(
             "quantum-espresso@:0.1",
