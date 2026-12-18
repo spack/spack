@@ -4,6 +4,7 @@
 
 import pytest
 
+import spack.repo
 import spack.url
 from spack.main import SpackCommand
 from spack.version import Version
@@ -91,3 +92,13 @@ def test_versions_no_url():
 def test_no_versions_no_url():
     """Test a package without versions or a ``url`` attribute."""
     assert versions("no-url-or-version") == ""
+
+
+def test_safe_versions_of_a_shadowed_package(repo_builder):
+    """Tests that a namespace selects the recipe from that repository, when a repository with
+    higher priority has a recipe with the same name.
+    """
+    repo_builder.add_package("zlib")
+    with spack.repo.use_repositories(repo_builder.root, override=False):
+        assert versions("--safe", "zlib") == "  3.0\n  2.0\n  1.0\n"
+        assert versions("--safe", "builtin_mock.zlib") == "  1.2.11\n  1.2.8\n  1.2.3\n"
