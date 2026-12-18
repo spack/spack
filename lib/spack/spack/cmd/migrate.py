@@ -292,7 +292,8 @@ def _use_new_layout(args):
 
     old_resources = spack.migrate.detect_old_resources()
 
-    if not any(old_resources.values()):
+    # A layout scope can outlive the resources it points at, e.g. after `uninstall --all`
+    if not any(old_resources.values()) and not os.path.exists(layout_scope_path):
         tty.msg("No old resources: nothing to migrate")
         return
 
@@ -301,11 +302,12 @@ def _use_new_layout(args):
         if os.path.exists(layout_scope_path):
             notes.append(f"The layout scope {layout_scope_path} would be removed")
         rows = spack.migrate.copy_rows(spack.migrate.copy_locations(old_resources))
-        heading = (
-            "Dry run: would copy these resources to their new locations"
-            if rows
-            else "Dry run: nothing to copy (installs stay in the Spack prefix)"
-        )
+        if rows:
+            heading = "Dry run: would copy these resources to their new locations"
+        elif old_resources["installs"]:
+            heading = "Dry run: nothing to copy (installs stay in the Spack prefix)"
+        else:
+            heading = "Dry run: nothing to copy"
         spack.migrate.report(heading, *notes, rows=rows, stream=sys.stdout)
         return
 
@@ -320,7 +322,7 @@ def _use_new_layout(args):
             )
         if os.path.exists(layout_scope_path):
             shutil.rmtree(layout_scope_path)
-            tty.debug(f"Removed layout scope {layout_scope_path}")
+            tty.msg(f"Removed layout scope {layout_scope_path}")
         if os.path.exists(marker_path):
             os.remove(marker_path)
 

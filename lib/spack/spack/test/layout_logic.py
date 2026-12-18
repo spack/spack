@@ -1744,17 +1744,25 @@ def test_gpg_migration_keys_dir_goes_before_the_keyring(tmp_path):
 
 
 def test_detect_old_installs_ignores_the_database(mock_spack_instance):
-    """Only installed prefixes make ``opt/spack`` an install tree. ``.spack-db/`` alone does
-    not, whatever it holds: a read-only command on a fresh clone creates it, and
-    ``uninstall --all`` leaves it behind with an index recording nothing."""
+    """Only installed prefixes make ``opt/spack`` an install tree. What an empty tree holds
+    does not: ``.spack-db/``, whatever it records, which a read-only command on a fresh clone
+    creates; and ``bin/sbang`` and padding directories, which ``uninstall --all`` leaves."""
     _, base_prefix = mock_spack_instance
-    db = pathlib.Path(base_prefix) / "opt" / "spack" / ".spack-db"
+    root = pathlib.Path(base_prefix) / "opt" / "spack"
+    db = root / ".spack-db"
     db.mkdir(parents=True)
     (db / "lock").touch()
     (db / "index.json").write_text('{"database": {"installs": {"abc": {}}}}', encoding="utf-8")
+    (root / "bin").mkdir()
+    (root / "bin" / "sbang").touch()
+    padded = root / "__spack_path_placeholder__" / "__spack_path_placeholder__"
+    (padded / ".spack-db").mkdir(parents=True)
+    (padded / ".spack-db" / "index.json").touch()
+    (padded / "linux-x86_64").mkdir()
     assert spack.migrate.detect_old_resources()["installs"] is False
 
-    (db.parent / "zlib-1.3-abc").mkdir()
+    (padded / "linux-x86_64" / "zlib-1.3-abc" / ".spack").mkdir(parents=True)
+    (padded / "linux-x86_64" / "zlib-1.3-abc" / ".spack" / "spec.json").touch()
     assert spack.migrate.detect_old_resources()["installs"] is True
 
     old_envs = pathlib.Path(spack.paths.old_envs_path)
@@ -1765,6 +1773,21 @@ def test_detect_old_installs_ignores_the_database(mock_spack_instance):
     assert spack.migrate.detect_old_resources()["environments"] is False
     (old_envs / "junk" / "spack.yaml").touch()
     assert spack.migrate.detect_old_resources()["environments"] is True
+
+
+@pytest.mark.not_on_windows("permission bits do not apply on Windows")
+@pytest.mark.skipif(getuid() == 0, reason="root ignores permission bits")
+def test_detect_old_installs_counts_what_it_cannot_read(mock_spack_instance):
+    """A directory in the install tree that can't be read may hold a prefix (e.g., one
+    installed with ``read: group``), so it keeps the install tree in place."""
+    _, base_prefix = mock_spack_instance
+    hidden = pathlib.Path(base_prefix) / "opt" / "spack" / "linux-x86_64"
+    hidden.mkdir(parents=True)
+    hidden.chmod(0o000)
+    try:
+        assert spack.migrate.detect_old_resources()["installs"] is True
+    finally:
+        hidden.chmod(0o755)
 
 
 def test_migration_with_no_old_resources(mock_spack_instance, monkeypatch):
