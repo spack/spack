@@ -173,9 +173,10 @@ def test_env_untrack_invalid_name():
     # test untracking an environment that doesn't exist
     env_name = "invalid_environment_untrack"
 
-    out = env("untrack", env_name)
+    out = env("untrack", env_name, fail_on_error=False)
 
     assert f"Environment '{env_name}' does not exist" in out
+    assert env.returncode == 1
 
 
 def test_env_untrack_when_active(tmp_path: pathlib.Path):
@@ -5808,3 +5809,16 @@ def test_env_without_includes_ignores_included_specs_in_lockfile():
         add("libdwarf")
         e.concretize()
     assert [str(x) for x, _ in e.concretized_specs()] == ["libdwarf"]
+
+
+def test_env_rm_unknown_name_fails_after_removing_known_ones():
+    """Tests that spack env rm removes the environments that exist, reports the names that do
+    not, and exits with status 1.
+    """
+    env("create", "known")
+
+    out = env("rm", "-y", "unknown", "known", fail_on_error=False)
+
+    assert "Environment 'unknown' does not exist" in out
+    assert env.returncode == 1
+    assert not ev.exists("known")
