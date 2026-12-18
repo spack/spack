@@ -711,7 +711,8 @@ class PackageInstaller:
             lines.extend(f"{s}: {self.log_paths[s.dag_hash()]}" for s in failures)
         if push_failures:
             lines.append(
-                "The following packages were installed, but could not be pushed to a build cache:"
+                "The following packages were installed, but could not be pushed to a build cache "
+                "(they can be pushed with `spack buildcache push`):"
             )
             lines.extend(f"{s}: {self.log_paths[s.dag_hash()]}" for s in push_failures)
         if lines:
@@ -824,8 +825,8 @@ class PackageInstaller:
             self.ui.on_state_changed(dag_hash, "failed")
             return
         push.push = True
-        self.running_builds[dag_hash] = push
         push.echo = build.echo
+        self.running_builds[dag_hash] = push
         push.register_with_selector(selector, dag_hash)
         self.ui.on_state_changed(dag_hash, "pushing")
 
@@ -1055,8 +1056,8 @@ class PackageInstaller:
         self.capacity -= 1
         child_info.prefix_lock = prefix_lock
         child_info.pivoter = pivoter
-        self.running_builds[dag_hash] = child_info
         child_info.echo = echo
+        self.running_builds[dag_hash] = child_info
         child_info.register_with_selector(selector, dag_hash)
         self.report_data.start_record(spec)
 
