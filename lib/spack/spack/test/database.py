@@ -1106,6 +1106,29 @@ def test_reindex_removed_prefix_is_not_installed(mutable_database_store, mock_st
     assert mutable_database.query_one("libelf", installed=False)
 
 
+@pytest.mark.regression("53484")
+def test_reinstall_after_reindex_restores_path(mutable_database_store: Store):
+    """A dependency that is missing when the database is reindexed gets a record without a path.
+    Reinstalling it must restore the path in its record."""
+    db = mutable_database_store.db
+    libelf = db.query_one("libelf")
+    assert libelf is not None
+    prefix = libelf.prefix
+
+    # Remove libelf from the filesystem while dependents still reference it, then reindex
+    shutil.rmtree(prefix)
+    mutable_database_store.reindex()
+    record = db.get_record(libelf)
+    assert not record.installed and record.path is None
+
+    # Reinstall libelf
+    PackageInstaller([libelf.package], fake=True, explicit=False).install()
+
+    record = db.get_record(libelf)
+    assert record.installed
+    assert record.path == prefix
+
+
 def test_reindex_when_all_prefixes_are_removed(mutable_database_store: Store, mock_store: Store):
     mutable_database = mutable_database_store.db
     # Remove all non-external installations from the filesystem

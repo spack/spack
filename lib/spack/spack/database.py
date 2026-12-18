@@ -1320,6 +1320,7 @@ class Database:
 
         else:
             # It is already in the database
+            self._data[key].path = path
             self._data[key].installed = installed
             self._data[key].installation_time = _now()
 
