@@ -642,3 +642,13 @@ packages:
     )
     with pytest.warns(UserWarning, match="not-a-real-uarch"):
         concretize_one("x4")
+
+
+def test_solve_command_reports_warnings(mutable_config, database_mutable_config, mock_packages):
+    """Tests that spack solve shows the warnings of the solves it runs."""
+    mpich_spec = database_mutable_config.query("mpich")[0]
+    splice_info = {"target": "mpi", "replacement": f"/{mpich_spec.dag_hash()}"}
+    mutable_config.set("concretizer", {"unify": True, "splice": {"explicit": [splice_info]}})
+
+    with pytest.warns(UserWarning, match="explicit splice configuration has caused"):
+        solve("hdf5 ^zmpi")
