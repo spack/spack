@@ -1,11 +1,14 @@
 # Copyright Spack Project Developers. See COPYRIGHT file for details.
 #
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
+import json
 import os
 import pathlib
+import sys
 
 import pytest
 
+import spack
 import spack.environment
 import spack.package_base
 import spack.paths
@@ -1060,3 +1063,70 @@ def test_provided_specs_intersects_matching_clauses():
         spack.spec.Spec("blas"),
         spack.spec.Spec("mpi@2:3"),
     )
+
+
+class _PackageNamesIndexer(spack.repo.Indexer):
+    """Indexer that records package names, without importing any package."""
+
+    def _create(self):
+        return []
+
+    def read(self, stream):
+        self.index = json.load(stream)
+
+    def update(self, pkgs_fullname):
+        self.index = sorted({*self.index, *(p.split(".")[-1] for p in pkgs_fullname)})
+
+    def write(self, stream):
+        json.dump(self.index, stream)
+
+
+@pytest.mark.regression("51239")
+def test_repo_index_not_reused_across_locations(tmp_path: pathlib.Path):
+    """A repository with the same namespace at a different location must not reuse the index
+    of the old location, even if its package files are older than the cached index."""
+    cache = spack.util.file_cache.FileCache(str(tmp_path / "cache"))
+
+    def index_names(packages_path: pathlib.Path) -> list:
+        checker = spack.repo.FastPackageChecker(str(packages_path), spack.package_api_version)
+        repo_index = spack.repo.RepoIndex(
+            str(packages_path), lambda: checker, namespace="ns", cache=cache
+        )
+        repo_index.add_indexer("names", _PackageNamesIndexer(None))
+        return repo_index["names"]
+
+    old_location, new_location = tmp_path / "old" / "packages", tmp_path / "new" / "packages"
+    for location, pkg_name in ((old_location, "foo"), (new_location, "bar")):
+        package_py = location / pkg_name / "package.py"
+        package_py.parent.mkdir(parents=True)
+        package_py.write_text("")
+    # The package files at the new location are older than any index we write below
+    os.utime(new_location / "bar" / "package.py", (1, 1))
+
+    assert index_names(old_location) == ["foo"]
+    assert index_names(new_location) == ["bar"]
+
+
+@pytest.mark.regression("51239")
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows paths are always valid Unicode")
+def test_repo_index_under_non_utf8_path(tmp_path: pathlib.Path):
+    """The repo index must work for a repository under a path that is not valid UTF-8."""
+    parent = tmp_path / os.fsdecode(b"q\xff")
+    try:
+        parent.mkdir()
+    except OSError:
+        pytest.skip("the file system does not allow non-UTF-8 file names")
+    root, _ = spack.repo.create_repo(str(parent), namespace="non_utf8_path")
+    package_py = pathlib.Path(root, "packages", "pkg_z", "package.py")
+    package_py.parent.mkdir(parents=True)
+    package_py.write_text(
+        "from spack.package import *\n\n\n"
+        "class PkgZ(PackageBase):\n"
+        '    tags = ["alpha"]\n'
+        '    version("1.0")\n'
+        '    provides("virt-z")\n',
+        encoding="utf-8",
+    )
+    repo = spack.repo.Repo(root, cache=spack.util.file_cache.FileCache(str(tmp_path / "cache")))
+    assert repo.packages_with_tags("alpha") == {"pkg-z"}
+    assert [spec.name for spec in repo.providers_for("virt-z")] == ["pkg-z"]
