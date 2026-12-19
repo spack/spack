@@ -3,10 +3,12 @@
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 
 import abc
+import base64
 import contextlib
 import difflib
 import errno
 import functools
+import hashlib
 import importlib
 import importlib.machinery
 import importlib.util
@@ -667,7 +669,14 @@ class RepoIndex:
         # Filename of the provider index cache (we assume they're all json)
         from spack.spec import SPECFILE_FORMAT_VERSION
 
-        cache_filename = f"{name}/{self.namespace}-specfile_v{SPECFILE_FORMAT_VERSION}-index.json"
+        # Key the cache by location too: the same namespace at another location (e.g. a moved
+        # or re-cloned repository) may have package files older than an existing index. Hash the
+        # bytes of the path, since on POSIX it does not need to be valid UTF-8.
+        path_digest = hashlib.sha1(os.fsencode(self.packages_path)).digest()
+        location = base64.b32encode(path_digest).decode().lower()[:7]
+        cache_filename = (
+            f"{name}/{self.namespace}-{location}-specfile_v{SPECFILE_FORMAT_VERSION}-index.json"
+        )
 
         with self.cache.read_transaction(cache_filename) as f:
             # Get the mtime of the cache if it exists, of -inf.
