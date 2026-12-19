@@ -25,7 +25,7 @@ from spack.util.editor import editor
 from spack.util.executable import which
 from spack.util.filesystem import mkdirp
 from spack.util.format import get_version_lines
-from spack.util.naming import pkg_name_to_class_name, simplify_name
+from spack.util.naming import is_valid_name, pkg_name_to_class_name, simplify_name
 
 description = "create a new package file"
 section = "packaging"
@@ -102,11 +102,16 @@ class BundlePackageTemplate:
     url_def = "    # There is no URL since there is no code to download."
     body_def = "    # There is no need for install() since there is no code."
 
-    def __init__(self, name: str, versions, languages: List[str]):
+    def __init__(self, namespace: str, name: str, versions, languages: List[str]):
+        # Strip the repo namespace from the name
+        self.full_name = f"{namespace}.{name}" if namespace else name
         self.name = name
-        self.class_name = pkg_name_to_class_name(name)
         self.versions = versions
         self.languages = languages
+
+    @property
+    def class_name(self):
+        return pkg_name_to_class_name(self.name)
 
     def write(self, pkg_path):
         """Writes the new package file."""
@@ -146,8 +151,8 @@ class PackageTemplate(BundlePackageTemplate):
 
     url_line = '    url = "{url}"'
 
-    def __init__(self, name, url, versions, languages: List[str]):
-        super().__init__(name, versions, languages)
+    def __init__(self, namespace, name, url, versions, languages: List[str]):
+        super().__init__(namespace, name, versions, languages)
 
         self.url_def = self.url_line.format(url=url)
 
@@ -246,13 +251,14 @@ class LuaPackageTemplate(PackageTemplate):
         args = []
         return args"""
 
-    def __init__(self, name, url, versions, languages: List[str]):
+    def __init__(self, namespace, name, url, versions, languages: List[str]):
+        super().__init__(namespace, name, url, versions, languages)
+
         # If the user provided `--name lua-lpeg`, don't rename it lua-lua-lpeg
-        if not name.startswith("lua-"):
+        if not self.name.startswith("lua-"):
             # Make it more obvious that we are renaming the package
-            tty.msg("Changing package name from {0} to lua-{0}".format(name))
-            name = "lua-{0}".format(name)
-        super().__init__(name, url, versions, languages)
+            tty.msg("Changing package name from {0} to lua-{0}".format(self.name))
+            self.name = "lua-{0}".format(self.name)
 
 
 class MesonPackageTemplate(PackageTemplate):
@@ -361,14 +367,15 @@ class RacketPackageTemplate(PackageTemplate):
     # subdirectory = None
     """
 
-    def __init__(self, name, url, versions, languages: List[str]):
+    def __init__(self, namespace, name, url, versions, languages: List[str]):
         # If the user provided `--name rkt-scribble`, don't rename it rkt-rkt-scribble
-        if not name.startswith("rkt-"):
+        super().__init__(namespace, name, url, versions, languages)
+
+        if not self.name.startswith("rkt-"):
             # Make it more obvious that we are renaming the package
-            tty.msg("Changing package name from {0} to rkt-{0}".format(name))
-            name = "rkt-{0}".format(name)
-        self.body_def = self.body_def.format(name[4:])
-        super().__init__(name, url, versions, languages)
+            tty.msg("Changing package name from {0} to rkt-{0}".format(self.name))
+            self.name = "rkt-{0}".format(self.name)
+        self.body_def = self.body_def.format(self.name[4:])
 
 
 class PythonPackageTemplate(PackageTemplate):
@@ -404,13 +411,7 @@ class PythonPackageTemplate(PackageTemplate):
         settings = {}
         return settings"""
 
-    def __init__(self, name, url, versions, languages: List[str]):
-        # If the user provided `--name py-numpy`, don't rename it py-py-numpy
-        if not name.startswith("py-"):
-            # Make it more obvious that we are renaming the package
-            tty.msg("Changing package name from {0} to py-{0}".format(name))
-            name = "py-{0}".format(name)
-
+    def __init__(self, namespace, name, url, versions, languages: List[str]):
         # Simple PyPI URLs:
         # https://<hostname>/packages/<type>/<first character of project>/<project>/<download file>
         # e.g. https://pypi.io/packages/source/n/numpy/numpy-1.19.4.zip
@@ -431,7 +432,6 @@ class PythonPackageTemplate(PackageTemplate):
         # https://pypi.io/packages/py3/d/dotnetcore2/dotnetcore2-2.1.14-py3-none-manylinux1_x86_64.whl
         # https://files.pythonhosted.org/packages/cp35.cp36.cp37.cp38.cp39/s/shiboken2/shiboken2-5.15.2-5.15.2-cp35.cp36.cp37.cp38.cp39-abi3-manylinux1_x86_64.whl
         # https://files.pythonhosted.org/packages/f4/99/ad2ef1aeeb395ee2319bb981ea08dbbae878d30dd28ebf27e401430ae77a/azureml_core-1.36.0.post2-py3-none-any.whl#sha256=60bcad10b4380d78a8280deb7365de2c2cd66527aacdcb4a173f613876cbe739
-
         match = re.search(r"(?:pypi|pythonhosted)[^/]+/packages" + "/([^/#]+)" * 4, url)
         if match:
             # PyPI URLs for wheels are too complicated, ignore them for now
@@ -458,7 +458,13 @@ class PythonPackageTemplate(PackageTemplate):
                 + self.url_line
             )
 
-        super().__init__(name, url, versions, languages)
+        super().__init__(namespace, name, url, versions, languages)
+
+        # If the user provided `--name py-numpy`, don't rename it py-py-numpy
+        if not self.name.startswith("py-"):
+            # Make it more obvious that we are renaming the package
+            tty.msg("Changing package name from {0} to py-{0}".format(self.name))
+            self.name = "py-{0}".format(self.name)
 
 
 class RPackageTemplate(PackageTemplate):
@@ -479,17 +485,9 @@ class RPackageTemplate(PackageTemplate):
         args = []
         return args"""
 
-    def __init__(self, name, url, versions, languages: List[str]):
-        # If the user provided `--name r-rcpp`, don't rename it r-r-rcpp
-        if not name.startswith("r-"):
-            # Make it more obvious that we are renaming the package
-            tty.msg("Changing package name from {0} to r-{0}".format(name))
-            name = "r-{0}".format(name)
-
+    def __init__(self, namespace, name, url, versions, languages: List[str]):
         r_name = parse_name(url)
-
         cran = re.search(r"(?:r-project|rstudio)[^/]+/src" + "/([^/]+)" * 2, url)
-
         if cran:
             url = r_name
             self.url_line = '    cran = "{url}"'
@@ -499,7 +497,13 @@ class RPackageTemplate(PackageTemplate):
         if bioc:
             self.url_line = '    url = "{0}"\n    bioc = "{1}"'.format(url, r_name)
 
-        super().__init__(name, url, versions, languages)
+        super().__init__(namespace, name, url, versions, languages)
+
+        # If the user provided `--name r-rcpp`, don't rename it r-r-rcpp
+        if not self.name.startswith("r-"):
+            # Make it more obvious that we are renaming the package
+            tty.msg("Changing package name from {0} to r-{0}".format(self.name))
+            self.name = "r-{0}".format(self.name)
 
 
 class PerlmakePackageTemplate(PackageTemplate):
@@ -521,14 +525,14 @@ class PerlmakePackageTemplate(PackageTemplate):
         args = []
         return args"""
 
-    def __init__(self, name, url, versions, languages: List[str]):
-        # If the user provided `--name perl-cpp`, don't rename it perl-perl-cpp
-        if not name.startswith("perl-"):
-            # Make it more obvious that we are renaming the package
-            tty.msg("Changing package name from {0} to perl-{0}".format(name))
-            name = "perl-{0}".format(name)
+    def __init__(self, namespace, name, url, versions, languages: List[str]):
+        super().__init__(namespace, name, url, versions, languages)
 
-        super().__init__(name, url, versions, languages)
+        # If the user provided `--name perl-cpp`, don't rename it perl-perl-cpp
+        if not self.name.startswith("perl-"):
+            # Make it more obvious that we are renaming the package
+            tty.msg("Changing package name from {0} to perl-{0}".format(self.name))
+            self.name = "perl-{0}".format(self.name)
 
 
 class PerlbuildPackageTemplate(PerlmakePackageTemplate):
@@ -556,15 +560,15 @@ class OctavePackageTemplate(PackageTemplate):
     # with default_args(type=("build", "run")):
     #     depends_on("octave-foo")"""
 
-    def __init__(self, name, url, versions, languages: List[str]):
+    def __init__(self, namespace, name, url, versions, languages: List[str]):
+        super().__init__(namespace, name, url, versions, languages)
+
         # If the user provided `--name octave-splines`, don't rename it
         # octave-octave-splines
-        if not name.startswith("octave-"):
+        if not self.name.startswith("octave-"):
             # Make it more obvious that we are renaming the package
-            tty.msg("Changing package name from {0} to octave-{0}".format(name))
-            name = "octave-{0}".format(name)
-
-        super().__init__(name, url, versions, languages)
+            tty.msg("Changing package name from {0} to octave-{0}".format(self.name))
+            self.name = "octave-{0}".format(self.name)
 
 
 class RubyPackageTemplate(PackageTemplate):
@@ -586,15 +590,15 @@ class RubyPackageTemplate(PackageTemplate):
         # FIXME: If not needed delete this function
         pass"""
 
-    def __init__(self, name, url, versions, languages: List[str]):
+    def __init__(self, namespace, name, url, versions, languages: List[str]):
+        super().__init__(namespace, name, url, versions, languages)
+
         # If the user provided `--name ruby-numpy`, don't rename it
         # ruby-ruby-numpy
-        if not name.startswith("ruby-"):
+        if not self.name.startswith("ruby-"):
             # Make it more obvious that we are renaming the package
-            tty.msg("Changing package name from {0} to ruby-{0}".format(name))
-            name = "ruby-{0}".format(name)
-
-        super().__init__(name, url, versions, languages)
+            tty.msg("Changing package name from {0} to ruby-{0}".format(self.name))
+            self.name = "ruby-{0}".format(self.name)
 
 
 class MakefilePackageTemplate(PackageTemplate):
@@ -635,14 +639,14 @@ class SIPPackageTemplate(PackageTemplate):
         args = []
         return args"""
 
-    def __init__(self, name, url, versions, languages: List[str]):
-        # If the user provided `--name py-pyqt4`, don't rename it py-py-pyqt4
-        if not name.startswith("py-"):
-            # Make it more obvious that we are renaming the package
-            tty.msg("Changing package name from {0} to py-{0}".format(name))
-            name = "py-{0}".format(name)
+    def __init__(self, namespace, name, url, versions, languages: List[str]):
+        super().__init__(namespace, name, url, versions, languages)
 
-        super().__init__(name, url, versions, languages)
+        # If the user provided `--name py-pyqt4`, don't rename it py-py-pyqt4
+        if not self.name.startswith("py-"):
+            # Make it more obvious that we are renaming the package
+            tty.msg("Changing package name from {0} to py-{0}".format(self.name))
+            self.name = "py-{0}".format(self.name)
 
 
 templates = {
@@ -877,7 +881,7 @@ class BuildSystemAndLanguageGuesser:
         return langs
 
 
-def get_name(name, url):
+def get_name(namespace, name, url):
     """Get the name of the package based on the supplied arguments.
 
     If a name was provided, always use that. Otherwise, if a URL was
@@ -892,11 +896,11 @@ def get_name(name, url):
     """
 
     # Default package name
+    namespace = namespace
     result = "example"
-
     if name is not None:
         # Use a user-supplied name if one is present
-        result = name
+        namespace, _, result = name.rpartition(".")
         if len(name.strip()) > 0:
             tty.msg("Using specified package name: '{0}'".format(result))
         else:
@@ -917,12 +921,19 @@ def get_name(name, url):
                 "  `spack create --name <name> <url>`",
             )
 
+    if not is_valid_name(result):
+        tty.msg("Input name is malformed, name can only contain a-z, 0-9, and '-'")
+
+    orig = result
     result = simplify_name(result)
 
-    if not re.match(r"^[a-z0-9-]+$", result):
-        tty.die("Package name can only contain a-z, 0-9, and '-'")
+    if not is_valid_name(result):
+        tty.die(f"Failed to deduce a valid package name: {result}")
 
-    return result
+    if orig != result:
+        tty.msg(f"Simplified name {orig} -> {result}")
+
+    return namespace, result
 
 
 def get_url(url: Optional[str]) -> str:
@@ -1098,13 +1109,14 @@ def get_repository(args: argparse.Namespace, name: str) -> spack.repo.Repo:
 
 def create(parser, args):
     # Gather information about the package to be created
-    name = get_name(args.name, args.url)
+    namespace, name = get_name(args.namespace, args.name, args.url)
+
     url = get_url(args.url)
     versions, guesser = get_versions(args, name)
     build_system = get_build_system(args.template, url, guesser)
 
     # Create the package template object
-    constr_args = {"name": name, "versions": versions, "languages": guesser.languages}
+    constr_args = {"namespace": namespace, "name": name, "versions": versions, "languages": guesser.languages}
     package_class = templates[build_system]
     if package_class != BundlePackageTemplate:
         constr_args["url"] = url
@@ -1112,7 +1124,7 @@ def create(parser, args):
     tty.msg("Created template for {0} package".format(package.name))
 
     # Create a directory for the new package
-    repo = get_repository(args, name)
+    repo = get_repository(args, package.full_name)
     pkg_path = repo.filename_for_package_name(package.name)
     if os.path.exists(pkg_path) and not args.force:
         tty.die(

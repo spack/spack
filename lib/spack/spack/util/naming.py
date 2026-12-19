@@ -61,6 +61,17 @@ _VALID_MODULE_RE_V1 = re.compile(r"^\w[\w-]*$")
 
 _VALID_MODULE_RE_V2 = re.compile(r"^[a-z_][a-z0-9_]*$")
 
+_VALID_PKG_NAME_RE = r"[a-z0-9]+(-[a-z0-9]+)*"
+
+_VALID_NAMESPACE_RE = r"[a-z]+(_[a-z0-9]+)*"
+
+_VALID_FULL_PKG_NAME_RE = re.compile(fr"^({_VALID_NAMESPACE_RE}\.)?{_VALID_PKG_NAME_RE}$")
+
+
+def is_valid_name(name: str) -> bool:
+    """Check if a pkg name is valid under the Spack naming rules"""
+    return _VALID_FULL_PKG_NAME_RE.match(name) is not None
+
 
 class NamingScheme:
     """Base class for package naming schemes."""
@@ -180,16 +191,23 @@ def possible_spack_module_names(python_mod_name: str) -> List[str]:
 def simplify_name(name: str) -> str:
     """Simplify package name to only lowercase, digits, and dashes.
 
-    Simplifies a name which may include uppercase letters, periods,
+    Simplifies a name which may include uppercase letters,
     underscores, and pluses. In general, we want our package names to
-    only contain lowercase letters, digits, and dashes.
+    only contain lowercase letters, digits, and dashes. This method
+    also handles fully qualified package names that include the package
+    repository namespace.
 
     Args:
         name (str): The original name of the package
 
     Returns:
-        str: The new name of the package
+        Tuple
+            str0: The namespace of the package
+            str1: The new name of the package
     """
+    # Parse the namespace and name into parts
+    ns, _, name = name.lower().rpartition(".")
+
     # Convert CamelCase to Dashed-Names
     # e.g. ImageMagick -> Image-Magick
     # e.g. SuiteSparse -> Suite-Sparse
@@ -204,10 +222,14 @@ def simplify_name(name: str) -> str:
     # e.g. SAMRAI -> samrai
     name = name.lower()
 
-    # Replace '_' and '.' with '-'
-    # e.g. backports.ssl_match_hostname -> backports-ssl-match-hostname
+    # Replace '_' with '-'
+    # e.g. backports_ssl_match_hostname -> backports-ssl-match-hostname
     name = name.replace("_", "-")
-    name = name.replace(".", "-")
+
+    # Strip preceeding dashes, these are not allowed
+    # NOTE: This must come after converting _ ->  -
+    # e.g. (_foo ->) -foo -> foo
+    name = name.lstrip("-")
 
     # Replace "++" with "pp" and "+" with "-plus"
     # e.g. gtk+   -> gtk-plus
@@ -222,7 +244,7 @@ def simplify_name(name: str) -> str:
     # Simplify Bio++ package names
     name = re.sub("^(bpp)([^-])", r"\1-\2", name)
 
-    return name
+    return ".".join([ns, name]).strip(".")
 
 
 def valid_module_name(mod_name: str, package_api: Tuple[int, int]) -> bool:

@@ -436,7 +436,8 @@ def parse_name(path, ver=None):
         UndetectableNameError: If the URL does not match any regexes
     """
     name, start, length, i, regex = parse_name_offset(path, ver)
-    return name
+    # Handle . and ensure lowercase to prevent confusion with namespaces.
+    return name.replace(".", "-").lower()
 
 
 def parse_name_and_version(path: str) -> Tuple[str, spack.version.StandardVersion]:
