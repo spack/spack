@@ -1830,7 +1830,10 @@ class RemoteRepoDescriptor(RepoDescriptor):
         depth: Optional[int] = None,
     ) -> None:
         with self.write_transaction:
+            self.error = None
+            cleanup: Optional[str] = None
             try:
+                existed = os.path.lexists(self.destination)
                 with fs.working_dir(self.destination, create=True):
                     # do not fetch if the package repository was fetched by another
                     # process while we were waiting for the lock
@@ -1851,6 +1854,10 @@ class RemoteRepoDescriptor(RepoDescriptor):
 
                     # setup the repository if it does not exist
                     if not fetched:
+                        # Only roll back what this clone creates, preserving existing files.
+                        cleanup = (
+                            os.path.join(self.destination, ".git") if existed else self.destination
+                        )
                         spack.util.git.init_git_repo(self.repository, remote=remote, git_exe=git)
 
                         # determine the default branch from ls-remote
@@ -1904,9 +1911,17 @@ class RemoteRepoDescriptor(RepoDescriptor):
                             self.branch, remote=remote, depth=depth, git_exe=git
                         )
 
+                    # the clone completed: keep it
+                    cleanup = None
+
             except spack.util.executable.ProcessError:
                 self.error = f"Failed to {'update' if update else 'clone'} repository {self.name}"
                 return
+
+            finally:
+                # remove a partial clone, so that the next run tries again
+                if cleanup is not None:
+                    shutil.rmtree(cleanup, ignore_errors=True)
 
             self.read_index_file()
 

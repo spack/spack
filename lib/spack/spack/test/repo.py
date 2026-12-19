@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 import os
 import pathlib
+from unittest.mock import Mock
 
 import pytest
 
@@ -706,6 +707,88 @@ def test_remote_descriptor_no_git(tmp_path: pathlib.Path):
 
     assert isinstance(descriptor, spack.repo.RemoteRepoDescriptor)
     assert descriptor.error == "Git executable not found"
+
+
+@pytest.mark.parametrize("failure", ["process", "missing_head", "interrupt", "update"])
+def test_remote_descriptor_failed_fetch(tmp_path: pathlib.Path, failure: str):
+    destination = tmp_path / "checkout"
+    descriptor = spack.repo.parse_config_descriptor(
+        name="name",
+        descriptor={"git": str(tmp_path / "repo.git"), "destination": str(destination)},
+        lock=spack.util.lock.Lock(str(tmp_path / "x"), enable=False),
+    )
+    assert isinstance(descriptor, spack.repo.RemoteRepoDescriptor)
+    marker = destination / "keep"
+    if failure in ("interrupt", "update"):
+        destination.mkdir()
+        marker.write_text("original", encoding="utf-8")
+
+    def run_git(action: str, *args, **kwargs) -> str:
+        if action == "init":
+            pathlib.Path(".git").mkdir()
+        if action in ("ls-remote", "rev-parse"):
+            assert (destination / ".git").is_dir()
+            if failure == "interrupt":
+                raise KeyboardInterrupt
+            if failure != "missing_head":
+                raise spack.util.executable.ProcessError("git failed")
+        return ""
+
+    git = Mock(spec=spack.util.executable.Executable, side_effect=run_git)
+    if failure == "update":
+        (destination / ".git").mkdir()
+        head = destination / ".git" / "HEAD"
+        head.touch()
+        with pytest.raises(spack.repo.RepoError, match="Failed to update repository"):
+            descriptor.update(git=git)
+        assert head.exists()
+    elif failure == "interrupt":
+        with pytest.raises(KeyboardInterrupt):
+            descriptor.initialize(git=git)
+        assert not descriptor.fetched()
+    else:
+        message = "Failed to clone repository" if failure == "process" else "Unable to locate HEAD"
+        for _ in range(2):
+            git.reset_mock()
+            descriptor.initialize(git=git)
+            assert git.call_args_list[0].args[0] == "init"
+            assert descriptor.error and message in descriptor.error
+            assert not destination.exists()
+        return
+
+    assert marker.read_text(encoding="utf-8") == "original"
+
+
+def test_remote_descriptor_retry_after_failed_clone(tmp_path: pathlib.Path):
+    """A failed clone is cleaned up, and a later successful attempt clears the error."""
+    destination = tmp_path / "checkout"
+    descriptor = spack.repo.parse_config_descriptor(
+        name="name",
+        descriptor={"git": str(tmp_path / "repo.git"), "destination": str(destination)},
+        lock=spack.util.lock.Lock(str(tmp_path / "x"), enable=False),
+    )
+    assert isinstance(descriptor, spack.repo.RemoteRepoDescriptor)
+    descriptor.relative_paths = ["packages"]  # skip reading the index file
+    fail = True
+
+    def run_git(action: str, *args, **kwargs) -> str:
+        if action == "init":
+            pathlib.Path(".git").mkdir()
+        if action == "ls-remote":
+            if fail:
+                raise spack.util.executable.ProcessError("git failed")
+            return "0123abc\tHEAD\n0123abc\trefs/heads/main\n"
+        return ""
+
+    git = Mock(spec=spack.util.executable.Executable, side_effect=run_git)
+    descriptor.initialize(git=git)
+    assert descriptor.error and "Failed to clone" in descriptor.error
+    assert not destination.exists()
+
+    fail = False
+    descriptor.initialize(git=git)
+    assert descriptor.error is None
+    assert descriptor.fetched()
 
 
 def test_remote_descriptor_update_no_git(tmp_path: pathlib.Path):
