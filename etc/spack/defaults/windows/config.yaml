@@ -1,5 +1,4 @@
 config:
-  locks: false
   build_stage::
     - '$state_home/stage'
   stage_name: '{name}-{version}-{hash:7}'
