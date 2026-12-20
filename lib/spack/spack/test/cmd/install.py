@@ -15,6 +15,7 @@ import time
 import pytest
 
 import spack.build_environment
+import spack.caches
 import spack.cmd.common.arguments
 import spack.cmd.install
 import spack.concretize
@@ -27,6 +28,7 @@ import spack.package_base
 import spack.reporters.cdash
 import spack.store
 import spack.util.filesystem as fs
+from spack.caches import fetch_cache as real_fetch_cache
 from spack.config import Configuration
 from spack.error import SpackError, SpecSyntaxError
 from spack.main import SpackCommand
@@ -207,6 +209,21 @@ def test_install_with_source(
     assert filecmp.cmp(
         os.path.join(mock_archive.path, "configure"), os.path.join(src, "configure")
     )
+
+
+def test_install_source_cache(
+    tmp_path: pathlib.Path, monkeypatch, mock_fetch, install_mockery, installer_variant
+):
+    """Resolve the source cache before the build environment drops *_ROOT variables."""
+    monkeypatch.setenv("MYTEST_ROOT", "cache-$MYTEST_LITERAL")
+    monkeypatch.setenv("MYTEST_LITERAL", "must-not-expand")
+    # Use the real cache and make the mock archive cacheable.
+    monkeypatch.setattr(spack.caches, "fetch_cache", real_fetch_cache)
+    monkeypatch.setattr(spack.package_base.PackageBase.fetcher, "digest", "0" * 64)
+    with spack.config.CONFIG.override("config:source_cache", str(tmp_path / "${MYTEST_ROOT}")):
+        install("--no-cache", "trivial-install-test-package")
+
+    assert any((tmp_path / "cache-$MYTEST_LITERAL").rglob("*.tar.gz"))
 
 
 def test_install_env_variables(

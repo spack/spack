@@ -35,6 +35,7 @@ import spack.mirrors.mirror
 import spack.repo
 import spack.sandbox
 import spack.spec
+import spack.stage
 import spack.store
 import spack.url_buildcache
 import spack.util.filesystem as fs
@@ -60,6 +61,7 @@ else:
     from spack.installer.posix import create_build_channels, make_state_stream
 
 if TYPE_CHECKING:
+    import spack.fetch_strategy
     import spack.package_base
 
 #: Suffix for temporary backup during overwrite install
@@ -404,6 +406,7 @@ class BuildRequest(NamedTuple):
     unsigned: Optional[bool]
     install_policy: InstallPolicy
     dirty: bool
+    source_cache: "spack.fetch_strategy.FsCache"
     keep_stage: bool
     restage: bool
     keep_prefix: bool
@@ -756,6 +759,10 @@ def _install(
 
     stage = pkg.stage
     stage.keep = request.keep_stage
+    # The clean build environment may no longer contain variables used in the cache path.
+    for substage in stage:
+        if isinstance(substage, spack.stage.Stage):
+            substage.download_cache = request.source_cache
 
     # Then try a source build.
     with stage:

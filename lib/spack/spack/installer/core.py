@@ -18,6 +18,7 @@ import time
 from typing import TYPE_CHECKING, Callable, Dict, Iterable, List, Optional, Set, Union
 
 import spack.binary_distribution
+import spack.caches
 import spack.config
 import spack.deprecation
 import spack.error
@@ -326,6 +327,7 @@ class PackageInstaller:
         self.fake = fake
         self.launcher = launcher
         self.restage = restage
+        self.source_cache = spack.caches.fetch_cache(spack.config.CONFIG)
         self.keep_stage = keep_stage
         self.skip_patch = skip_patch
 
@@ -951,6 +953,7 @@ class PackageInstaller:
             unsigned=self.unsigned,
             install_policy=self._effective_install_policy(dag_hash, is_root),
             dirty=self.dirty,
+            source_cache=self.source_cache,
             # keep_stage/restage logic taken from installer.py
             keep_stage=self.keep_stage or is_develop,
             restage=self.restage and not is_develop,
