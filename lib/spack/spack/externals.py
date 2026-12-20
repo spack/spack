@@ -189,9 +189,48 @@ def _line_info(config_dict: Any) -> str:
 _TARGET_RE = re.compile(r"target=([^\s:]+)")
 
 
+def _requirement_spec_strings(requirement) -> List[str]:
+    """Returns spec strings from a packages:require entry that may name a target."""
+    if isinstance(requirement, str):
+        return [requirement]
+    if not isinstance(requirement, dict) or "when" in requirement:
+        return []
+
+    specs: List[str] = []
+    spec = requirement.get("spec")
+    if isinstance(spec, str):
+        specs.append(spec)
+    for key in ("one_of", "any_of"):
+        group = requirement.get(key)
+        if isinstance(group, list):
+            specs.extend(item for item in group if isinstance(item, str))
+    return specs
+
+
+def _cpu_family_of_target(target_name: str) -> str:
+    """Returns the CPU family of a target name, or an empty string if it cannot be determined."""
+    for part in target_name.replace(",", ":").split(":"):
+        if not part:
+            continue
+        try:
+            arch = spack.spec.ArchSpec(("*", "*", part))
+        except (SpackError, ValueError):
+            continue
+        if arch.target is None:
+            continue
+        family = str(arch.target.family)
+        if family and ":" not in family and "," not in family:
+            return family
+    return ""
+
+
 def _required_target(entry) -> str:
     """Parses the YAML configuration for a single external spec and returns the required target
     if defined. Returns an empty string otherwise.
+
+    A single target requirement is returned as-is. When several targets are listed, for example
+    in a ``one_of`` or ``any_of`` group spanning more than one CPU family, the target whose
+    family matches the host is returned.
     """
     if "require" not in entry:
         return ""
@@ -202,15 +241,23 @@ def _required_target(entry) -> str:
 
     results = []
     for requirement in requirements:
-        if not isinstance(requirement, str):
-            continue
+        for spec_str in _requirement_spec_strings(requirement):
+            matches = _TARGET_RE.match(spec_str)
+            if matches:
+                results.append(matches.group(1))
 
-        matches = _TARGET_RE.match(requirement)
-        if matches:
-            results.append(matches.group(1))
+    unique: List[str] = []
+    for target in results:
+        if target not in unique:
+            unique.append(target)
 
-    if len(results) == 1:
-        return results[0]
+    if len(unique) == 1:
+        return unique[0]
+
+    host_family = str(spack.archspec.HOST_TARGET_FAMILY)
+    compatible = [target for target in unique if _cpu_family_of_target(target) == host_family]
+    if len(compatible) == 1:
+        return compatible[0]
 
     return ""
 

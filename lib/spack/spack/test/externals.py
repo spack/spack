@@ -19,6 +19,7 @@ from spack.externals import (
     ExternalSpecsParser,
     complete_architecture,
     complete_variants_and_architecture,
+    extract_dicts_from_configuration,
 )
 
 pytestmark = pytest.mark.usefixtures("mock_packages")
@@ -483,6 +484,34 @@ def test_external_with_unavailable_default_value_is_usable(mutable_config: Confi
     assert s.external
     assert s.satisfies("build_system=mock_autotools")
     assert s.satisfies("flavor=old")
+
+
+@pytest.mark.regression("53505")
+@pytest.mark.parametrize("policy", ["one_of", "any_of"])
+def test_required_target_from_multi_family_requirement(policy, mock_packages):
+    """Externals should pick the host-compatible target from a one_of/any_of requirement
+    that lists targets from more than one CPU family.
+    """
+    family_targets = {"x86_64": "x86_64_v3", "aarch64": "armv8.2a"}
+    host_family = str(spack.archspec.HOST_TARGET_FAMILY)
+    if host_family not in family_targets:
+        pytest.skip("test uses x86_64 and aarch64 targets")
+
+    host_target = family_targets[host_family]
+    other_target = family_targets["aarch64" if host_family == "x86_64" else "x86_64"]
+    packages_yaml = {
+        "all": {"require": [{policy: [f"target={host_target}", f"target={other_target}"]}]},
+        "mpich": {"externals": [{"spec": "mpich@4.3.0", "prefix": "/usr"}]},
+    }
+
+    extracted = extract_dicts_from_configuration(packages_yaml)
+    assert len(extracted) == 1
+    assert extracted[0]["required_target"] == host_target
+
+    parser = ExternalSpecsParser(extracted, repo=mock_packages)
+    specs = parser.all_specs()
+    assert len(specs) == 1
+    assert str(specs[0].target) == host_target
 
 
 @pytest.mark.regression("52943")
