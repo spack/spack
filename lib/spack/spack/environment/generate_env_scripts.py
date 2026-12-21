@@ -149,7 +149,9 @@ def _script_needs_update(lockfile_mtime: float, script_path: str) -> bool:
 
 
 def _write_env_script(
-    env: "spack.environment.Environment", view: Optional[str] = None, activate: bool = True
+    env: "spack.environment.Environment",
+    view: Optional[str] = None,
+    activate: bool = True,
 ):
     """Helper method for write_env_(de)activate_script methods.
 
@@ -163,7 +165,9 @@ def _write_env_script(
     env.ensure_env_directory_exists(dot_env=True)
 
     # Get lockfile modification time
-    lockfile_mtime = os.stat(env.lock_path).st_mtime if os.path.isfile(env.lock_path) else 0.0
+    lockfile_mtime = (
+        os.stat(env.lock_path).st_mtime if os.path.isfile(env.lock_path) else 0.0
+    )
 
     if activate:
         script_type = "activate"
@@ -179,14 +183,20 @@ def _write_env_script(
             script_type == "activate" and not _script_matches_env(env, script_path)
         ):
             if activate:
-                _, cmds = get_activate_commands(env, view=view, shell=shell, use_cache=True)
+                _, cmds = get_activate_commands(
+                    env, view=view, shell=shell, use_cache=True
+                )
             else:
-                _, cmds = get_deactivate_commands(env, view=view, shell=shell, use_cache=True)
+                _, cmds = get_deactivate_commands(
+                    env, view=view, shell=shell, use_cache=True
+                )
 
             uenv.write_shell_script(script_path, cmds, shell)
 
 
-def path_to_env_script(env, shell: str, script_type: str, view: Optional[str] = None) -> str:
+def path_to_env_script(
+    env, shell: str, script_type: str, view: Optional[str] = None
+) -> str:
     """Returns path to the shell script for activating or deactivating an environment.
 
     Args:
@@ -203,7 +213,9 @@ def path_to_env_script(env, shell: str, script_type: str, view: Optional[str] = 
         extension = ""
 
     script_name = (
-        f"{view}_{script_type}{extension}" if view else f"noview_{script_type}{extension}"
+        f"{view}_{script_type}{extension}"
+        if view
+        else f"noview_{script_type}{extension}"
     )
 
     return os.path.join(env.path, ".spack-env", script_name)
@@ -235,7 +247,9 @@ def regenerate_env_scripts(env):
     write_env_deactivate_script(env, None)
 
 
-def write_env_activate_script(env: "spack.environment.Environment", view: Optional[str] = None):
+def write_env_activate_script(
+    env: "spack.environment.Environment", view: Optional[str] = None
+):
     """Generate and write activation scripts for an environment.
 
     Args:
@@ -277,7 +291,9 @@ def set_despacktivate_and_prompt_cmds(
         prompt: name of user's prompt
     """
     despactivate_cmd = spack.environment.shell.alias_despacktivate_cmds(shell)
-    prompt_cmds = spack.environment.shell.activate_prompt_cmds(env, shell, prompt, use_cache)
+    prompt_cmds = spack.environment.shell.activate_prompt_cmds(
+        env, shell, prompt, use_cache
+    )
 
     return despactivate_cmd + prompt_cmds
 
