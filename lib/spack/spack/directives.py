@@ -1856,16 +1856,14 @@ class DropPatch(DropConflicts):
 
 
 class DropRequire(DropConflicts):
+    """Drop an entire requirement group when any member satisfies the removal spec."""
+
     name = "requirements"
+    supports_version_subtraction = False
 
-    def directive_of(self, directive_entry):
-        return directive_entry[0][0]
-
-    def rebuild_entry(self, directive_entry, new_spec):
-        # A requirement entry is ((spec, ...), policy, msg); subtract from the first spec only,
-        # mirroring how directive_of reads it out.
-        specs, policy, msg = directive_entry
-        return ((new_spec, *specs[1:]), policy, msg)
+    def entry_matches_removal(self, directive_entry):
+        specs, _, _ = directive_entry
+        return any(spec.satisfies(self.removal_directive) for spec in specs)
 
 
 class DropProvides(DropConflicts):

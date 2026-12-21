@@ -1087,9 +1087,8 @@ def test_drop_conflicts_compiler_node_version_not_subtracted():
     assert [str(s) for s in surviving] == ["%gcc"]
 
 
-def test_drop_requires_subtracts_top_level_version():
-    """Version subtraction also applies to ``drop_requires``; the requirement's policy and
-    message are preserved."""
+def test_drop_requires_does_not_strengthen_requirement_by_version_subtraction():
+    """A more specific drop does not rewrite a general requirement into a stronger one."""
 
     class Parent(metaclass=DirectiveMeta):
         name = "require-subtract-parent"
@@ -1102,7 +1101,7 @@ def test_drop_requires_subtracts_top_level_version():
     entries = [entry for lst in Child.requirements.values() for entry in lst]  # type: ignore
     assert len(entries) == 1
     specs, policy, msg = entries[0]
-    assert str(specs[0]) == "mpi@:0"
+    assert str(specs[0]) == "mpi"
     assert policy == "one_of"
     assert msg.endswith("need mpi")
 
@@ -1126,6 +1125,60 @@ def test_drop_depends_on_subtraction_composes_with_when_trim():
         for when, inner in Child.dependencies.items()
     }
     assert rendered == {"@2,4": {"mpi": "mpi@:0"}}
+
+
+@pytest.mark.parametrize("policy", ["one_of", "any_of"])
+@pytest.mark.parametrize("removed", ["%gcc", "%clang", "%intel"])
+def test_drop_requires_removes_any_group_member(policy, removed):
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-requires-member-parent"
+        requires("%gcc", "%clang", "%intel", policy=policy, msg="supported compiler")
+
+    class Child(Parent):
+        name = "drop-requires-member-child"
+        drop_requires(removed)
+
+    assert Child.requirements == {}  # type: ignore
+
+
+def test_drop_requires_does_not_partially_match_member_version():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-requires-version-parent"
+        requires("%gcc", "mpi", "%clang", policy="any_of")
+
+    class Child(Parent):
+        name = "drop-requires-version-child"
+        drop_requires("mpi@2:")
+
+    assert Child.requirements == Parent.requirements  # type: ignore
+
+
+def test_drop_requires_nonmatching_group_is_unchanged():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-requires-noop-parent"
+        requires("%gcc", "%clang", policy="any_of")
+
+    class Child(Parent):
+        name = "drop-requires-noop-child"
+        drop_requires("%intel")
+
+    assert Child.requirements == Parent.requirements  # type: ignore
+
+
+def test_drop_requires_splits_group_by_when():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-requires-when-parent"
+        requires("%gcc", "%clang", policy="any_of", when="@1:", msg="compiler")
+
+    class Child(Parent):
+        name = "drop-requires-when-child"
+        drop_requires("%clang", when="@2:")
+
+    assert set(Child.requirements) == {Spec("@1")}  # type: ignore
+    specs, policy, msg = Child.requirements[Spec("@1")][0]  # type: ignore
+    assert [str(spec) for spec in specs] == ["%gcc", "%clang"]
+    assert policy == "any_of"
+    assert msg.endswith("compiler")
 
 
 def test_drop_conflicts_and_require_match_by_satisfaction():
