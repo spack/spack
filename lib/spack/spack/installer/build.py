@@ -878,15 +878,15 @@ def start_job(request: BuildRequest, jobserver: JobServerBase) -> ChildInfo:
             GlobalStateMarshaler(serialize_env=False),
         ),
     )
-    if sys.platform != "win32" and get_start_method() == "fork":
-        # Block signals so the child does not run our handlers before installing its own
+    # Block signals so the child does not run our handlers before installing its own
+    inherits_handlers = sys.platform != "win32" and get_start_method() == "fork"
+    if inherits_handlers:
         old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
-        try:
-            proc.start()
-        finally:
-            signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
-    else:
+    try:
         proc.start()
+    finally:
+        if inherits_handlers:
+            signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
 
     # The parent process does not need the write ends of the main pipes or the read end of control.
     channels.close_child_ends()
