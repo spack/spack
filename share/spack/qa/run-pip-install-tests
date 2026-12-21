@@ -29,6 +29,7 @@ echo "==> Testing the Spack installed in $root"
 [ -x "$root/bin/sbang" ] || fail "bin/sbang is not executable"
 [ -d "$root/etc/spack/defaults" ] || fail "etc/spack/defaults is missing"
 [ ! -e "$root/test" ] || fail "the unit tests are installed"
+[ -f "$root/py.typed" ] || fail "py.typed is missing"
 
 # Spack does not write into its prefix
 chmod -R a-w "$root"
