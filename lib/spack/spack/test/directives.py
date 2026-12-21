@@ -866,6 +866,7 @@ def test_drop_all_extends_when_false_is_noop():
         ("@=1.0-alpha0", "exact prerelease versions"),
         ("@=1.0-beta", "exact prerelease versions"),
         ("@=1.0-rc1", "exact prerelease versions"),
+        ("@=1.0-alpha,2:", "exact prerelease versions"),
     ],
 )
 def test_drop_directive_when_rejects_non_version_constraints(when, offender):

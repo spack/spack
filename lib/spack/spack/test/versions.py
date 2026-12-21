@@ -497,6 +497,27 @@ def test_complement():
     assert not ver("=1").satisfies(ver("=1").complement())
     check_complement([":2.4", "2.5.A-alpha:develop"], "=2.5")
 
+    exact = ver("=1.2.3")
+    complement = exact.complement()
+    assert VersionList() == exact.intersection(complement)
+    assert all(
+        candidate.satisfies(exact) or candidate.satisfies(complement)
+        for candidate in map(ver, ["=1.2.2", "=1.2.3", "=1.2.3.A-alpha", "=1.2.4"])
+    )
+    assert complement == ver(str(complement))
+
+    mixed = ver(["=1", "3:4"])
+    check_complement(":0,1.A-alpha:2,5:develop", mixed)
+
+    develop = ver("=develop")
+    develop_complement = develop.complement()
+    assert VersionList() == develop.intersection(develop_complement)
+    assert all(
+        candidate.satisfies(develop) or candidate.satisfies(develop_complement)
+        for candidate in map(ver, ["=main", "=develop", "=develop.A-alpha"])
+    )
+    assert develop_complement == ver(str(develop_complement))
+
 
 def test_union_with_containment():
     check_union(":1.6", "1.6.5", ":1.6")
