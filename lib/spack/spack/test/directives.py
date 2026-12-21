@@ -545,6 +545,32 @@ def test_drop_all_merges_dependency_entries_after_when_collision():
     assert dependency.depflag == (spack.deptypes.BUILD | spack.deptypes.LINK)
 
 
+def test_drop_all_merges_dependency_patches_after_when_collision():
+    first_patch = patch("https://example.com/first.patch", sha256="a" * 64)
+    second_patch = patch("https://example.com/second.patch", sha256="b" * 64)
+
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-all-dependency-patch-collision-parent"
+        fullname = name
+        depends_on("mpi", when="@1:3", patches=first_patch)
+        depends_on("mpi", when="@1:4", patches=second_patch)
+
+    first_dependency = Parent.dependencies[Spec("@1:3")]["mpi"]  # type: ignore
+    second_dependency = Parent.dependencies[Spec("@1:4")]["mpi"]  # type: ignore
+
+    class Child(Parent):
+        name = "drop-all-dependency-patch-collision-child"
+        fullname = name
+        drop_all_depends_on(when="@4")
+
+    dependency = Child.dependencies[Spec("@1:3")]["mpi"]  # type: ignore
+    assert dependency is not first_dependency
+    assert dependency is not second_dependency
+    assert dependency.patches is not None
+    assert list(dependency.patches) == [Spec()]
+    assert [patch.sha256 for patch in dependency.patches[Spec()]] == ["a" * 64, "b" * 64]
+
+
 def test_drop_all_merges_redistribute_entries_after_when_collision():
     class Parent(metaclass=DirectiveMeta):
         name = "drop-all-redistribute-collision-parent"
