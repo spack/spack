@@ -5,7 +5,8 @@ readme = "README.md"
 license = "Apache-2.0 OR MIT"
 license-files = ["COPYRIGHT", "LICENSE-APACHE", "LICENSE-MIT", "NOTICE"]
 requires-python = ">=3.6"
-dependencies = ["clingo"]
+# Spack bootstraps clingo, except on Windows where there are no binaries to bootstrap from
+dependencies = ["clingo; sys_platform == 'win32'"]
 dynamic = ["version"]
 
 [project.urls]
@@ -21,6 +22,7 @@ spack-python = "spack.main:python_main"
 path = "lib/spack/spack/__init__.py"
 
 [project.optional-dependencies]
+clingo = ["clingo"]
 dev = [
   "pip>=21.3",
   "pytest",
