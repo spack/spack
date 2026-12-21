@@ -849,12 +849,16 @@ def test_drop_all_extends_when_false_is_noop():
 @pytest.mark.parametrize(
     "when,offender",
     [
+        ("foo@1:", "package name"),
+        ("namespace.foo@1:", "package name"),
         ("+foo", "variants"),
         ("%gcc", "dependencies"),
         ("^mpi", "dependencies"),
         ("cflags=-O3", "compiler flags"),
         ("target=x86_64", "architecture"),
         ("@1:2 +foo", "variants"),
+        ("@git.main", "git versions"),
+        ("@git.main=1.0", "git versions"),
     ],
 )
 def test_drop_directive_when_rejects_non_version_constraints(when, offender):

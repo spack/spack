@@ -1519,6 +1519,8 @@ def _assert_when_is_version_only(when_spec: Optional[spack.spec.Spec]) -> None:
         return
 
     offending = []
+    if when_spec.name:
+        offending.append("package name")
     if when_spec.variants:
         offending.append("variants")
     if when_spec.compiler_flags:
@@ -1530,6 +1532,8 @@ def _assert_when_is_version_only(when_spec: Optional[spack.spec.Spec]) -> None:
     if when_spec.dependencies():
         # Compilers (``%gcc``) and dependency constraints (``^mpi``) both show up here.
         offending.append("dependencies")
+    if any(isinstance(version, spack.version.GitVersion) for version in when_spec.versions):
+        offending.append("git versions")
 
     if offending:
         raise DirectiveError(
