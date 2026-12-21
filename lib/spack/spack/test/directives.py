@@ -297,6 +297,31 @@ def test_drop_redistribute():
     assert Grandchild.disable_redistribute == {}  # type: ignore
 
 
+@pytest.mark.parametrize(
+    "drop_kwargs,drop_when,expected",
+    [
+        ({"binary": False}, "@1:", {"@1:3": (True, False)}),
+        ({}, "@1:", {}),
+        ({}, "@4:", {"@1:3": (True, True)}),
+        ({"binary": False}, "@2:", {"@1": (True, True), "@2:3": (True, False)}),
+    ],
+)
+def test_drop_redistribute_overlap_matrix(drop_kwargs, drop_when, expected):
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-redistribute-matrix-parent"
+        redistribute(source=False, binary=False, when="@1:3")
+
+    class Child(Parent):
+        name = "drop-redistribute-matrix-child"
+        drop_redistribute(when=drop_when, **drop_kwargs)
+
+    actual = {  # type: ignore
+        str(condition): (restriction.source, restriction.binary)
+        for condition, restriction in Child.disable_redistribute.items()
+    }
+    assert actual == expected
+
+
 def test_redistribute_override_when():
     """Allow a user to call `redistribute` twice to separately disable
     source and binary distribution for the same when spec.
