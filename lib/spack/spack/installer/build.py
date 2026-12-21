@@ -8,6 +8,7 @@ the :func:`install_job` entry point, the install steps it drives, and the loop-s
 :class:`ChildInfo` handle the parent uses to talk to the child. See :mod:`spack.installer`
 for the overall design."""
 
+import contextlib
 import glob
 import io
 import json
@@ -21,7 +22,7 @@ import tempfile
 import traceback
 from gzip import GzipFile
 from multiprocessing import Process, get_start_method
-from typing import TYPE_CHECKING, List, NamedTuple, Optional
+from typing import TYPE_CHECKING, Iterator, List, NamedTuple, Optional
 
 from spack.vendor.typing_extensions import Protocol
 
@@ -855,6 +856,19 @@ def _post_install(
     _write_timer_json(pkg, timer, cache)
 
 
+@contextlib.contextmanager
+def _block_stop_signals_at_fork() -> Iterator[None]:
+    """Block stop signals so a forked child does not run our handlers before its own"""
+    old_mask = None
+    if sys.platform != "win32" and get_start_method() == "fork":
+        old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+    try:
+        yield
+    finally:
+        if old_mask is not None:
+            signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
+
+
 def start_job(request: BuildRequest, jobserver: JobServerBase) -> ChildInfo:
     """Start a new job in a child process."""
     spec = request.spec
@@ -878,15 +892,8 @@ def start_job(request: BuildRequest, jobserver: JobServerBase) -> ChildInfo:
             GlobalStateMarshaler(serialize_env=False),
         ),
     )
-    # Block signals so the child does not run our handlers before installing its own
-    old_mask = None
-    if sys.platform != "win32" and get_start_method() == "fork":
-        old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
-    try:
+    with _block_stop_signals_at_fork():
         proc.start()
-    finally:
-        if old_mask is not None:
-            signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
 
     # The parent process does not need the write ends of the main pipes or the read end of control.
     channels.close_child_ends()
