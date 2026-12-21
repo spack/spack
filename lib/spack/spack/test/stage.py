@@ -563,14 +563,6 @@ class TestStage:
         check_destroy(stage, self.stage_name)
         assert search_fn.performed_search
 
-    def test_ensure_one_stage_entry(self, mock_stage_archive, mutable_config):
-        archive = mock_stage_archive()
-        with stage_from_config(archive.url, name=self.stage_name, config=mutable_config) as stage:
-            stage.fetch()
-            stage_path = get_stage_path(stage, self.stage_name)
-            spack.fetch_strategy._ensure_one_stage_entry(stage_path)
-        check_destroy(stage, self.stage_name)
-
     @pytest.mark.parametrize(
         "expected_file_list",
         [

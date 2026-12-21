@@ -47,8 +47,8 @@ def test_package_audits(packages, expected_errors, mock_packages):
     reports = spack.audit.run_group("packages", pkgs=packages)
 
     # Check that errors were reported only for the expected failure
-    actual_errors = [check for check, errors in reports if errors]
-    msg = "\n".join([str(e) for _, errors in reports for e in errors])
+    actual_errors = [check for check, errors, _ in reports if errors]
+    msg = "\n".join([str(e) for _, errors, _ in reports for e in errors])
     if expected_errors:
         assert expected_errors == actual_errors, msg
     else:
@@ -93,7 +93,7 @@ def test_config_audits(
 ):
     with mutable_config.override(config_section, data):
         reports = spack.audit.run_group("configs")
-        assert any((check == failing_check) and errors for check, errors in reports)
+        assert any((check == failing_check) and errors for check, errors, _ in reports)
 
 
 @pytest.mark.parametrize(

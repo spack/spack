@@ -341,6 +341,8 @@ class ScheduleResult(NamedTuple):
     newly_installed: List[Tuple[str, spack.spec.Spec, spack.util.lock.Lock]]
     #: Actions to mark already installed specs explicit in the DB.
     to_mark_explicit: List[MarkExplicitAction]
+    #: Actions to add externals to the DB; they own the prefix write lock.
+    externals: List[AddSpecAction]
 
 
 def schedule_builds(
@@ -363,8 +365,9 @@ def schedule_builds(
     likely killed mid-build, and the spec is retried next iteration. Under both the DB read lock
     and the prefix lock, checks whether another process has already installed the spec. If so,
     captures it as newly_installed (caller enqueues parents) and keeps a read lock on the prefix
-    to prevent concurrent uninstall. Otherwise, acquires a jobserver token if needed and adds the
-    (dag_hash, lock) pair to to_start (caller launches the build).
+    to prevent concurrent uninstall. An external is not built, so it is captured in externals
+    without taking up capacity or a jobserver token. Otherwise, acquires a jobserver token if
+    needed and adds the (dag_hash, lock) pair to to_start (caller launches the build).
 
     Args:
         pending: List of dag hashes pending installation; modified in-place.
@@ -380,12 +383,12 @@ def schedule_builds(
         explicit: Set of dag hashes to mark explicit in the DB if found already installed.
 
     Returns:
-        A :class:`ScheduleResult` with ``blocked``, ``to_start``, and ``newly_installed``
-        fields; see :class:`ScheduleResult` for field semantics.
+        A :class:`ScheduleResult`; see its fields for their semantics.
     """
     to_start: List[Tuple[str, spack.util.lock.Lock]] = []
     newly_installed: List[Tuple[str, spack.spec.Spec, spack.util.lock.Lock]] = []
     to_mark_explicit: List[MarkExplicitAction] = []
+    externals: List[AddSpecAction] = []
     blocked = True
     db = store.db
 
@@ -393,7 +396,7 @@ def schedule_builds(
     # stays consistent while we acquire per-spec prefix locks.
     with db.try_read_transaction() as acquired:
         if not acquired:
-            return ScheduleResult(blocked, to_start, newly_installed, to_mark_explicit)
+            return ScheduleResult(blocked, to_start, newly_installed, to_mark_explicit, externals)
 
         idx = 0
         while capacity and idx < len(pending):
@@ -441,6 +444,13 @@ def schedule_builds(
 
             # Write lock acquired: proceed with scheduling.
 
+            # An external only has to be added to the database
+            if spec.external:
+                del pending[idx]
+                externals.append(AddSpecAction(spec, dag_hash in explicit, lock))
+                build_graph.enqueue_parents(dag_hash, pending)
+                continue
+
             # Allow local installs of specs that are referenced but uninstalled in an upstream db.
             # In edge cases where an upstream has forcibly uninstalled just a link dep, we cannot
             # fix the situation by installing it locally, because dependents in the upstream
@@ -448,29 +458,28 @@ def schedule_builds(
             # remove installed specs from upstreams, so it's a relatively safe assumption that
             # missing upstream specs were never installed or garbage collected build deps, and are
             # not referenced by absolute path in installed dependents.
-            if upstream and record and not record.installed and not spec.external:
+            if upstream and record and not record.installed:
                 spec.set_prefix(store.layout.path_for_spec(spec))
 
             # Defensively assert prefix invariants
-            if not spec.external:
-                if (
-                    dag_hash in overwrite
-                    and record
-                    and record.installed
-                    and record.path != spec.prefix
-                ):
-                    # Cannot do an overwrite install to a different prefix.
-                    lock.release_write()
-                    raise spack.error.InstallError(
-                        f"Prefix mismatch in overwrite of {spec}: expected {record.path}, "
-                        f"got {spec.prefix}"
-                    )
-                elif dag_hash not in overwrite and spec.prefix in db._installed_prefixes:
-                    # Prevent install prefix collision with other specs.
-                    lock.release_write()
-                    raise spack.error.InstallError(
-                        f"Cannot install {spec}: prefix {spec.prefix} already exists"
-                    )
+            if (
+                dag_hash in overwrite
+                and record
+                and record.installed
+                and record.path != spec.prefix
+            ):
+                # Cannot do an overwrite install to a different prefix.
+                lock.release_write()
+                raise spack.error.InstallError(
+                    f"Prefix mismatch in overwrite of {spec}: expected {record.path}, "
+                    f"got {spec.prefix}"
+                )
+            elif dag_hash not in overwrite and spec.prefix in db._installed_prefixes:
+                # Prevent install prefix collision with other specs.
+                lock.release_write()
+                raise spack.error.InstallError(
+                    f"Cannot install {spec}: prefix {spec.prefix} already exists"
+                )
 
             # Acquire a jobserver token if needed. The first (implicit) job needs no token.
             if needs_jobserver_token and not jobserver.acquire(1):
@@ -482,7 +491,7 @@ def schedule_builds(
             capacity -= 1
             needs_jobserver_token = True  # all subsequent jobs need a token
 
-    return ScheduleResult(blocked, to_start, newly_installed, to_mark_explicit)
+    return ScheduleResult(blocked, to_start, newly_installed, to_mark_explicit, externals)
 
 
 def _dependency_hashes(specs: List[spack.spec.Spec]) -> Set[str]:

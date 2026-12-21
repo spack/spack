@@ -45,7 +45,7 @@ from spack.installer.base import (
     IpcChannel,
     JobServerBase,
 )
-from spack.installer.build import BuildRequest, ChildInfo, PrefixPivoter, keeps_prefix, start_build
+from spack.installer.build import BuildRequest, ChildInfo, PrefixPivoter, keeps_prefix, start_job
 from spack.installer.schedule import (
     AddSpecAction,
     BuildGraph,
@@ -84,8 +84,6 @@ class ReportData:
 
     def start_record(self, spec: spack.spec.Spec) -> None:
         """Begin an InstallRecord for a spec that is about to be built."""
-        if spec.external:
-            return
         record = spack.report.InstallRecord(spec)
         record.start()
         self.build_records[spec.dag_hash()] = record
@@ -95,7 +93,7 @@ class ReportData:
     ) -> None:
         """Mark the InstallRecord for a spec as succeeded or failed."""
         record = self.build_records.get(spec.dag_hash())
-        if record is None or spec.external:
+        if record is None:
             return
         if exitcode == ExitCode.SUCCESS:
             record.succeed(log_path)
@@ -272,7 +270,7 @@ class PackageInstaller:
         dependencies_policy: InstallPolicy = "auto",
         create_reports: bool = False,
         ui: Optional[InstallerUI] = None,
-        launcher: Callable[[BuildRequest, JobServerBase], ChildInfo] = start_build,
+        launcher: Callable[[BuildRequest, JobServerBase], ChildInfo] = start_job,
         store: Optional[spack.store.Store] = None,
         terminate_timeout: float = 30.0,
     ) -> None:
@@ -681,7 +679,7 @@ class PackageInstaller:
         if not self.keep_stage:
             failed_hashes = {s.dag_hash() for s in failures}
             for dag_hash, log_path in self.log_paths.items():
-                if log_path == os.devnull or dag_hash in failed_hashes:
+                if dag_hash in failed_hashes:
                     continue
                 try:
                     os.unlink(log_path)
@@ -881,6 +879,11 @@ class PackageInstaller:
             retained_read_locks.append(lock)
             self.ui.on_build_added(self._build_info(spec, explicit=dag_hash in self.explicit))
             self.ui.on_state_changed(dag_hash, "finished")
+        # Externals are not built.
+        for action in result.externals:
+            database_actions.append(action)
+            self.ui.on_build_added(self._build_info(action.spec, explicit=action.explicit))
+            self.ui.on_state_changed(action.spec.dag_hash(), "finished")
         # Specs we can start building ourselves.
         for dag_hash, lock in result.to_start:
             self._start(selector, jobserver, dag_hash, lock, failures)
@@ -919,29 +922,27 @@ class PackageInstaller:
         is_root = dag_hash in self.build_graph.roots
         # Both possible sub-processes (cache install, source build) append to the same log file.
         if dag_hash not in self.log_paths:
-            if spec.external:
-                self.log_paths[dag_hash] = os.devnull
-            else:
-                prefix = fs.polite_filename(
-                    f"spack-stage-{spec.name}-{spec.version}-{spec.dag_hash()}-"
-                )
-                log_fd, log_path = tempfile.mkstemp(
-                    prefix=prefix, suffix=".log", dir=spack.stage.stage_root(spack.config.CONFIG)
-                )
-                os.close(log_fd)
-                self.log_paths[dag_hash] = log_path
+            prefix = fs.polite_filename(
+                f"spack-stage-{spec.name}-{spec.version}-{spec.dag_hash()}-"
+            )
+            log_fd, log_path = tempfile.mkstemp(
+                prefix=prefix, suffix=".log", dir=spack.stage.stage_root(spack.config.CONFIG)
+            )
+            os.close(log_fd)
+            self.log_paths[dag_hash] = log_path
         log_path = self.log_paths[dag_hash]
 
+        # Ask before the launch: a build does not forward output from before an echo command
+        echo = self.ui.on_build_added(self._build_info(spec, explicit, log_path))
+
         # Move an existing prefix out of the way
-        pivoter: Optional[PrefixPivoter] = None
-        if not spec.external:
-            pivoter = PrefixPivoter(spec.prefix)
-            try:
-                pivoter.start()
-            except OSError as e:
-                msg = f"Cannot move {spec.prefix} out of the way: {e}"
-                self._fail_to_start(dag_hash, prefix_lock, jobserver, failures, msg)
-                return
+        pivoter = PrefixPivoter(spec.prefix)
+        try:
+            pivoter.start()
+        except OSError as e:
+            msg = f"Cannot move {spec.prefix} out of the way: {e}"
+            self._fail_to_start(dag_hash, prefix_lock, jobserver, failures, msg)
+            return
 
         request = BuildRequest(
             spec=spec,
@@ -959,14 +960,14 @@ class PackageInstaller:
             install_source=self.install_source,
             run_tests=run_tests,
             log_path=log_path,
+            echo=echo,
             stop_before=self.stop_before if is_root else None,
             stop_at=self.stop_at if is_root else None,
         )
         try:
             child_info = self.launcher(request, jobserver)
         except BaseException as e:
-            if pivoter is not None:
-                pivoter.finish(keep=False)
+            pivoter.finish(keep=False)
             if not isinstance(e, OSError):
                 raise
             msg = f"Cannot start the build of {spec.name}: {e}"
@@ -977,9 +978,6 @@ class PackageInstaller:
         child_info.pivoter = pivoter
         self.running_builds[dag_hash] = child_info
         child_info.register_with_selector(selector, dag_hash)
-        self.ui.on_build_added(
-            self._build_info(child_info.spec, explicit=explicit, log_path=child_info.log_path)
-        )
         self.report_data.start_record(spec)
 
     def _fail_to_start(
@@ -997,7 +995,6 @@ class PackageInstaller:
         prefix_lock.release_write()
         jobserver.release()
         self.ui.on_jobs_changed(jobserver.num_jobs, jobserver.target_jobs)
-        self.ui.on_build_added(self._build_info(spec, dag_hash in self.explicit, log_path))
         self.report_data.start_record(spec)
         self.report_data.finish_record(spec, ExitCode.BUILD_ERROR, log_path)
         failures.append(spec)

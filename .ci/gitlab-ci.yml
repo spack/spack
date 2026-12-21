@@ -6,39 +6,46 @@ stages:
 variables:
   SPACK_PACKAGES_CHECKOUT_VERSION: refs/snapshots/develop-latest
 
+.clone_spack: &clone_spack
+  - git init ${CI_PROJECT_DIR}/spack/spack/
+  - git -C ${CI_PROJECT_DIR}/spack/spack/ remote add origin ${CI_REPOSITORY_URL}
+  - git -C ${CI_PROJECT_DIR}/spack/spack/ fetch --depth 1 origin ${CI_COMMIT_SHA}
+  - git -C ${CI_PROJECT_DIR}/spack/spack/ checkout FETCH_HEAD
+
 .clone_packages: &clone_packages
-  - mkdir -p ${REPO_DESTINATION}
-  - cd ${REPO_DESTINATION}
   - git init
   - git remote add origin https://github.com/spack/spack-packages.git
   - git fetch --depth 1 origin ${SPACK_PACKAGES_CHECKOUT_VERSION}
   - git checkout FETCH_HEAD
-  - cd -
 
 dotenv:
   stage: .pre
-  image: ghcr.io/spack/e4s-ubuntu-18.04:v2021-10-18
+  image: "ghcr.io/spack/ubuntu-24.04@sha256:ecde6ae56251fa78b844d3be4c824716479042698f1dce74379b350cd05e159f"  # v2026-11-09
+  variables:
+    # Start from a clean slate
+    # This removes the ability to run pre/post get sources scripts
+    GIT_STRATEGY: "empty"
   tags: [ spack, service ]
   script:
-    - export REPO_DESTINATION=etc/spack-packages
+    - *clone_spack
     - *clone_packages
-    - repo_commit=$(git -C ${REPO_DESTINATION} rev-parse FETCH_HEAD)
-    - echo "SPACK_CHECKOUT_VERSION=${repo_commit}" >> ${CI_PROJECT_DIR}/.ci/env
-    - echo "SPACK_CHECKOUT_REPO=spack/spack-packages" >> ${CI_PROJECT_DIR}/.ci/env
-    - cat ${CI_PROJECT_DIR}/.ci/env
-    - python3 ${CI_PROJECT_DIR}/.ci/gitlab/forward_dotenv_variables.py
-        ${CI_PROJECT_DIR}/.ci/env
-        ${REPO_DESTINATION}/.ci/gitlab/.gitlab-ci.yml
+    - repo_commit=$(git rev-parse FETCH_HEAD)
+    - echo "SPACK_CHECKOUT_VERSION=${repo_commit}" >> ${CI_PROJECT_DIR}/spack/spack/.ci/env
+    - echo "SPACK_CHECKOUT_REPO=spack/spack-packages" >> ${CI_PROJECT_DIR}/spack/spack/.ci/env
+    - cat ${CI_PROJECT_DIR}/spack/spack/.ci/env
+    - python3 ${CI_PROJECT_DIR}/spack/spack/.ci/gitlab/forward_dotenv_variables.py
+        ${CI_PROJECT_DIR}/spack/spack/.ci/env
+        .ci/gitlab/.gitlab-ci.yml
 
   artifacts:
     paths:
-      - etc/spack-packages/.ci/gitlab/.gitlab-ci.yml
+      - .ci/gitlab/**
 
 spack-packages:
   stage: packages
   trigger:
     strategy: depend
     include:
-      - artifact: etc/spack-packages/.ci/gitlab/.gitlab-ci.yml
+      - artifact: .ci/gitlab/.gitlab-ci.yml
         job: dotenv
 

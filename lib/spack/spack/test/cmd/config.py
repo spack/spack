@@ -602,7 +602,7 @@ spack:  # comment
     # comment
     all: # comment
       # comment
-      compiler: [gcc] # comment
+      target: [x86_64] # comment
 """
     with open(filepath, "w", encoding="utf-8") as f:
         f.write(manifest)

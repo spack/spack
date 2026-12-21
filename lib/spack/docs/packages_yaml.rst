@@ -682,7 +682,7 @@ The ``target`` and ``providers`` preferences can only be set globally under the 
        providers:
          mpi: [mvapich2, mpich, openmpi]
 
-These preferences override Spack's default and effectively reorder priorities when looking for the best compiler, target or virtual package provider.
+These preferences override Spack's default and effectively reorder priorities when looking for the best target or virtual package provider.
 Each preference takes an ordered list of spec constraints, with earlier entries in the list being preferred over later entries.
 
 In the example above all packages prefer to target the ``x86_64_v3`` microarchitecture and to use ``mvapich2`` if they depend on ``mpi``.

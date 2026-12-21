@@ -309,17 +309,6 @@ def recurse_dependencies():
 
 
 @arg
-def recurse_dependents():
-    return Args(
-        "-R",
-        "--dependents",
-        action="store_true",
-        dest="dependents",
-        help="also uninstall any packages that depend on the ones given via command line",
-    )
-
-
-@arg
 def clean():
     return Args(
         "--clean",

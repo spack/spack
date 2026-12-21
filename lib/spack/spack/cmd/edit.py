@@ -150,6 +150,8 @@ def edit(parser, args):
 
     # If `--command`, `--test`, `--docs`, or `--module` is chosen, edit those instead
     if args.path and args.path != "BUILD_SYSTEM":
+        if not os.path.isdir(args.path):
+            tty.die(f"{args.path} is only available in a source checkout of Spack")
         paths = [locate_file(name, args.path) for name in names] if names else [args.path]
         spack.util.editor.editor(*paths)
         return

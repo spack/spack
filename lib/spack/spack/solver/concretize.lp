@@ -285,12 +285,59 @@ build_dependency_of_literal_node(LiteralNode, node(X, BuildDependency)) :-
 condition_set(node(min_dupe_id, Root), LiteralNode) :- literal_node(Root, LiteralNode).
 condition_set(LiteralNode, BuildNode) :- build_dependency_of_literal_node(LiteralNode, BuildNode).
 
-% Generate a comprehensible error for cases like 'foo ^bar' where 'bar' is a build dependency
-% of a transitive dependency of 'foo'
-error(1, "{0} is not a direct 'build' or 'test' dependency, or transitive 'link' or 'run' dependency of any root", Literal)
-  :- literal_node(RootPackage, node(X, Literal)),
-     not depends_on(node(min_dupe_id, RootPackage), node(X, Literal)),
-     not unification_set("root", node(X, Literal)).
+% A '^dependency' of an input spec must be a direct dependency of the root, of any type, or be reached
+% from the root through "link" and "run" edges only. Spec.satisfies uses the same rule.
+literal_dependency(Root, Dependency) :- literal_dependency(TriggerID, Root, Dependency), solve_literal(TriggerID).
+
+% Only nodes with the minimum ID are considered, since the others cannot be reached from a root
+link_run_edge(node(min_dupe_id, Parent), node(min_dupe_id, Child)) :-
+  attr("depends_on", node(min_dupe_id, Parent), node(min_dupe_id, Child), "link").
+link_run_edge(node(min_dupe_id, Parent), node(min_dupe_id, Child)) :-
+  attr("depends_on", node(min_dupe_id, Parent), node(min_dupe_id, Child), "run").
+
+% The provider is projected out, so the literal_closure rule does not ground once per provider
+link_run_virtual_edge(ParentNode, node(X, Virtual)) :-
+  literal_dependency(_, Virtual),
+  attr("virtual_on_edge", ParentNode, ProviderNode, Virtual),
+  link_run_edge(ParentNode, ProviderNode),
+  provider(ProviderNode, node(X, Virtual)).
+
+literal_closure(Root, node(min_dupe_id, Root)) :- literal_dependency(Root, _).
+literal_closure(Root, ChildNode) :- literal_closure(Root, ParentNode), link_run_edge(ParentNode, ChildNode).
+literal_closure(Root, VirtualNode) :- literal_closure(Root, ParentNode), link_run_virtual_edge(ParentNode, VirtualNode).
+
+literal_is_connected(Root, node(X, Dependency)) :-
+  literal_dependency(Root, Dependency),
+  literal_closure(Root, node(X, Dependency)).
+literal_is_connected(Root, node(X, Dependency)) :-
+  literal_dependency(Root, Dependency),
+  depends_on(node(min_dupe_id, Root), node(X, Dependency)).
+literal_is_connected(Root, node(X, Virtual)) :-
+  literal_dependency(Root, Virtual),
+  attr("virtual_on_edge", node(min_dupe_id, Root), ProviderNode, Virtual),
+  provider(ProviderNode, node(X, Virtual)).
+
+literal_is_disconnected(Root, node(X, Dependency)) :-
+  literal_dependency(Root, Dependency),
+  literal_node(Root, node(X, Dependency)),
+  not literal_is_connected(Root, node(X, Dependency)).
+
+% The weight is higher than the one of a version that is not satisfied. Otherwise, for a root that needs
+% 'bar@2:' by default, 'foo ^bar@1' would turn off the dependency on 'bar' to report this error.
+error(20000, "'{0}' is not a direct 'build' or 'test' dependency of '{1}', nor a transitive 'link' or 'run' dependency of it", Dependency, Root)
+  :- literal_is_disconnected(Root, node(X, Dependency)).
+
+% Disconnected nodes, and the providers of disconnected virtuals, are in the "disconnected" unification
+% set. They may be in no other set, and each node must be in at least one.
+disconnected_node(Node) :- literal_is_disconnected(_, Node).
+disconnected_node(ProviderNode) :- literal_is_disconnected(_, VirtualNode), provider(ProviderNode, VirtualNode).
+
+% This is needed trigger the error above, instead of the integrity constraint that makes the problem unsat
+unification_set("disconnected", Node) :- disconnected_node(Node).
+
+attr("virtual_on_incoming_edges", ProviderNode, Virtual)
+  :- disconnected_node(node(X, Virtual)),
+     provider(ProviderNode, node(X, Virtual)).
 
 :- build_dependency_of_literal_node(LiteralNode, BuildNode),
    not attr("depends_on", LiteralNode, BuildNode, "build").
@@ -302,21 +349,9 @@ explicitly_requested_root(node(min_dupe_id, Package)) :-
   imposed_constraint(EffectID, "root", Package).
 
 
-% Keep track of which nodes are associated with which root DAG
-associated_with_root(RootNode, RootNode) :- attr("root", RootNode).
-
-associated_with_root(RootNode, ChildNode) :-
-   depends_on(ParentNode, ChildNode),
-   associated_with_root(RootNode, ParentNode).
-
-% We cannot have a node in the root condition set, that is not associated with that root
-:- attr("root", RootNode),
-   condition_set(RootNode, node(X, Package)),
-   not virtual(Package),
-   not associated_with_root(RootNode, node(X, Package)).
-
 #defined concretize_everything/0.
 #defined literal/1.
+#defined literal_dependency/3.
 
 % Attributes for node packages which must have a single value
 attr_single_value("version").
@@ -992,10 +1027,9 @@ do_not_impose(EffectID, node(X, Package)) :-
   :- attr("dependency_holds", PackageNode, Dependency, Type),
      not virtual(Dependency).
 
-% all nodes in the graph must be reachable from some root
-% this ensures a user can't say `zlib ^libiconv` (neither of which have any
-% dependencies) and get a two-node unconnected graph
+% all nodes in the graph must be reachable from some root, or from a disconnected node
 needed(PackageNode) :- attr("root", PackageNode).
+needed(PackageNode) :- disconnected_node(PackageNode).
 needed(ChildNode) :- edge_needed(ParentNode, ChildNode).
 
 edge_needed(ParentNode, node(X, Child)) :- depends_on(ParentNode, node(X, Child)), runtime(Child).
@@ -1027,6 +1061,7 @@ virtual_edge_needed(ParentNode, ChildNode, node(X, Virtual)) :-
 edge_needed(ParentNode, ChildNode)      :- virtual_edge_needed(ParentNode, ChildNode, _).
 provider_needed(ChildNode, VirtualNode) :- virtual_edge_needed(_, ChildNode, VirtualNode).
 provider_needed(ChildNode, VirtualNode) :- attr("virtual_root", VirtualNode), provider(ChildNode, VirtualNode).
+provider_needed(ChildNode, VirtualNode) :- disconnected_node(VirtualNode), provider(ChildNode, VirtualNode).
 
 error(10, "'{0}' is not a valid dependency for any package in the DAG", Package)
   :- attr("node", node(ID, Package)),
@@ -1557,15 +1592,29 @@ attr("variant_selected", PackageNode, Variant, Value, VariantType, VariantID) :-
   variant_type(VariantID, VariantType).
 
 % a variant cannot be set if it is not a variant on the package
+variant_set_but_missing(PackageNode, Variant)
+  :- attr("variant_set", PackageNode, Variant),
+     not pkg_has_variant(PackageNode, Variant),
+     build(PackageNode).
+
+variant_has_condition(Package, Variant) :- pkg_fact(Package, variant_condition(Variant, _, _)).
+
+% e.g. "Cannot set variant 'java' for 'hdf5@1.8.19': Package hdf5 has variant 'java' when @1.10:"
+error(100, "Cannot set variant '{0}' for '{1}@{2}': {3}", Variant, Package, Version, Reason)
+  :- variant_set_but_missing(node(ID, Package), Variant),
+     attr("version", node(ID, Package), Version),
+     pkg_fact(Package, variant_condition(Variant, _, ConditionID)),
+     condition_reason(ConditionID, Reason).
+
 error(100, "Cannot set variant '{0}' for package '{1}' because the variant condition cannot be satisfied for the given spec", Variant, Package)
-  :- attr("variant_set", node(ID, Package), Variant),
-     not pkg_has_variant(node(ID, Package), Variant),
-     build(node(ID, Package)).
+  :- variant_set_but_missing(node(ID, Package), Variant),
+     not variant_has_condition(Package, Variant).
 
 % a variant cannot take on a value if it is not a variant of the package
 error(100, "Cannot set variant '{0}' for package '{1}' because the variant condition cannot be satisfied for the given spec", Variant, Package)
   :- attr("variant_value", node(ID, Package), Variant, _),
      not pkg_has_variant(node(ID, Package), Variant),
+     not attr("variant_set", node(ID, Package), Variant),
      build(node(ID, Package)).
 
 % at most one variant value for single-valued variants.
@@ -1592,9 +1641,6 @@ attr("variant_set", PackageNode, Variant) :- attr("variant_set", PackageNode, Va
 concrete_variant_value(PackageNode, Variant, Value, Origin) :- attr("concrete_variant_set", PackageNode, Variant, Value, Origin).
 
 attr("variant_set", PackageNode, Variant, Value) :- attr("concrete_variant_set", PackageNode, Variant, Value, _).
-
-% Concrete variant values must be in the answer set
-:- concrete_variant_value(PackageNode, Variant, Value, _), not attr("variant_value", PackageNode, Variant, Value).
 
 % Extra variant values are not allowed, if the variant is concrete
 variant_is_concrete(PackageNode, Variant, Origin) :- concrete_variant_value(PackageNode, Variant, _, Origin).
@@ -1629,8 +1675,19 @@ error(100, "{0} variant '{1}' cannot have values '{2}' and '{3}' as they come fr
      Set1 < Set2, % see[1]
      build(node(ID, Package)).
 
+% A value that is requested must be selected. If the node does not have the variant, the request is
+% reported by the "Cannot set variant" errors above.
 :- attr("variant_set", node(ID, Package), Variant, Value),
-   not attr("variant_value", node(ID, Package), Variant, Value).
+   not attr("variant_value", node(ID, Package), Variant, Value),
+   pkg_has_variant(node(ID, Package), Variant),
+   build(node(ID, Package)).
+
+% The weight is higher than the one of the `buildable:false` error, so that a request no external
+% satisfies is still reported by the latter.
+error(5000, "'{0}' is already concrete, and does not satisfy 'Spec({1}={2})'", Package, Variant, Value)
+  :- attr("variant_set", node(ID, Package), Variant, Value),
+     not attr("variant_value", node(ID, Package), Variant, Value),
+     concrete(node(ID, Package)).
 
 % In a case with `variant("foo", when="+bar")` and a user request for +foo or ~foo,
 % force +bar to be set too. This gives no penalty if `+bar` is not the default value, and

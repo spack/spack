@@ -37,6 +37,10 @@ Spack version |spack_version| supports package repositories with a Package API v
 Changelog
 ---------
 
+**v2.8** *(Spack v1.3.0)*
+
+* Added ``package_api_version`` to :mod:`spack.package`, so packages can check which Package API version they are running under.
+
 **v2.7** *(Spack v1.3.0)*
 
 * Added the ``fixes`` argument to the :func:`~spack.package.patch` directive, also accepted on patches passed to :func:`~spack.package.depends_on`.

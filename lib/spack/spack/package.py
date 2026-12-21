@@ -13,6 +13,7 @@ from spack.vendor.macholib.MachO import LC_ID_DYLIB, MachO
 
 import spack.builder
 import spack.util.tty as _tty
+from spack import package_api_version
 from spack.archspec import microarchitecture_flags, microarchitecture_flags_from_target
 from spack.build_environment import (
     MakeExecutable,
@@ -450,6 +451,7 @@ api: Dict[str, Tuple[str, ...]] = {
         "windows_sfn",
     ),
     "v2.6": ("deprecated",),
+    "v2.8": ("package_api_version",),
 }
 
 # Splatting does not work for static analysis tools.
@@ -619,7 +621,10 @@ __all__ = [
     "static_library_suffix",
     "substitute_version_in_url",
     "windows_sfn",
+    # v2.6
     "deprecated",
+    # v2.8
+    "package_api_version",
 ]
 
 # These are just here for editor support; they may be set when the build env is set up.

@@ -24,3 +24,4 @@ def cd(parser, args):
     spack.cmd.common.shell_init_instructions(
         "spack cd", "cd `spack location --install-dir %s`" % spec
     )
+    return 1

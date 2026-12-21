@@ -47,6 +47,7 @@ endif
 if (! $?SPACK_ROOT) then
     echo "==> Error: setup-env.csh couldn't figure out where spack lives."
     echo "    Set SPACK_ROOT to the root of your spack installation and try again."
+    unsetenv _sp_initializing
     exit 1
 endif
 
