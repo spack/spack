@@ -2075,8 +2075,9 @@ class DropResource(DropDirectiveBase):
 class DropExtends(DropDirectiveBase):
     """Drop an extension relationship without removing any dependencies.
 
-    ``extendees`` is keyed by name rather than by ``when``, so the entry is removed wholesale by
-    name. Use ``drop_depends_on()`` separately to remove dependencies created by ``extends()``.
+    ``extendees`` is keyed by name rather than by ``when``. The stored condition is trimmed against
+    the removal's ``when`` constraint. Use ``drop_depends_on()`` separately to remove dependencies
+    created by ``extends()``.
     """
 
     name = "extendees"
@@ -2097,8 +2098,26 @@ class DropExtends(DropDirectiveBase):
             return _noop
 
         def _remove(pkg):
-            name = spack.spec.Spec(self.spec).name
-            pkg.extendees.pop(name, None)
+            removal_spec = spack.spec.Spec(self.spec)
+            entry = pkg.extendees.get(removal_spec.name)
+            if entry is None:
+                return
+
+            extendee_spec, condition = entry
+            if not extendee_spec.satisfies(removal_spec):
+                return
+
+            if self.removal_when == EMPTY_SPEC:
+                pkg.extendees.pop(removal_spec.name)
+                return
+
+            versions = condition.versions.intersection(self.removal_when.versions.complement())
+            if versions == spack.version.VersionList():
+                pkg.extendees.pop(removal_spec.name)
+            elif versions != condition.versions:
+                condition = condition.copy()
+                condition.versions = versions
+                pkg.extendees[removal_spec.name] = (extendee_spec, condition)
 
         return _remove
 
@@ -2228,7 +2247,7 @@ def drop_extends(spec: SpecType, when: WhenType = None):
     This removes only the extension relationship. Since ``extends()`` also registers a
     dependency, use ``drop_depends_on()`` as well to fully undo an ``extends()`` directive. When
     dropping ``extends("python")``, the generated ``python-venv`` dependency must also be dropped
-    separately. Extendees are keyed by name, so the entry is removed wholesale by name.
+    separately. A version-only ``when=`` trims the condition under which the extension applies.
 
     This code will not throw an error if the user inputs an extends to delete
     that does not exist.

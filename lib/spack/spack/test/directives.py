@@ -1346,6 +1346,65 @@ def test_drop_extends_only_removes_extendee():
     assert child_deps == ["python", "python-venv"]
 
 
+def test_drop_extends_trims_partial_when_overlap():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-extends-partial-parent"
+        extends("perl", when="@1:3")
+
+    class Child(Parent):
+        name = "drop-extends-partial-child"
+        drop_extends("perl", when="@2")
+
+    assert Child.extendees == {  # type: ignore
+        "perl": (Spec("perl"), Spec("@1,3"))
+    }
+    assert "perl" in Child.dependencies[Spec("@1:3")]  # type: ignore
+
+
+def test_drop_extends_disjoint_when_is_noop():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-extends-disjoint-parent"
+        extends("perl", when="@1:2")
+
+    class Child(Parent):
+        name = "drop-extends-disjoint-child"
+        drop_extends("perl", when="@4:")
+
+    assert Child.extendees == Parent.extendees  # type: ignore
+    assert Child.dependencies == Parent.dependencies  # type: ignore
+
+
+def test_drop_extends_full_when_overlap_removes_extendee():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-extends-full-parent"
+        extends("perl", when="@1:2")
+
+    class Child(Parent):
+        name = "drop-extends-full-child"
+        drop_extends("perl", when="@1:")
+
+    assert Child.extendees == {}  # type: ignore
+    assert "perl" in Child.dependencies[Spec("@1:2")]  # type: ignore
+
+
+def test_drop_extends_matches_target_by_satisfaction():
+    class Parent(metaclass=DirectiveMeta):
+        name = "drop-extends-spec-parent"
+        extends("python@3.8:")
+
+    class GeneralChild(Parent):
+        name = "drop-extends-general-child"
+        drop_extends("python")
+
+    assert GeneralChild.extendees == {}  # type: ignore
+
+    class SpecificChild(Parent):
+        name = "drop-extends-specific-child"
+        drop_extends("python@3.9:")
+
+    assert SpecificChild.extendees == Parent.extendees  # type: ignore
+
+
 def test_drop_all_extends_when():
     class Parent(metaclass=DirectiveMeta):
         name = "drop-all-extends-when-parent"
