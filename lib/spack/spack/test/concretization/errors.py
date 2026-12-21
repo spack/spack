@@ -202,8 +202,21 @@ def assert_actionable_error(exc_info, *required_part: str) -> None:
         # via link/run from multivalue-variant.
         pytest.param(
             "multivalue-variant ^gmake",
-            ["gmake is not a direct 'build' or"],
+            ["'gmake' is not a direct 'build' or 'test' dependency of 'multivalue-variant'"],
             id="literal_not_in_dag",
+        ),
+        # Same as above, for a virtual.
+        pytest.param(
+            "dttop ^vdtbuild2",
+            ["'vdtbuild2' is not a direct 'build' or 'test' dependency of 'dttop'"],
+            id="virtual_literal_not_in_dag",
+        ),
+        # The latest version of the root needs dep-with-variants@999, and the other version doesn't
+        # depend on it. The error must name the version constraint.
+        pytest.param(
+            "non-existing-conditional-dep ^dep-with-variants@1.0",
+            ["Cannot satisfy 'dep-with-variants@999'"],
+            id="literal_in_dag_with_wrong_version",
         ),
         # mvapich2 file_systems uses auto_or_any_combination_of, but "auto" and "lustre"
         # come from disjoint sets and cannot be combined.
@@ -253,6 +266,37 @@ def test_input_spec_driven_errors(
     with pytest.raises(spack.error.SpackError) as exc_info:
         spack.concretize.concretize_one(input_spec)
     assert_actionable_error(exc_info, *expected_parts)
+
+
+@pytest.mark.parametrize(
+    "specs,expected",
+    [
+        # dtbuild2 is a build dependency of a build dependency of dttop
+        (
+            ["dttop ^dtbuild2", "dtbuild2"],
+            ["'dtbuild2' is not a direct 'build' or 'test' dependency of 'dttop'"],
+        ),
+        # libelf does not depend on mpi
+        (
+            ["libelf ^mpich", "mpileaks ^mpich"],
+            ["'mpich' is not a direct 'build' or 'test' dependency of 'libelf'"],
+        ),
+        (
+            ["libelf ^mpi", "mpileaks"],
+            ["'mpi' is not a direct 'build' or 'test' dependency of 'libelf'"],
+        ),
+    ],
+)
+def test_dependency_of_another_root_error(
+    specs: List[str], expected: List[str], mock_packages, mutable_config: Configuration
+) -> None:
+    """Tests that, when specs are concretized together, a ^dependency is searched among the
+    dependencies of the spec that requests it. The error must name both.
+    """
+    mutable_config.set("concretizer:unify", True)
+    with pytest.raises(spack.solver.asp.UnsatisfiableSpecError) as exc_info:
+        spack.concretize.concretize_spec_pairs([(spack.spec.Spec(x), None) for x in specs])
+    assert_actionable_error(exc_info, *expected)
 
 
 def test_target_not_compatible_with_host_error(mock_packages, mutable_config: Configuration):

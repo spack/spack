@@ -2783,6 +2783,9 @@ class SpackSolverSetup:
                     pkg_name = clause.args[1]
                     self.gen.fact(fn.mentioned_in_literal(trigger_id, root_name, pkg_name))
 
+            for dependency_name in self._literal_dependencies(spec):
+                self.gen.fact(fn.literal_dependency(trigger_id, root_name, dependency_name))
+
             requirements.append(
                 fn.attr(
                     "virtual_root" if self.context.repo.is_virtual(spec.name) else "root",
@@ -2803,6 +2806,18 @@ class SpackSolverSetup:
         # Trigger rules are needed to allow conditional specs
         self.trigger_rules()
         self.effect_rules()
+
+    def _literal_dependencies(self, spec: spack.spec.Spec) -> List[str]:
+        """Return the names requested with an unconditional ``^`` in an abstract input spec."""
+        if spec.concrete:
+            return []
+        return sorted(
+            {
+                edge.spec.name
+                for edge in spec.edges_to_dependencies()
+                if not edge.direct and edge.when == EMPTY_SPEC and edge.spec.name != spec.name
+            }
+        )
 
     def generate_conditional_dep_conditions(self, spec: spack.spec.Spec, condition_id: int):
         """Generate a subcondition in the trigger for any conditional dependencies.
