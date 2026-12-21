@@ -21,7 +21,7 @@ import tempfile
 import traceback
 from gzip import GzipFile
 from multiprocessing import Process, get_start_method
-from typing import TYPE_CHECKING, List, NamedTuple, Optional
+from typing import TYPE_CHECKING, List, NamedTuple, Optional, Set
 
 from spack.vendor.typing_extensions import Protocol
 
@@ -427,6 +427,7 @@ def _enter_job(
     log_path: str,
     echo: bool,
     global_state: GlobalStateMarshaler,
+    signal_mask: Optional[Set[signal.Signals]],
 ) -> Tee:
     """Set up the process of a job: global state, process group, signal handlers, and output that
     goes to the log file and the parent process. Returns the tee, which the job closes when done.
@@ -439,6 +440,7 @@ def _enter_job(
         log_path: Log file that the output is written to
         echo: Whether output is sent to the parent before it sends echo on
         global_state: Global state to restore
+        signal_mask: Signal mask to restore once the signal handlers are set, or None to keep it
     """
     global_state.restore()
 
@@ -513,9 +515,10 @@ def _enter_job(
         sys.stderr.fileno(), "w", buffering=1, encoding=_stderr_enc, closefd=False
     )
 
-    # Handle the signals that start_job blocked for a forked job
-    if sys.platform != "win32":
-        signal.pthread_sigmask(signal.SIG_UNBLOCK, STOP_SIGNALS)
+    # Restore the mask from before start_job blocked the stop signals. The tee thread was started
+    # with them blocked, so they are delivered to this thread, which runs the handlers.
+    if signal_mask is not None:
+        signal.pthread_sigmask(signal.SIG_SETMASK, signal_mask)
     return tee
 
 
@@ -527,6 +530,7 @@ def install_job(
     tee_control_w: Optional[IpcChannel],
     makeflags: Makeflags,
     global_state: GlobalStateMarshaler,
+    signal_mask: Optional[Set[signal.Signals]],
 ) -> None:
     """Entry point of the process of an install job. Installs the requested spec, sending state
     updates and build output back to the parent process.
@@ -540,7 +544,14 @@ def install_job(
     spec, log_path = request.spec, request.log_path
     state_stream = make_state_stream(state)
     tee = _enter_job(
-        state, parent, tee_control_r, tee_control_w, log_path, request.echo, global_state
+        state,
+        parent,
+        tee_control_r,
+        tee_control_w,
+        log_path,
+        request.echo,
+        global_state,
+        signal_mask,
     )
     makeflags.apply(os.environ)
     exit_code = ExitCode.SUCCESS
@@ -864,26 +875,27 @@ def start_job(request: BuildRequest, jobserver: JobServerBase) -> ChildInfo:
     gmake = next(iter(spec.dependencies("gmake")), None)
     makeflags = jobserver.makeflags(gmake)
 
-    # As a performance optimization, we do not serialize the environment which
-    # is slow to serialize and not needed in the build job
-    proc = Process(
-        target=install_job,
-        args=(
-            request,
-            channels.state_w,
-            channels.output_w,
-            channels.control_r,
-            channels.tee_control_w,
-            makeflags,
-            GlobalStateMarshaler(serialize_env=False),
-        ),
-    )
-    # Block stop signals so a forked child does not run our handlers. The child must
-    # override the handlers and then unblock the signals.
+    # Block stop signals so a forked child does not run our handlers. The child overrides the
+    # handlers and then restores the old mask.
     old_mask = None
     if sys.platform != "win32" and get_start_method() == "fork":
         old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
     try:
+        # As a performance optimization, we do not serialize the environment which
+        # is slow to serialize and not needed in the build job
+        proc = Process(
+            target=install_job,
+            args=(
+                request,
+                channels.state_w,
+                channels.output_w,
+                channels.control_r,
+                channels.tee_control_w,
+                makeflags,
+                GlobalStateMarshaler(serialize_env=False),
+                old_mask,
+            ),
+        )
         proc.start()
     finally:
         if old_mask is not None:
