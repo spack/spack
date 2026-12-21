@@ -60,15 +60,22 @@ def test_symlink_dir(tmp_path: pathlib.Path, link_mode: str):
         check_link(link_mode, real_dir, link_dir)
 
 
-@pytest.mark.only_windows("Test is for Windows specific behavior")
-def test_symlink_source_not_exists(tmp_path: pathlib.Path):
-    """Test the symlink method for the case where a source path does not exist"""
-    with fs.working_dir(str(tmp_path)):
-        test_dir = str(tmp_path)
-        real_dir = os.path.join(test_dir, "real_dir")
-        link_dir = os.path.join(test_dir, "link_dir")
+def test_symlink_source_not_exists(tmp_path: pathlib.Path, link_mode: str):
+    """A symbolic link to a path that does not exist is created, as by os.symlink. The fallback
+    to hard links and junctions cannot do that, and raises instead."""
+    real_dir = tmp_path / "real_dir"
+    link_dir = tmp_path / "link_dir"
+    if link_mode == "fallback":
         with pytest.raises(fs.SymlinkError):
-            fs._windows_symlink(real_dir, link_dir)
+            fs.symlink(str(real_dir), str(link_dir))
+        assert not os.path.lexists(link_dir)
+        return
+
+    fs.symlink(str(real_dir), str(link_dir), target_is_directory=True)
+    assert fs.islink(str(link_dir)) and not link_dir.exists()
+    # once the target exists the link works, which needs a directory link on Windows
+    (real_dir / "sub").mkdir(parents=True)
+    assert os.listdir(link_dir) == ["sub"]
 
 
 def test_symlink_src_relative_to_link(tmp_path: pathlib.Path, link_mode: str):
@@ -95,10 +102,11 @@ def test_symlink_src_relative_to_link(tmp_path: pathlib.Path, link_mode: str):
 
 
 @pytest.mark.only_windows("Test is for Windows specific behavior")
-def test_symlink_src_not_relative_to_link(tmp_path: pathlib.Path):
-    """Test the symlink functionality where the source value does not exist relative to
-    the link and not relative to the cwd. NOTE that this symlink api call is EXPECTED to raise
-    a fs.SymlinkError exception that we catch."""
+def test_symlink_src_not_relative_to_link(tmp_path: pathlib.Path, monkeypatch):
+    """Test the fallback to hard links and junctions where the source value does not exist
+    relative to the link and not relative to the cwd. NOTE that this symlink api call is EXPECTED
+    to raise a fs.SymlinkError exception that we catch."""
+    monkeypatch.setattr(fs, "_windows_can_symlink", lambda: False)
     with fs.working_dir(str(tmp_path)):
         test_dir = str(tmp_path)
         subdir_1 = os.path.join(test_dir, "a")
@@ -261,7 +269,8 @@ def test_symlink_relative_source_is_relative_to_link(tmp_path: pathlib.Path, lin
         `-- a
             |-- b/
             |-- in_link_dir
-            |-- link      -> only_in_cwd      error: a/only_in_cwd does not exist
+            |-- link      -> only_in_cwd      a/only_in_cwd does not exist: dangling, or an
+            |                                 error for the fallback
             |-- cwd_link  -> ../only_in_cwd
             |-- file_link -> in_link_dir
             `-- dir_link  -> b
@@ -272,11 +281,16 @@ def test_symlink_relative_source_is_relative_to_link(tmp_path: pathlib.Path, lin
         fs.touch(os.path.join("a", "in_link_dir"))
 
         # only_in_cwd exists relative to our current working directory, but does not exist
-        # relative to the symlink's directory, so creating a symlink pointing to this relative
-        # path should fail
-        with pytest.raises(fs.SymlinkError):
-            fs.symlink("only_in_cwd", os.path.join("a", "link"))
-        assert not os.path.lexists(os.path.join("a", "link"))
+        # relative to the symlink's directory, so a link pointing to this relative path does not
+        # resolve to it
+        link = os.path.join("a", "link")
+        if link_mode == "fallback":
+            with pytest.raises(fs.SymlinkError):
+                fs.symlink("only_in_cwd", link)
+            assert not os.path.lexists(link)
+        else:
+            fs.symlink("only_in_cwd", link)
+            assert fs.readlink(link) == "only_in_cwd" and not os.path.exists(link)
 
         # The same file, relative to the symlink's directory
         fs.symlink(os.path.join("..", "only_in_cwd"), os.path.join("a", "cwd_link"))

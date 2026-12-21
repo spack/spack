@@ -3016,7 +3016,11 @@ def _windows_symlink(
     privileges.
 
     Junction: A link to a directory on the same or different volume (drive letter) but not to a
-    remote directory. Don't need System Administrator privileges."""
+    remote directory. Don't need System Administrator privileges.
+
+    As with ``os.symlink``, the source of a symbolic link need not exist. Its type is then taken
+    from ``target_is_directory``. Hard links and junctions are made from an existing source, so
+    the fallback raises ``SymlinkError`` if there is none."""
     # Junctions and hard links do not accept unnormalized paths (e.g. doubled separators)
     source_path = os.path.normpath(src)
     link_path = os.path.normpath(dst)
@@ -3029,17 +3033,22 @@ def _windows_symlink(
     # not to the current working directory. A symlink resolves it each time it is followed, but
     # hard links and junctions are created once, from the absolute path.
     abs_source_path = os.path.abspath(os.path.join(os.path.dirname(link_path), source_path))
+
+    if _windows_can_symlink():
+        os.symlink(
+            source_path,
+            link_path,
+            target_is_directory=target_is_directory or os.path.isdir(abs_source_path),
+        )
+        return
+
     if not os.path.exists(abs_source_path):
         raise SymlinkError(
             f"Source path ({source_path}) does not exist relative to the link path "
             f"({link_path}). Resulting link would be broken so not making link."
         )
 
-    # Create the symlink
-    if not _windows_can_symlink():
-        _windows_create_symlink_fallback(abs_source_path, link_path)
-    else:
-        os.symlink(source_path, link_path, target_is_directory=os.path.isdir(abs_source_path))
+    _windows_create_symlink_fallback(abs_source_path, link_path)
 
 
 def _windows_islink(path: str) -> bool:

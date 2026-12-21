@@ -423,6 +423,10 @@ def _process_yaml_files_in_directory(
 def _copy_symlink(old_path: str, staging_path: str) -> None:
     """Re-create the symlink at ``old_path`` as ``staging_path`` with the same target."""
     try:
+        # Without symlinks, Windows falls back to junctions and hard links, which do not survive
+        # the move out of staging and do not follow their target, respectively
+        if not filesystem.can_symlink():
+            raise filesystem.SymlinkError("the current user cannot create symlinks")
         os.makedirs(os.path.dirname(staging_path), exist_ok=True)
         # On Windows a link's type must be given: the target may not exist in staging yet
         filesystem.symlink(
