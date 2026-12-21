@@ -2769,13 +2769,16 @@ The last dependency is generated when extending Python.
 Likewise, ``drop_all_extends()`` leaves dependency metadata intact.
 
 Redistribution restrictions can be removed independently.
-With no ``source`` or ``binary`` argument, ``drop_redistribute()`` removes both restrictions; pass ``source=False`` or ``binary=False`` to remove only that restriction:
+Pass ``source=True`` or ``binary=True`` to select the restriction to remove; at least one must be selected.
+To remove both restrictions, pass both arguments:
 
 .. code-block:: python
 
-   drop_redistribute(source=False, when="@2:")
+   drop_redistribute(source=True, when="@2:")
+   drop_redistribute(source=True, binary=True, when="@4:")
 
-This permits source redistribution for versions ``2`` and newer without changing the binary redistribution policy.
+The first directive permits source redistribution for versions ``2`` and newer without changing the binary redistribution policy.
+The second permits both source and binary redistribution for versions ``4`` and newer.
 
 .. index::
    single: directive; maintainers

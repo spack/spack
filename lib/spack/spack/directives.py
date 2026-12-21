@@ -2024,12 +2024,10 @@ class DropRedistribute(DropDirectiveBase):
 
     def __init__(self, source, binary, when):
         DropDirectiveBase.__init__(self, when)
-        if source is True or binary is True:
-            raise DirectiveError("drop_redistribute only accepts False or None")
-        self.drop_source = source is not None
-        self.drop_binary = binary is not None
-        if source is None and binary is None:
-            self.drop_source = self.drop_binary = True
+        self.drop_source = source
+        self.drop_binary = binary
+        if not source and not binary:
+            raise DirectiveError("drop_redistribute must select source, binary, or both")
 
     def make_directive(self, pkg):
         return (self.drop_source, self.drop_binary)
@@ -2327,13 +2325,11 @@ def drop_license(license_identifier: str, when: WhenType = None):
 
 
 @directive("disable_redistribute")
-def drop_redistribute(
-    source: Optional[bool] = None, binary: Optional[bool] = None, when: WhenType = None
-):
+def drop_redistribute(source: bool = False, binary: bool = False, when: WhenType = None):
     """Remove source and/or binary redistribution restrictions from a package.
 
-    Passing ``source=False`` or ``binary=False`` removes that restriction. If neither is
-    specified, both restrictions are removed.
+    Passing ``source=True`` or ``binary=True`` selects that restriction for removal. At least one
+    must be selected.
     """
     return DropRedistribute(source, binary, when).remove()
 

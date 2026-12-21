@@ -283,7 +283,7 @@ def test_drop_redistribute():
 
     class Child(Parent):
         name = "drop-redistribute-child"
-        drop_redistribute(source=False, when="@2:")
+        drop_redistribute(source=True, when="@2:")
 
     restrictions = Child.disable_redistribute  # type: ignore
     assert set(restrictions) == {Spec("@1"), Spec("@2:")}
@@ -300,10 +300,10 @@ def test_drop_redistribute():
 @pytest.mark.parametrize(
     "drop_kwargs,drop_when,expected",
     [
-        ({"binary": False}, "@1:", {"@1:3": (True, False)}),
-        ({}, "@1:", {}),
-        ({}, "@4:", {"@1:3": (True, True)}),
-        ({"binary": False}, "@2:", {"@1": (True, True), "@2:3": (True, False)}),
+        ({"binary": True}, "@1:", {"@1:3": (True, False)}),
+        ({"source": True, "binary": True}, "@1:", {}),
+        ({"source": True, "binary": True}, "@4:", {"@1:3": (True, True)}),
+        ({"binary": True}, "@2:", {"@1": (True, True), "@2:3": (True, False)}),
     ],
 )
 def test_drop_redistribute_overlap_matrix(drop_kwargs, drop_when, expected):
@@ -320,6 +320,12 @@ def test_drop_redistribute_overlap_matrix(drop_kwargs, drop_when, expected):
         for condition, restriction in Child.disable_redistribute.items()
     }
     assert actual == expected
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"source": False}, {"binary": False}])
+def test_drop_redistribute_requires_selection(kwargs):
+    with pytest.raises(DirectiveError, match="must select"):
+        drop_redistribute(**kwargs)
 
 
 def test_redistribute_override_when():
@@ -845,7 +851,7 @@ def test_drop_redistribute_when_false_is_noop():
 
     class Child(Parent):
         name = "drop-redistribute-false-child"
-        drop_redistribute(source=False, when=False)
+        drop_redistribute(source=True, when=False)
 
     restrictions = Child.disable_redistribute  # type: ignore
     assert len(restrictions) == 1
