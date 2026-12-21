@@ -913,11 +913,6 @@ def test_drop_all_extends_when_false_is_noop():
         ("@1:2 +foo", "variants"),
         ("@git.main", "git versions"),
         ("@git.main=1.0", "git versions"),
-        ("@=1.0-alpha", "exact prerelease versions"),
-        ("@=1.0-alpha0", "exact prerelease versions"),
-        ("@=1.0-beta", "exact prerelease versions"),
-        ("@=1.0-rc1", "exact prerelease versions"),
-        ("@=1.0-alpha,2:", "exact prerelease versions"),
     ],
 )
 def test_drop_directive_when_rejects_non_version_constraints(when, offender):
@@ -927,6 +922,42 @@ def test_drop_directive_when_rejects_non_version_constraints(when, offender):
     fail loudly at package-definition time."""
     with pytest.raises(DirectiveError, match="may only constrain versions"):
         drop_conflicts("mpi", when=when)
+
+
+@pytest.mark.parametrize(
+    "when",
+    ["@=1.0-alpha", "@=1.0-alpha0", "@=1.0-beta", "@=1.0-rc1", "@=1.0-alpha,2:"],
+)
+def test_drop_when_rejects_exact_prerelease_with_suggestion(when):
+    expected = when.removeprefix("@=").split(",", 1)[0]
+    with pytest.raises(
+        DirectiveError, match=rf'use the equivalent supported constraint "@{expected}"'
+    ):
+        drop_conflicts("mpi", when=when)
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        lambda: drop_can_splice("replacement@=1.0-alpha"),
+        lambda: drop_conflicts("mpi@=1.0-alpha"),
+        lambda: drop_depends_on("mpi@=1.0-alpha"),
+        lambda: drop_deprecated("@=1.0-alpha"),
+        lambda: drop_provides("mpi@=1.0-alpha"),
+        lambda: drop_requires("mpi@=1.0-alpha"),
+    ],
+)
+def test_drop_target_rejects_exact_prerelease_with_suggestion(factory):
+    class Pkg:
+        conflicts = {}
+        dependencies = {}
+        deprecations = {}
+        provided = {}
+        requirements = {}
+        splice_specs = {}
+
+    with pytest.raises(DirectiveError, match=r'use the equivalent supported constraint "@1.0-alpha"'):
+        factory()(Pkg)
 
 
 @pytest.mark.parametrize("when", ["@1.0:2.0", "@1.0:2.0,3.0", "@=1.0", None, True])

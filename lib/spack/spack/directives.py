@@ -1498,6 +1498,22 @@ def drop_all_resources(when: WhenType = None):
     return remove_all_directive("resources", when=when)
 
 
+def _assert_no_exact_prereleases(spec: spack.spec.Spec, argument: str) -> None:
+    exact = next(
+        (
+            version
+            for version in spec.versions
+            if isinstance(version, StandardVersion) and version.is_prerelease()
+        ),
+        None,
+    )
+    if exact is not None:
+        raise DirectiveError(
+            f'{argument} cannot contain the exact prerelease "@={exact}"; use the equivalent '
+            f'supported constraint "@{exact}" instead'
+        )
+
+
 def _assert_when_is_version_only(when_spec: Optional[spack.spec.Spec]) -> None:
     """Reject a ``drop_*`` ``when=`` clause that constrains anything other than versions.
 
@@ -1534,12 +1550,6 @@ def _assert_when_is_version_only(when_spec: Optional[spack.spec.Spec]) -> None:
         offending.append("dependencies")
     if any(isinstance(version, spack.version.GitVersion) for version in when_spec.versions):
         offending.append("git versions")
-    if any(
-        isinstance(version, StandardVersion) and version.is_prerelease()
-        for version in when_spec.versions
-    ):
-        offending.append("exact prerelease versions")
-
     if offending:
         raise DirectiveError(
             f'the "when=" clause of a drop directive may only constrain versions, but '
@@ -1547,6 +1557,8 @@ def _assert_when_is_version_only(when_spec: Optional[spack.spec.Spec]) -> None:
             "Complementing a non-version constraint is not representable as a Spec, so it "
             "is not supported (see PR #48947)."
         )
+
+    _assert_no_exact_prereleases(when_spec, 'the "when=" clause of a drop directive')
 
 
 class DropDirectiveBase(ABC):
@@ -1706,7 +1718,9 @@ class DropCanSplice(DropDirectiveBase):
         self.target = target
 
     def make_directive(self, pkg):
-        return get_spec(self.target)
+        spec = get_spec(self.target)
+        _assert_no_exact_prereleases(spec, "a drop directive target")
+        return spec
 
     def entry_matches_removal(self, directive_entry):
         return self.directive_of(directive_entry).satisfies(self.removal_directive)
@@ -1739,7 +1753,9 @@ class DropConflicts(DropDirectiveBase):
         self.spec = spec
 
     def make_directive(self, pkg):
-        return spack.spec.Spec(self.spec)
+        spec = spack.spec.Spec(self.spec)
+        _assert_no_exact_prereleases(spec, "a drop directive target")
+        return spec
 
     def entry_matches_removal(self, directive_entry):
         """An existing entry is dropped when its spec *satisfies* the removal spec, i.e. when
@@ -1775,7 +1791,9 @@ class DropDeprecated(DropConflicts):
         self.spec = spec
 
     def make_directive(self, pkg):
-        return get_spec(self.spec) if self.spec is not None else EMPTY_SPEC
+        spec = get_spec(self.spec) if self.spec is not None else EMPTY_SPEC
+        _assert_no_exact_prereleases(spec, "a drop directive target")
+        return spec
 
     def remove(self):
         def _remove(pkg):
