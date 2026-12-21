@@ -440,25 +440,6 @@ def parse_name(path, ver=None):
     return name.replace(".", "-").lower()
 
 
-def parse_name_and_version(path: str) -> Tuple[str, spack.version.StandardVersion]:
-    """Try to determine the name of a package and extract its version
-    from its filename or URL.
-
-    Args:
-        path: The filename or URL for the package
-
-    Returns:
-        tuple: a tuple containing the package (name, version)
-
-    Raises:
-        UndetectableVersionError: If the URL does not match any regexes
-        UndetectableNameError: If the URL does not match any regexes
-    """
-    ver = parse_version(path)
-    name = parse_name(path, ver)
-    return (name, ver)
-
-
 def find_all(substring, string):
     """Returns a list containing the indices of
     every occurrence of substring in string."""

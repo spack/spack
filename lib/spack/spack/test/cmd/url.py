@@ -25,7 +25,7 @@ def test_name_parsed_correctly():
     assert name_parsed_correctly(MyPackage("r-devtools", []), "devtools")
     assert name_parsed_correctly(MyPackage("py-numpy", []), "numpy")
     assert name_parsed_correctly(MyPackage("octave-splines", []), "splines")
-    assert name_parsed_correctly(MyPackage("th-data", []), "TH.data")
+    assert name_parsed_correctly(MyPackage("th-data", []), "TH-data")
     assert name_parsed_correctly(MyPackage("imagemagick", []), "ImageMagick")
 
     # Expected False

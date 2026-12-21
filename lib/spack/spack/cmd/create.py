@@ -1116,7 +1116,12 @@ def create(parser, args):
     build_system = get_build_system(args.template, url, guesser)
 
     # Create the package template object
-    constr_args = {"namespace": namespace, "name": name, "versions": versions, "languages": guesser.languages}
+    constr_args = {
+        "namespace": namespace,
+        "name": name,
+        "versions": versions,
+        "languages": guesser.languages,
+    }
     package_class = templates[build_system]
     if package_class != BundlePackageTemplate:
         constr_args["url"] = url

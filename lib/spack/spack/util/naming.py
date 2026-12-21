@@ -65,7 +65,7 @@ _VALID_PKG_NAME_RE = r"[a-z0-9]+(-[a-z0-9]+)*"
 
 _VALID_NAMESPACE_RE = r"[a-z]+(_[a-z0-9]+)*"
 
-_VALID_FULL_PKG_NAME_RE = re.compile(fr"^({_VALID_NAMESPACE_RE}\.)?{_VALID_PKG_NAME_RE}$")
+_VALID_FULL_PKG_NAME_RE = re.compile(rf"^({_VALID_NAMESPACE_RE}\.)?{_VALID_PKG_NAME_RE}$")
 
 
 def is_valid_name(name: str) -> bool:
