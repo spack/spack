@@ -635,9 +635,12 @@ def test_drop_conflicts_range(mock_packages):
 
 def test_drop_depends_on(mock_packages):
     cls = spack.repo.PATH.get_pkg_class("drop-depends-on")
-    assert cls.dependencies == {
-        spack.spec.Spec("@1.0"): {"mpi": spack.dependency.Dependency(spack.spec.Spec("mpi"))}
-    }
+    assert set(cls.dependencies) == {spack.spec.Spec("@1.0")}
+    assert set(cls.dependencies[spack.spec.Spec("@1.0")]) == {"mpi"}
+    dependency = cls.dependencies[spack.spec.Spec("@1.0")]["mpi"]
+    assert dependency.spec == spack.spec.Spec("mpi")
+    assert dependency.depflag == spack.deptypes.canonicalize(spack.deptypes.DEFAULT_TYPES)
+    assert dependency.patches is None
 
 
 def test_drop_requires(mock_packages):
