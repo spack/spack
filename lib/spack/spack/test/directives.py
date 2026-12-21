@@ -1279,6 +1279,25 @@ def test_drop_all_provides_trims_group_condition():
     }
 
 
+def test_drop_provides_group_ignores_independent_declaration():
+    class Parent(metaclass=DirectiveMeta):
+        name = "provides-independent-parent"
+        provides("blas", "lapack", when="@1:")
+        provides("blas", when="@3:")
+
+    class Child(Parent):
+        name = "provides-independent-child"
+        drop_provides("blas", when="@2:")
+
+    assert Child.provided == {  # type: ignore
+        Spec("@1"): {Spec("blas")},
+        Spec("@1:"): {Spec("lapack")},
+    }
+    assert Child.provided_together == {  # type: ignore
+        Spec("@1"): [{"blas", "lapack"}]
+    }
+
+
 def test_drop_provides_keeps_larger_group():
     """A ``provides(...)`` group with three members loses only the dropped virtual and survives
     (still >= 2 members)."""
