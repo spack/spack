@@ -858,7 +858,9 @@ def _post_install(
 
 @contextlib.contextmanager
 def _block_stop_signals_at_fork() -> Iterator[None]:
-    """Block stop signals so a forked child does not run our handlers before its own"""
+    """Block stop signals so a forked child does not run our handlers.
+
+    The child must override the handlers and then unblock the signals."""
     old_mask = None
     if sys.platform != "win32" and get_start_method() == "fork":
         old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
