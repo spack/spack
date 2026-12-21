@@ -1534,6 +1534,11 @@ def _assert_when_is_version_only(when_spec: Optional[spack.spec.Spec]) -> None:
         offending.append("dependencies")
     if any(isinstance(version, spack.version.GitVersion) for version in when_spec.versions):
         offending.append("git versions")
+    if any(
+        isinstance(version, StandardVersion) and version.is_prerelease()
+        for version in when_spec.versions
+    ):
+        offending.append("exact prerelease versions")
 
     if offending:
         raise DirectiveError(
