@@ -18,6 +18,7 @@ if (!(Test-Path "$root\__init__.py")) { throw "FAIL: the prefix is not the spack
 if (Test-Path "$root\bin\spack") { throw "FAIL: this is a source checkout" }
 if (!(Test-Path "$root\etc\spack\defaults")) { throw "FAIL: etc/spack/defaults is missing" }
 if (Test-Path "$root\test") { throw "FAIL: the unit tests are installed" }
+if (!(Test-Path "$root\py.typed")) { throw "FAIL: py.typed is missing" }
 
 Write-Output "==> Testing spack commands"
 spack config get config | Out-Null
