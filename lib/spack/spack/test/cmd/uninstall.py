@@ -296,6 +296,24 @@ class TestUninstallFromEnv:
         TestUninstallFromEnv.env("rm", "e1", "-y")
         TestUninstallFromEnv.env("rm", "e2", "-y")
 
+    @pytest.mark.parametrize("link", ["loop", "outside"])
+    def test_dependent_environments_excludes_current_env_through_symlink(
+        self, environment_setup, mutable_mock_env_path, tmp_path, link
+    ):
+        """The current environment is not "another" environment if it was activated through
+        a symlink."""
+        if link == "loop":
+            (mutable_mock_env_path / "loop").symlink_to(mutable_mock_env_path)
+            path = mutable_mock_env_path / "loop" / "e1"
+        else:
+            path = tmp_path / "e1-link"
+            path.symlink_to(mutable_mock_env_path / "e1")
+
+        current_env = spack.environment.Environment(path)
+        specs = [s for _, s in current_env.concretized_specs()]
+        others = spack.cmd.uninstall.dependent_environments(specs, current_env=current_env)
+        assert {e.name for e in others} == {"e2"}
+
     def test_basic_env_sanity(self, environment_setup):
         for env_name in ["e1", "e2"]:
             e = spack.environment.read(env_name)

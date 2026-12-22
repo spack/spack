@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 
 import argparse
+import os
 import sys
 from typing import Dict, List, Optional, Tuple
 
@@ -181,7 +182,9 @@ def dependent_environments(
     # Don't instantiate current environment twice.
     env_names = ev.all_environment_names()
     if current_env:
-        env_names = (name for name in env_names if name != current_env.name)
+        env_names = (
+            name for name in env_names if not os.path.samefile(ev.root(name), current_env.path)
+        )
 
     # Mapping from Environment -> non-zero list of specs contained in it.
     other_envs_to_specs: Dict[ev.Environment, List[spack.spec.Spec]] = {}
