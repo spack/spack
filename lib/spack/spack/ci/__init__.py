@@ -1089,11 +1089,10 @@ def reproduce_ci_job(url, work_dir, autostart, gpg_url, runtime, use_local_head)
         tty.msg(f"Job ran with the following tags: {job_tags}")
 
     entrypoint_script = [
-        ["git", "config", "--global", "--add", "safe.directory", mount_as_dir],
         [
             ".",
             os.path.join(
-                mount_as_dir if job_image else work_dir,
+                mount_as_dir if job_image else os.path.join(work_dir, "spack"),
                 f"share/spack/setup-env.{platform_script_ext}",
             ),
         ],
@@ -1111,10 +1110,14 @@ def reproduce_ci_job(url, work_dir, autostart, gpg_url, runtime, use_local_head)
             )
         ],
     ]
-    entry_script = os.path.join(mounted_workdir, f"entrypoint.{platform_script_ext}")
     inst_list = []
     # Finally, print out some instructions to reproduce the build
     if job_image:
+        entry_script = os.path.join(mounted_workdir, f"entrypoint.{platform_script_ext}")
+        # The user in the container may not own the mounted clone, which git rejects by default
+        entrypoint_script.insert(
+            0, ["git", "config", "--global", "--add", "safe.directory", mount_as_dir]
+        )
         # Allow interactive
         install_mechanism = (
             os.path.join(mounted_repro_dir, f"install.{platform_script_ext}")
