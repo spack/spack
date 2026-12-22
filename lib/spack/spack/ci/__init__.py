@@ -882,6 +882,14 @@ def setup_spack_repro_version(
     return True
 
 
+def _find_artifact(work_dir: str, name: str) -> str:
+    """Path of a file that a CI job must have included in its artifacts."""
+    files = fs.find(work_dir, name)
+    if not files:
+        raise SpackError(f"Could not find {name} in the job artifacts in {work_dir}")
+    return files[0]
+
+
 def reproduce_ci_job(url, work_dir, autostart, gpg_url, runtime, use_local_head):
     """Given a url to gitlab artifacts.zip from a failed ``spack ci rebuild`` job,
     attempt to setup an environment in which the failure can be reproduced
@@ -907,7 +915,7 @@ def reproduce_ci_job(url, work_dir, autostart, gpg_url, runtime, use_local_head)
         gpg_path = web_util.fetch_url_text(gpg_url, dest_dir=os.path.join(work_dir, "_pgp"))
         rel_gpg_path = gpg_path.replace(work_dir, "").lstrip(os.path.sep)
 
-    lock_file = fs.find(work_dir, "spack.lock")[0]
+    lock_file = _find_artifact(work_dir, "spack.lock")
     repro_lock_dir = os.path.dirname(lock_file)
 
     tty.debug(f"Found lock file in: {repro_lock_dir}")
@@ -930,10 +938,14 @@ def reproduce_ci_job(url, work_dir, autostart, gpg_url, runtime, use_local_head)
             if "variables" in yaml_obj and "stages" in yaml_obj:
                 pipeline_yaml = yaml_obj
 
-    if pipeline_yaml:
-        tty.debug(f"\n{yf} is likely your pipeline file")
+    if pipeline_yaml is None:
+        raise SpackError(f"Could not find the generated pipeline file in {work_dir}")
 
-    relative_concrete_env_dir = pipeline_yaml["variables"]["SPACK_CONCRETE_ENV_DIR"]
+    tty.debug(f"\n{yf} is likely your pipeline file")
+
+    relative_concrete_env_dir = pipeline_yaml["variables"].get("SPACK_CONCRETE_ENV_DIR")
+    if relative_concrete_env_dir is None:
+        raise SpackError("The generated pipeline file does not set SPACK_CONCRETE_ENV_DIR")
     tty.debug(f"Relative environment path used by cloud job: {relative_concrete_env_dir}")
 
     # Using the relative concrete environment path found in the generated
@@ -944,11 +956,13 @@ def reproduce_ci_job(url, work_dir, autostart, gpg_url, runtime, use_local_head)
     copy_lock_path = os.path.join(concrete_env_dir, "spack.lock")
     orig_yaml_path = os.path.join(repro_lock_dir, "spack.yaml")
     copy_yaml_path = os.path.join(concrete_env_dir, "spack.yaml")
+    if not os.path.exists(orig_yaml_path):
+        raise SpackError(f"Could not find spack.yaml in the job artifacts in {repro_lock_dir}")
     shutil.copyfile(lock_file, copy_lock_path)
     shutil.copyfile(orig_yaml_path, copy_yaml_path)
 
     # Find the install script in the unzipped artifacts and make it executable
-    install_script = fs.find(work_dir, f"install.{platform_script_ext}")[0]
+    install_script = _find_artifact(work_dir, f"install.{platform_script_ext}")
     if not IS_WINDOWS:
         # pointless on Windows
         st = os.stat(install_script)
@@ -957,12 +971,15 @@ def reproduce_ci_job(url, work_dir, autostart, gpg_url, runtime, use_local_head)
     # during `spack ci rebuild` to make reproduction easier.  E.g. the job
     # name is written here so we can easily find the configuration of the
     # job from the generated pipeline file.
-    repro_file = fs.find(work_dir, "repro.json")[0]
+    repro_file = _find_artifact(work_dir, "repro.json")
     repro_details = None
     with open(repro_file, encoding="utf-8") as fd:
         repro_details = json.load(fd)
+    for key in ("job_name", "job_spec_json", "ci_project_dir"):
+        if key not in repro_details:
+            raise SpackError(f"{repro_file} does not contain the {key} of the job")
 
-    spec_file = fs.find(work_dir, repro_details["job_spec_json"])[0]
+    spec_file = _find_artifact(work_dir, repro_details["job_spec_json"])
     reproducer_spec = spack.spec.Spec.from_specfile(spec_file)
 
     repro_dir = os.path.dirname(repro_file)
@@ -970,20 +987,18 @@ def reproduce_ci_job(url, work_dir, autostart, gpg_url, runtime, use_local_head)
 
     # Find the spack info text file that should contain the git log
     # of the HEAD commit used during the CI build
-    spack_info_file = fs.find(work_dir, "spack_info.txt")[0]
+    spack_info_file = _find_artifact(work_dir, "spack_info.txt")
     with open(spack_info_file, encoding="utf-8") as fd:
         spack_info = fd.read()
 
     # Access the specific job configuration
     job_name = repro_details["job_name"]
-    job_yaml = None
+    if job_name not in pipeline_yaml:
+        raise SpackError(f"Could not find the job {job_name} in the generated pipeline file")
+    job_yaml = pipeline_yaml[job_name]
 
-    if job_name in pipeline_yaml:
-        job_yaml = pipeline_yaml[job_name]
-
-    if job_yaml:
-        tty.debug("Found job:")
-        tty.debug(job_yaml)
+    tty.debug("Found job:")
+    tty.debug(job_yaml)
 
     job_image = None
     setup_result = False
