@@ -98,7 +98,7 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
         "-m",
         "--mirror-name",
         metavar="mirror-name",
-        type=str,
+        type=arguments.mirror_name,
         help="name of the mirror where keys will be published",
     )
     output.add_argument(
@@ -184,7 +184,7 @@ def gpg_publish(args):
         url = spack.util.url.path_to_file_url(args.directory)
         mirror = spack.mirrors.mirror.Mirror(url, url)
     elif args.mirror_name:
-        mirror = spack.mirrors.mirror.MirrorCollection(binary=True).lookup(args.mirror_name)
+        mirror = args.mirror_name
     elif args.mirror_url:
         mirror = spack.mirrors.mirror.Mirror(args.mirror_url, args.mirror_url)
 
