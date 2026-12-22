@@ -1821,3 +1821,36 @@ def test_buildcache_install_writes_module_files(
         s.dag_hash() for s in installed
     }
     assert all(os.path.exists(tcl_module_filename(s)) for s in installed)
+
+
+@pytest.mark.regression("53488")
+def test_buildcache_push_allow_missing_explicit_env_spec(
+    tmp_path: pathlib.Path, install_mockery, mock_fetch, mutable_mock_env_path
+):
+    """Explicit env specs that are not installed are handled like uninstalled env roots."""
+    env_dir = tmp_path / "myenv"
+    env_dir.mkdir()
+    (env_dir / "spack.yaml").write_text(
+        "spack:\n  specs:\n  - libelf\n  - trivial-install-test-package\n  view: false\n"
+    )
+    mirror("add", "--unsigned", "my-mirror", str(tmp_path / "mirror"))
+
+    with ev.Environment(env_dir) as e:
+        e.concretize()
+        e.write()
+        libelf = e.matching_spec("libelf")
+        trivial = e.matching_spec("trivial-install-test-package")
+        PackageInstaller([libelf.package], explicit=True, fake=True).install()
+        with pytest.raises(spack.error.SpackError, match="package not installed"):
+            buildcache("push", "--only", "package", "my-mirror", f"/{trivial.dag_hash()}")
+        buildcache(
+            "push",
+            "--update-index",
+            "--allow-missing",
+            "my-mirror",
+            f"/{libelf.dag_hash()}",
+            f"/{trivial.dag_hash()}",
+        )
+
+    specs = spack.binary_distribution.update_cache_and_get_specs(config=spack.config.CONFIG)
+    assert libelf in specs and trivial not in specs
