@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 import os
 import pathlib
+import sys
 
 import pytest
 
@@ -274,6 +275,28 @@ def test_path_computation_with_names(method_name, mock_packages_repo):
     unqualified = method("mpileaks")
     qualified = method("builtin_mock.mpileaks")
     assert qualified == unqualified
+
+
+@pytest.mark.parametrize("already_on_path", [True, False])
+def test_disable_removes_only_the_paths_enable_added(
+    already_on_path, repo_builder: RepoBuilder, monkeypatch
+):
+    """Tests that a path that was on sys.path before enabling a repository, for instance from
+    PYTHONPATH, is still there after disabling it."""
+    repo = spack.repo.from_path(repo_builder.root)
+    assert repo.python_path and repo.python_path not in sys.path
+    monkeypatch.setattr(spack.repo, "REPOS_FINDER", spack.repo.ReposFinder())
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    if already_on_path:
+        sys.path.append(repo.python_path)
+    path_before = list(sys.path)
+
+    repo_path = RepoPath(repo)
+    repo_path.enable()
+    assert sys.path.count(repo.python_path) == 1
+
+    repo_path.disable()
+    assert sys.path == path_before
 
 
 def test_use_repositories_and_import():
