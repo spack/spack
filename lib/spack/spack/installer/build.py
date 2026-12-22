@@ -750,11 +750,12 @@ def _install(
         send_state("no binary available", state_stream)
         raise BinaryCacheMiss(f"No binary available for {spec}")
 
+    # Resolve configured stage and cache paths before build setup clears user *_ROOT variables.
+    stage = pkg.stage
     unmodified_env = os.environ.copy()
     env_mods = spack.build_environment.setup_package(pkg, dirty=request.dirty)
     store.layout.create_install_directory(spec)
 
-    stage = pkg.stage
     stage.keep = request.keep_stage
 
     # Then try a source build.

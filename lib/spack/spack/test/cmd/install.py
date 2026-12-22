@@ -5,6 +5,7 @@ import argparse
 import builtins
 import filecmp
 import gzip
+import hashlib
 import itertools
 import os
 import pathlib
@@ -27,8 +28,10 @@ import spack.package_base
 import spack.reporters.cdash
 import spack.store
 import spack.util.filesystem as fs
+from spack.caches import fetch_cache
 from spack.config import Configuration
 from spack.error import SpackError, SpecSyntaxError
+from spack.fetch_strategy import URLFetchStrategy
 from spack.main import SpackCommand
 from spack.old_installer import PackageInstaller
 from spack.spec import Spec
@@ -207,6 +210,24 @@ def test_install_with_source(
     assert filecmp.cmp(
         os.path.join(mock_archive.path, "configure"), os.path.join(src, "configure")
     )
+
+
+@pytest.mark.regression("53490")
+def test_install_with_source_cache_env_var(
+    tmp_path, monkeypatch, mock_archive, install_mockery, installer_variant
+):
+    monkeypatch.setenv("TEST_CACHE_ROOT", "expanded")
+    # Use a cacheable local archive instead of the normal no-op test fetch cache.
+    monkeypatch.setattr(spack.caches, "fetch_cache", fetch_cache)
+    digest = hashlib.sha256(pathlib.Path(mock_archive.archive_file).read_bytes()).hexdigest()
+    fetcher = URLFetchStrategy(url=mock_archive.url, sha256=digest)
+    monkeypatch.setattr(spack.package_base.PackageBase, "fetcher", fetcher)
+
+    with spack.config.CONFIG.override("config:source_cache", str(tmp_path / "${TEST_CACHE_ROOT}")):
+        install("--no-cache", "trivial-install-test-package")
+
+    assert any(p.is_file() for p in (tmp_path / "expanded").rglob("*"))
+    assert not (tmp_path / "${TEST_CACHE_ROOT}").exists()
 
 
 def test_install_env_variables(
