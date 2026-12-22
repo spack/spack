@@ -2,13 +2,18 @@
 #
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 
+import importlib
 import os
+import pathlib
+from types import ModuleType
 
 import pytest
 
+import spack.environment as ev
 import spack.main
 import spack.modules
 import spack.modules.tcl
+import spack.repo
 import spack.store
 import spack.util.tty
 
@@ -49,6 +54,110 @@ def test_refresh_fold_variants(install_mockery, module_configuration, modulefile
     module_file_a = module("tcl", "find", "--full-path", spec_a)
     module_file_b = module("tcl", "find", "--full-path", spec_b)
     assert module_file_a == module_file_b
+
+
+@pytest.fixture
+def view_with_libelf_versions(tmp_path, install_mockery, mock_fetch):
+    (tmp_path / "spack.yaml").write_text(
+        """\
+spack:
+  specs: [dtbuild1, libelf@0.8.12, libelf@0.8.13]
+  concretizer:
+    unify: false
+  view:
+    default:
+      root: view
+      link: roots
+      projections:
+        libelf: "{name}-{version}"
+  modules:
+    default:
+      enable:: [tcl]
+      use_view: true
+      roots:
+        tcl: modules
+""",
+        encoding="utf-8",
+    )
+    with ev.Environment(str(tmp_path)):
+        install("--fake")
+
+    # Reopen the environment so the recipe lookup is not cached on the specs.
+    with ev.Environment(str(tmp_path)) as env:
+        yield env
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        spack.repo.UnknownPackageError,
+        spack.repo.UnknownNamespaceError,
+        ImportError,
+        AttributeError,
+        SystemExit,
+    ],
+)
+def test_refresh_with_unrelated_unavailable_recipe(view_with_libelf_versions, monkeypatch, error):
+    env = view_with_libelf_versions
+    roots = {spec.name: spec for spec in env.concrete_roots()}
+    target = roots["dtbuild1"]
+    unrelated = roots["libelf"]
+    writer = writer_cls.from_spec(target, "default")
+    modulefile = pathlib.Path(writer.layout.filename)
+    modulefile.unlink()
+
+    if error in (ImportError, AttributeError, SystemExit):
+        repo = spack.repo.PATH.repo_for_pkg(unrelated.fullname)
+        recipe_class = repo.get_pkg_class(unrelated.name)
+        monkeypatch.delitem(repo._pkg_classes, unrelated.name)
+        import_module = importlib.import_module
+
+        def import_broken_recipe(name, package=None):
+            if name != recipe_class.__module__:
+                return import_module(name, package)
+            if error is ImportError:
+                raise ImportError("cannot import a recipe dependency")
+            imported = ModuleType(name)
+            if error is SystemExit:
+                setattr(imported, recipe_class.__name__, "not a class")
+            return imported
+
+        monkeypatch.setattr(importlib, "import_module", import_broken_recipe)
+        assert spack.repo.PATH.exists(unrelated.name)
+        with pytest.raises(spack.repo.RepoError if error is ImportError else error):
+            repo.get_pkg_class(unrelated.name)
+    else:
+        repo_get = spack.repo.RepoPath.get
+
+        def get(repo, spec):
+            if spec.name == unrelated.name:
+                raise error(spec.name)
+            return repo_get(repo, spec)
+
+        monkeypatch.setattr(spack.repo.RepoPath, "get", get)
+
+    output = module("tcl", "refresh", "-y", target.name)
+    assert modulefile.is_file(), output
+    assert os.path.join(env.default_view.root, "bin") in modulefile.read_text(encoding="utf-8")
+
+
+def test_refresh_uses_view_for_latest_runtime(view_with_libelf_versions, monkeypatch):
+    env = view_with_libelf_versions
+    older, newer = sorted(
+        (spec for spec in env.concrete_roots() if spec.name == "libelf"), key=lambda s: s.version
+    )
+    recipe = spack.repo.PATH.get_pkg_class(newer.fullname)
+    monkeypatch.setattr(recipe, "tags", ["runtime"], raising=False)
+    env.regenerate_views()
+
+    module("tcl", "refresh", "-y", "libelf")
+    for spec, in_view in ((older, False), (newer, True)):
+        view_bin = pathlib.Path(env.default_view.get_projection_for_spec(spec)) / "bin"
+        assert (view_bin / spec.name).exists() == in_view
+        writer = writer_cls.from_spec(spec, "default")
+        content = pathlib.Path(writer.layout.filename).read_text(encoding="utf-8")
+        expected = view_bin if in_view else pathlib.Path(spec.prefix.bin)
+        assert f"prepend-path -d {{:}} PATH {{{expected}}}" in content
 
 
 def test_refresh_name_clash_without_variants(install_mockery, module_configuration):
