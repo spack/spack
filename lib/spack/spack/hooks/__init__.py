@@ -33,8 +33,6 @@ class _HookRunner:
         # after all mutations to the install prefix, write metadata
         "spack.hooks.sbom_generate",
         "spack.hooks.write_install_manifest",
-        # after all metadata is written
-        "spack.hooks.autopush",
     ]
 
     #: Contains all hook modules after first call, shared among all HookRunner objects

@@ -246,11 +246,12 @@ def test_buildcache_autopush_failure_is_fatal(
     )
     s = spack.concretize.concretize_one("trivial-install-test-package")
 
-    # The old installer propagates the push error, the new one reports a failed build
+    # The old installer propagates the push error, the new one reports a failed push
     with pytest.raises((push_error, spack.error.InstallError)):
         install("--fake", "trivial-install-test-package")
     assert f"{push_error.__name__}: " in install.output
-    assert not s.installed
+    # Only the new installer pushes after the package is installed
+    assert s.installed == (installer_variant == "new")
 
 
 @pytest.mark.disable_clean_stage_check
