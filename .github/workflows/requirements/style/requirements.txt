@@ -5,7 +5,7 @@ isort==9.0.1
 mypy==2.3.1
 vermin==1.8.0
 pylint==4.0.9
-docutils==0.23
+docutils==0.23.1
 ruamel.yaml==0.19.1
 slotscheck==0.21.0
 ruff==0.16.8
