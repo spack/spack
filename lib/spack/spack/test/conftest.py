@@ -1805,15 +1805,8 @@ def mock_gnupghome(monkeypatch):
     # This comes up because tmp paths on macOS are already long-ish, and
     # pytest makes them longer.
     short_name_tmpdir = tempfile.mkdtemp()
-    try:
-        # We must manually set gnupghome here, else tests run in parallel
-        # will all fall back to the system default location and cause
-        # failures when multiple try to init the same location concurrently
-        spack.util.gpg.init(gnupghome=short_name_tmpdir)
-    except spack.util.gpg.SpackGPGError:
-        if not spack.util.gpg.GPG:
-            pytest.skip("This test requires gpg")
-
+    # Only change the global GPG state through the override, which restores it afterwards: state
+    # left pointing at the directory removed below is passed on to later tests' build processes
     with spack.util.gpg.gnupghome_override(short_name_tmpdir):
         yield short_name_tmpdir
 

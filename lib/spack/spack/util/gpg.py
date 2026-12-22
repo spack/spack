@@ -505,7 +505,8 @@ class Gpg:
 
             gnupghome = spack.config.gpg_path()
         if not os.path.exists(gnupghome):
-            os.makedirs(gnupghome)
+            # Another process may create it between the check above and this call
+            os.makedirs(gnupghome, exist_ok=True)
             os.chmod(gnupghome, 0o700)
 
         if not os.path.isdir(gnupghome):
@@ -872,13 +873,14 @@ def gnupghome_override(dir: str):
     GPG = Gpg(gnupghome=dir)
     GNUPGHOME, GPGCONF, SOCKET_DIR = GPG.home, GPG.conf, GPG.socket_dir
 
-    yield
-
-    # Restore previous state
-    clear()
-    GPG = _GPG
-    if GPG:
-        GNUPGHOME, GPGCONF, SOCKET_DIR = GPG.home, GPG.conf, GPG.socket_dir
+    try:
+        yield
+    finally:
+        # Restore previous state
+        clear()
+        GPG = _GPG
+        if GPG:
+            GNUPGHOME, GPGCONF, SOCKET_DIR = GPG.home, GPG.conf, GPG.socket_dir
 
 
 def _parse_gpg_fields(karray: List[str]):
