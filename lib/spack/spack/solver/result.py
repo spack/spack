@@ -12,7 +12,6 @@ from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
 import spack.repo
 import spack.spec
-from spack.util import tty
 
 from .core import NodeFlag, NodeId, min_dupe_node
 
@@ -156,7 +155,8 @@ class Result:
         self.repo = repo
         self.satisfiable: Optional[bool] = None
         self.optimal = None
-        self.warnings = None
+        # Diagnostics about the answer set
+        self.warnings: List[str] = []
         self.nmodels = 0
 
         # specs ordered by optimization level
@@ -176,13 +176,17 @@ class Result:
         self._concrete_specs = None
         self._unsolved_specs = None
 
+    def ensure_specs(self) -> None:
+        """Turn the answer set into specs, if that has not happened already."""
+        if self._unsolved_specs is None:
+            self._compute_specs_from_answer_set()
+
     @property
     def specs(self):
         """List of concretized specs satisfying the initial
         abstract request.
         """
-        if self._concrete_specs is None:
-            self._compute_specs_from_answer_set()
+        self.ensure_specs()
         return self._concrete_specs
 
     @property
@@ -191,14 +195,12 @@ class Result:
         solved with their associated candidate spec from the solver
         (if the solve completed).
         """
-        if self._unsolved_specs is None:
-            self._compute_specs_from_answer_set()
+        self.ensure_specs()
         return self._unsolved_specs
 
     @property
     def specs_by_input(self) -> Dict[spack.spec.Spec, spack.spec.Spec]:
-        if self._concrete_specs_by_input is None:
-            self._compute_specs_from_answer_set()
+        self.ensure_specs()
         return self._concrete_specs_by_input  # type: ignore
 
     def _compute_specs_from_answer_set(self):
@@ -229,7 +231,7 @@ class Result:
                 self._concrete_specs.append(answer[node])
                 self._concrete_specs_by_input[input_spec] = answer[node]
             elif candidate and candidate.build_spec.satisfies(input_spec):
-                tty.warn(
+                self.warnings.append(
                     "explicit splice configuration has caused the concretized spec"
                     f" {candidate} not to satisfy the input spec {input_spec}"
                 )
