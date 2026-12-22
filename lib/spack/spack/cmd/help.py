@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 
 import argparse
-import sys
 
+from spack.util.tty import pager
 from spack.util.tty.color import colorize
 
 description = "get help on spack and its commands"
@@ -111,11 +111,11 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
 
 def help(parser, args):
     if args.guide:
-        print(colorize(guides[args.guide]))
+        pager.write_output(colorize(guides[args.guide]) + "\n")
         return 0
 
     if args.help_command:
         parser.add_command(args.help_command)
         parser.parse_args([args.help_command, "-h"])
     else:
-        sys.stdout.write(parser.format_help(level=args.all))
+        pager.write_output(parser.format_help(level=args.all))
