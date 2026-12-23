@@ -1992,7 +1992,7 @@ class SpackSolverSetup:
         package_targets = self.target_specs_cache[:]
         package_targets.sort(key=key_fn)
         for i, preferred in enumerate(package_targets):
-            self.gen.fact(fn.target_weight(str(preferred.architecture.target), i))
+            self.gen.fact(fn.target_weight(str(preferred.target), i))
 
     def define_package_versions_and_validate_preferences(
         self, possible_pkgs: Set[str], *, require_checksum: bool
@@ -2167,10 +2167,10 @@ class SpackSolverSetup:
 
         platform = spack.platforms.host()
         uarch = spack.vendor.archspec.cpu.TARGETS.get(platform.default)
-        best_targets = {uarch.family.name}
+        best_targets = {uarch.family.name}  # ty: ignore[unresolved-attribute]
         for compiler in self.possible_compilers:
             try:
-                archspec_name = self.context.repo.get(compiler).archspec_name()
+                archspec_name = self.context.repo.get(compiler).archspec_name()  # ty: ignore[unresolved-attribute]
             except spack.repo.UnknownEntityError:
                 # Reusable compilers may come from a repo that is no longer configured
                 archspec_name = compiler.name
@@ -2184,7 +2184,7 @@ class SpackSolverSetup:
 
             if supported:
                 self.gen.fact(
-                    fn.target_supported(compiler.name, compiler.version, uarch.family.name)
+                    fn.target_supported(compiler.name, compiler.version, uarch.family.name)  # ty: ignore[unresolved-attribute]
                 )
 
             for target in unsupported:
@@ -2704,7 +2704,7 @@ class SpackSolverSetup:
                 pass
             else:
                 if hasattr(compiler_cls, "runtime_constraints"):
-                    compiler_cls.runtime_constraints(spec=compiler, pkg=recorder)
+                    compiler_cls.runtime_constraints(spec=compiler, pkg=recorder)  # ty: ignore[call-non-callable]
                 # Inject default flags for compilers
                 recorder("*").default_flags(compiler)
 

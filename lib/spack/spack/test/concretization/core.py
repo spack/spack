@@ -1172,7 +1172,7 @@ spack:
             "packages", {"gcc": {"externals": [compiler_factory(spec=f"{compiler_spec}")]}}
         )
         s = spack.concretize.concretize_one(spec)
-        assert str(s.architecture.target) == str(expected)
+        assert str(s.target) == str(expected)
 
     @pytest.mark.not_on_windows("Not supported on Windows (yet)")
     @pytest.mark.usefixtures("mock_targets")
@@ -1207,7 +1207,7 @@ spack:
         # The preferred compiler is kept and the target is downgraded, instead of
         # switching to llvm to reach a better target.
         assert s.satisfies("%c=gcc@4.4.7")
-        assert str(s.architecture.target) == str(core2)
+        assert str(s.target) == str(core2)
 
     @pytest.mark.parametrize(
         "constraint,expected", [("%gcc@10.2", "@=10.2.1"), ("%gcc@10.2:", "@=10.2.1")]
@@ -1340,7 +1340,7 @@ spack:
 
         for dep, num_patches in patched_deps:
             assert s[dep].satisfies("patches=*")
-            assert len(s[dep].variants["patches"].value) == num_patches
+            assert len(s[dep].variants["patches"].values) == num_patches
 
     @pytest.mark.regression("267,303,1781,2310,2632,3628")
     @pytest.mark.parametrize(
@@ -1667,7 +1667,7 @@ spack:
     )
     def test_mv_variants_disjoint_sets_from_spec(self, spec_str, variant_name, expected_values):
         s = spack.concretize.concretize_one(spec_str)
-        assert set(expected_values) == set(s.variants[variant_name].value)
+        assert set(expected_values) == set(s.variants[variant_name].values)
 
     @pytest.mark.regression("22533")
     def test_mv_variants_disjoint_sets_from_packages_yaml(self, mutable_config: Configuration):
@@ -2009,8 +2009,8 @@ spack:
     )
     def test_best_effort_coconcretize(self, specs, checks):
         specs = [Spec(s) for s in specs]
-        solver = spack.solver.asp.Solver(context=spack.context.default())
-        solver.reuse = False
+        with spack.config.CONFIG.override("concretizer:reuse", False):
+            solver = spack.solver.asp.Solver(context=spack.context.default())
         concrete_specs = set()
         for result in solver.solve_in_rounds(specs):
             for s in result.specs:
@@ -2053,8 +2053,8 @@ spack:
     def test_best_effort_coconcretize_preferences(self, specs, expected_spec, occurrences):
         """Test package preferences during coconcretization."""
         specs = [Spec(s) for s in specs]
-        solver = spack.solver.asp.Solver(context=spack.context.default())
-        solver.reuse = False
+        with spack.config.CONFIG.override("concretizer:reuse", False):
+            solver = spack.solver.asp.Solver(context=spack.context.default())
         concrete_specs = {}
         for result in solver.solve_in_rounds(specs):
             concrete_specs.update(result.specs_by_input)
@@ -2067,8 +2067,8 @@ spack:
 
     def test_solve_in_rounds_all_unsolved(self, monkeypatch, mock_packages):
         specs = [Spec(x) for x in ["libdwarf%gcc", "libdwarf%clang"]]
-        solver = spack.solver.asp.Solver(context=spack.context.default())
-        solver.reuse = False
+        with spack.config.CONFIG.override("concretizer:reuse", False):
+            solver = spack.solver.asp.Solver(context=spack.context.default())
 
         simulate_unsolved_property = [(x, None) for x in specs]
         monkeypatch.setattr(spack.solver.asp.Result, "unsolved_specs", simulate_unsolved_property)
@@ -2415,7 +2415,7 @@ spack:
             mpi_spec = spack.concretize.concretize_one("mpi")
             assert mpi_spec.name != "multi-provider-mpi"
 
-        external_conf["mpi"]["require"] = "multi-provider-mpi"
+        external_conf["mpi"] = {"buildable": False, "require": "multi-provider-mpi"}
         mutable_config.set("packages", external_conf)
 
         with mutable_config.override("concretizer:reuse", True):
@@ -3449,7 +3449,7 @@ def test_selecting_reused_sources(reuse_yaml, expected_length, mutable_config):
             context
         ),
     )
-    specs = selector.reusable_specs(["mpileaks"])
+    specs = selector.reusable_specs([Spec("mpileaks")])
     assert len(specs) == expected_length
 
     # Compiler wrapper is not reused, as it might have changed from previous installations
@@ -4633,7 +4633,7 @@ def test_concretization_cache_reapplies_patches_on_hit(
     # First solve: populate the cache. patch@1.0 has foo.patch and baz.patch.
     spec1 = spack.concretize.concretize_one("patch@1.0")
     assert "patches" in spec1.variants
-    initial_sha256s = frozenset(spec1.variants["patches"].value)
+    initial_sha256s = frozenset(spec1.variants["patches"].values)
 
     # Simulate a recipe change: wrap _inject_patches_variant to inject an extra sha256,
     # as if a new patch directive had been added to the package.
@@ -4660,7 +4660,7 @@ def test_concretization_cache_reapplies_patches_on_hit(
     spec2 = spack.concretize.concretize_one("patch@1.0")
 
     assert "patches" in spec2.variants
-    new_sha256s = frozenset(spec2.variants["patches"].value)
+    new_sha256s = frozenset(spec2.variants["patches"].values)
 
     # The new patch must appear (post_process_concretization_result re-ran on hit).
     assert EXTRA_SHA256 in new_sha256s, "Expected the new patch to be injected on a cache hit"
@@ -5637,6 +5637,7 @@ def test_asp_facts_with_config_values():
 def test_target_star_concretizes(mock_packages, config):
     """target=* is not a literal unknown target '*' but rather an unconstrained target"""
     concrete = spack.concretize.concretize_one("pkg-a target=*")
+    assert concrete.architecture is not None
     assert concrete.architecture.target_concrete
 
 

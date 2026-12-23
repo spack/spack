@@ -28,6 +28,7 @@ def patch(parser, args):
         env = active_environment()
         if not env:
             args.subparser.error("requires a spec or an active environment")
+            return  # parser.error exits, but type checkers cannot see it through args
         return _patch_env(env)
 
     if args.no_checksum:

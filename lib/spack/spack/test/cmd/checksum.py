@@ -18,7 +18,7 @@ from spack.main import SpackCommand
 from spack.package_base import ManualDownloadRequiredError
 from spack.repo import RepoPath
 from spack.stage import interactive_version_filter
-from spack.version import Version
+from spack.version import StandardVersion
 
 spack_checksum = SpackCommand("checksum")
 
@@ -36,7 +36,7 @@ def can_fetch_versions(monkeypatch, no_add):
     """Fake successful version detection."""
 
     def fetch_remote_versions(pkg, concurrency):
-        return {Version("1.0"): "https://www.example.com/pkg-1.0.tar.gz"}
+        return {StandardVersion.from_string("1.0"): "https://www.example.com/pkg-1.0.tar.gz"}
 
     def get_checksums_for_versions(url_by_version, package_name, **kwargs):
         hashes = {
@@ -132,16 +132,16 @@ def test_checksum_interactive_filter(config):
     input = input_from_commands("f", "@1:", "f", "@:1.0", "c")
     assert interactive_version_filter(
         {
-            Version("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
-            Version("1.0.1"): "https://www.example.com/pkg-1.0.1.tar.gz",
-            Version("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
-            Version("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
+            StandardVersion.from_string("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
+            StandardVersion.from_string("1.0.1"): "https://www.example.com/pkg-1.0.1.tar.gz",
+            StandardVersion.from_string("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
+            StandardVersion.from_string("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
         },
         input=input,
         config=config,
     ) == {
-        Version("1.0.1"): "https://www.example.com/pkg-1.0.1.tar.gz",
-        Version("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
+        StandardVersion.from_string("1.0.1"): "https://www.example.com/pkg-1.0.1.tar.gz",
+        StandardVersion.from_string("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
     }
 
 
@@ -150,18 +150,18 @@ def test_checksum_interactive_return_from_filter_prompt(config):
     input = input_from_commands("f", None, "c")
     assert interactive_version_filter(
         {
-            Version("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
-            Version("1.0.1"): "https://www.example.com/pkg-1.0.1.tar.gz",
-            Version("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
-            Version("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
+            StandardVersion.from_string("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
+            StandardVersion.from_string("1.0.1"): "https://www.example.com/pkg-1.0.1.tar.gz",
+            StandardVersion.from_string("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
+            StandardVersion.from_string("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
         },
         input=input,
         config=config,
     ) == {
-        Version("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
-        Version("1.0.1"): "https://www.example.com/pkg-1.0.1.tar.gz",
-        Version("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
-        Version("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
+        StandardVersion.from_string("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
+        StandardVersion.from_string("1.0.1"): "https://www.example.com/pkg-1.0.1.tar.gz",
+        StandardVersion.from_string("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
+        StandardVersion.from_string("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
     }
 
 
@@ -171,9 +171,9 @@ def test_checksum_interactive_quit_returns_none(config):
     assert (
         interactive_version_filter(
             {
-                Version("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
-                Version("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
-                Version("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
+                StandardVersion.from_string("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
+                StandardVersion.from_string("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
+                StandardVersion.from_string("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
             },
             input=input,
             config=config,
@@ -188,13 +188,13 @@ def test_checksum_interactive_reset_resets(config):
     input = input_from_commands("f", "@1:", "r", "f", ":0", "c")
     assert interactive_version_filter(
         {
-            Version("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
-            Version("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
-            Version("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
+            StandardVersion.from_string("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
+            StandardVersion.from_string("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
+            StandardVersion.from_string("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
         },
         input=input,
         config=config,
-    ) == {Version("0.9"): "https://www.example.com/pkg-0.9.tar.gz"}
+    ) == {StandardVersion.from_string("0.9"): "https://www.example.com/pkg-0.9.tar.gz"}
 
 
 def test_checksum_interactive_ask_each(config):
@@ -203,14 +203,14 @@ def test_checksum_interactive_ask_each(config):
     input = input_from_commands("f", "@1:", "a", "n", "y", "n")
     assert interactive_version_filter(
         {
-            Version("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
-            Version("1.0.1"): "https://www.example.com/pkg-1.0.1.tar.gz",
-            Version("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
-            Version("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
+            StandardVersion.from_string("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
+            StandardVersion.from_string("1.0.1"): "https://www.example.com/pkg-1.0.1.tar.gz",
+            StandardVersion.from_string("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
+            StandardVersion.from_string("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
         },
         input=input,
         config=config,
-    ) == {Version("1.0.1"): "https://www.example.com/pkg-1.0.1.tar.gz"}
+    ) == {StandardVersion.from_string("1.0.1"): "https://www.example.com/pkg-1.0.1.tar.gz"}
 
 
 def test_checksum_interactive_quit_from_ask_each(config):
@@ -219,15 +219,15 @@ def test_checksum_interactive_quit_from_ask_each(config):
     input = input_from_commands("a", "n", "y", None, "c")
     assert interactive_version_filter(
         {
-            Version("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
-            Version("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
-            Version("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
+            StandardVersion.from_string("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
+            StandardVersion.from_string("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
+            StandardVersion.from_string("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
         },
         input=input,
         config=config,
     ) == {
-        Version("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
-        Version("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
+        StandardVersion.from_string("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
+        StandardVersion.from_string("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
     }
 
 
@@ -237,9 +237,9 @@ def test_checksum_interactive_nothing_left(config):
     assert (
         interactive_version_filter(
             {
-                Version("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
-                Version("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
-                Version("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
+                StandardVersion.from_string("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
+                StandardVersion.from_string("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
+                StandardVersion.from_string("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
             },
             input=input,
             config=config,
@@ -253,16 +253,16 @@ def test_checksum_interactive_new_only(config):
     input = input_from_commands("n", "c")
     assert interactive_version_filter(
         {
-            Version("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
-            Version("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
-            Version("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
+            StandardVersion.from_string("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
+            StandardVersion.from_string("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
+            StandardVersion.from_string("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
         },
-        known_versions=[Version("1.0")],
+        known_versions=[StandardVersion.from_string("1.0")],
         input=input,
         config=config,
     ) == {
-        Version("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
-        Version("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
+        StandardVersion.from_string("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
+        StandardVersion.from_string("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
     }
 
 
@@ -271,22 +271,22 @@ def test_checksum_interactive_top_n(config):
     input = input_from_commands("2", "c")
     assert interactive_version_filter(
         {
-            Version("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
-            Version("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
-            Version("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
+            StandardVersion.from_string("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
+            StandardVersion.from_string("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
+            StandardVersion.from_string("0.9"): "https://www.example.com/pkg-0.9.tar.gz",
         },
         input=input,
         config=config,
     ) == {
-        Version("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
-        Version("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
+        StandardVersion.from_string("1.1"): "https://www.example.com/pkg-1.1.tar.gz",
+        StandardVersion.from_string("1.0"): "https://www.example.com/pkg-1.0.tar.gz",
     }
 
 
 def test_checksum_interactive_unrecognized_command(config):
     """Unrecognized commands should be ignored"""
     input = input_from_commands("-1", "0", "hello", "c")
-    v = {Version("1.1"): "https://www.example.com/pkg-1.1.tar.gz"}
+    v = {StandardVersion.from_string("1.1"): "https://www.example.com/pkg-1.1.tar.gz"}
     assert interactive_version_filter(v.copy(), input=input, config=config) == v
 
 
@@ -324,7 +324,7 @@ def test_checksum_verification_fails(config, mock_packages, capfd, can_fetch_ver
     spec = spack.concretize.concretize_one("zlib")
     pkg = spec.package
     versions = list(pkg.versions.keys())
-    version_hashes = {versions[0]: "abadhash", Version("0.1"): "123456789"}
+    version_hashes = {versions[0]: "abadhash", StandardVersion.from_string("0.1"): "123456789"}
     with pytest.raises(SystemExit):
         spack.cmd.checksum.print_checksum_status(pkg, version_hashes)
     out = str(capfd.readouterr())

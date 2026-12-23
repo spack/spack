@@ -7,7 +7,7 @@
 import sys
 
 if sys.platform == "win32":
-    # Also lets mypy skip this module when run on Windows.
+    # Also lets type checkers skip this module when checking for Windows.
     raise ImportError("spack.installer.posix cannot be imported on Windows")
 
 import fcntl

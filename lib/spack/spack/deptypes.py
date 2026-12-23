@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 """Data structures that represent Spack's edge types."""
 
-from typing import Iterable, List, Tuple, Union
+from typing import Callable, Iterable, List, Tuple, Union
 
 from spack.vendor.typing_extensions import Literal
 
@@ -65,7 +65,7 @@ def flag_from_strings(deptype: Iterable[str]) -> DepFlag:
     return flag
 
 
-def canonicalize(deptype: DepTypes) -> DepFlag:
+def canonicalize(deptype: Union[DepTypes, Callable[[Iterable[object]], bool]]) -> DepFlag:
     """Convert deptype user input to a DepFlag, or raise ValueError.
 
     Args:

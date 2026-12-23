@@ -181,7 +181,7 @@ def compiler_info(args):
             print("  extra rpaths:")
             for extra_rpath in extra_attributes["extra_rpaths"]:
                 print(f"    {extra_rpath}")
-        if getattr(c, "external_modules", []):
+        if c.external_modules:
             print("  modules: ")
             for module in c.external_modules:
                 print(f"    {module}")
@@ -192,7 +192,7 @@ def compiler_list(args):
     compilers = _all_available_compilers(scope=args.scope, remote=args.remote)
 
     if not sys.stdout.isatty():
-        for c in sorted(compilers):  # type: ignore
+        for c in sorted(compilers):
             print(c.format("{name}@{version}"))
         return
 

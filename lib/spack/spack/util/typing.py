@@ -20,22 +20,24 @@ if TYPE_CHECKING:
     class SupportsRichComparison(Protocol):
         """Objects that support =, !=, <, <=, >, and >=."""
 
-        def __eq__(self, other: Any) -> bool:
+        # The leading underscores make ``__other`` positional-only (PEP 484), as it is in the
+        # comparison methods of builtin types
+        def __eq__(self, __other: Any) -> bool:
             raise NotImplementedError
 
-        def __ne__(self, other: Any) -> bool:
+        def __ne__(self, __other: Any) -> bool:
             raise NotImplementedError
 
-        def __lt__(self, other: Any) -> bool:
+        def __lt__(self, __other: Any) -> bool:
             raise NotImplementedError
 
-        def __le__(self, other: Any) -> bool:
+        def __le__(self, __other: Any) -> bool:
             raise NotImplementedError
 
-        def __gt__(self, other: Any) -> bool:
+        def __gt__(self, __other: Any) -> bool:
             raise NotImplementedError
 
-        def __ge__(self, other: Any) -> bool:
+        def __ge__(self, __other: Any) -> bool:
             raise NotImplementedError
 
 else:

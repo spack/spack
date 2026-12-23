@@ -114,7 +114,9 @@ def test_migrate_cleanup_old_removes_unreferenced_legacy_directory(
     old_user, new_user = _setup_cleanup_old(home_dir)
     assert (old_user / "config.yaml").exists()
     monkeypatch.setattr(spack.config, "CONFIG", spack.config.create())
-    assert spack.config.CONFIG.scopes["user"].path == str(new_user)
+    user_scope = spack.config.CONFIG.scopes["user"]
+    assert isinstance(user_scope, spack.config.DirectoryConfigScope)
+    assert user_scope.path == str(new_user)
 
     out = sp_migrate("cleanup-old", "--yes")
 

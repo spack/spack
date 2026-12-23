@@ -18,7 +18,20 @@ import re
 import sys
 import textwrap
 import traceback
-from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Type, TypeVar, Union
+from typing import (
+    Any,
+    Callable,
+    ClassVar,
+    Dict,
+    Iterable,
+    List,
+    Optional,
+    Set,
+    Tuple,
+    Type,
+    TypeVar,
+    Union,
+)
 
 from spack.vendor.typing_extensions import Literal
 
@@ -250,7 +263,7 @@ class DetectablePackageMeta(type):
                 return ""
 
             # Register the class as a detectable package
-            detectable_packages[cls.namespace].append(cls.name)
+            detectable_packages[cls.namespace].append(cls.name)  # ty: ignore[unresolved-attribute]
 
             # Attach function implementations to the detectable class
             default = False
@@ -263,7 +276,7 @@ class DetectablePackageMeta(type):
                     'the package "{0}" in the "{1}" repo needs to define'
                     ' the "determine_version" method to be detectable'
                 )
-                NotImplementedError(msg.format(cls.name, cls.namespace))
+                NotImplementedError(msg.format(cls.name, cls.namespace))  # ty: ignore[unresolved-attribute]
 
             if default and not hasattr(cls, "determine_variants"):
                 cls.determine_variants = determine_variants
@@ -547,6 +560,15 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
 
     compiler = DeprecatedCompiler()
 
+    _name: ClassVar[Optional[str]]
+
+    # Attributes that packages may define. They have no value here, because Spack uses hasattr() to
+    # tell whether a package defines them.
+    url: Optional[str]
+    urls: List[str]
+    libraries: ClassVar[List[str]]
+    _post_buildcache_install_hook: Callable[[], None]
+
     #: Class level dictionary populated by :func:`~spack.directives.version` directives
     versions: Dict[StandardVersion, Dict[str, Any]]
     #: Class level dictionary populated by :func:`~spack.directives.resource` directives
@@ -602,6 +624,10 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
 
     #: By default do not run tests within package's install()
     run_tests: bool = False
+
+    # Set by the installer
+    stop_before_phase: Optional[str]
+    last_phase: Optional[str]
 
     #: Most packages are NOT extendable. Set to True if you want extensions.
     extendable: bool = False
@@ -817,17 +843,17 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
         return "%s.%s" % (cls.namespace, cls.name)
 
     @classproperty
-    def fullnames(cls):
+    def fullnames(cls: Type["PackageBase"]):
         """Fullnames for this package and any packages from which it inherits."""
         fullnames = []
         for base in cls.__mro__:
             if not spack.repo.is_package_module(base.__module__):
                 break
-            fullnames.append(base.fullname)
+            fullnames.append(base.fullname)  # ty: ignore[unresolved-attribute]
         return fullnames
 
     @classproperty
-    def name(cls):
+    def name(cls: Type["PackageBase"]):
         """The name of this package."""
         if cls._name is None:
             # We cannot know the exact package API version, but we can distinguish between v1
@@ -2719,7 +2745,9 @@ def _for_package_version(pkg, version=None):
     raise fs.InvalidArgsError(pkg, version, **args)
 
 
-def deprecated_version(pkg: PackageBase, version: Union[str, StandardVersion]) -> bool:
+def deprecated_version(
+    pkg: Union[PackageBase, Type[PackageBase]], version: Union[str, StandardVersion]
+) -> bool:
     """Return True iff the version is deprecated.
 
     Arguments:

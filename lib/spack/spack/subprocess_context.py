@@ -132,7 +132,7 @@ class GlobalStateMarshaler:
             from spack.util.s3 import s3_client_cache
 
             web.urlopen._instance = None
-            opener.urlopen._instance = None
+            opener.urlopen._instance = None  # ty: ignore[unresolved-attribute]
             s3_client_cache.clear()
             return
         spack.config.CONFIG = self.config
