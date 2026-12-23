@@ -1286,6 +1286,25 @@ def test_buildcache_create_view_failure(tmp_path, mutable_config, mutable_mock_e
         buildcache(*command_args)
 
 
+def test_buildcache_create_view_multiple_envs(
+    tmp_path, mutable_config, mutable_database, mutable_mock_env_path
+):
+    """A view lists the specs of every environment, without reading them from the mirror"""
+    mirror("add", "--unsigned", "my-mirror", str(tmp_path))
+    specs = mutable_database.query_local("mpileaks")[:2]
+    buildcache("push", "my-mirror", *(s.format("{/hash}") for s in specs))
+
+    # Empty the spec manifests, so that specs can only come from the environments
+    for manifest in tmp_path.glob("v3/manifests/spec/**/*.spec.manifest.json"):
+        manifest.write_text("")
+
+    envs = [create_env_from_concrete_spec(s).path for s in specs]
+    buildcache("update-index", "--name", "test_view", "my-mirror", *envs)
+
+    expected = {d.dag_hash() for s in specs for d in s.traverse()}
+    assert read_specs_in_index(str(tmp_path), "test_view") == expected
+
+
 def test_buildcache_create_view_empty(
     tmp_path, mutable_config, mutable_database, mutable_mock_env_path
 ):

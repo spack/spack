@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 import argparse
-import contextlib
 import enum
 import glob
 import json
@@ -1053,21 +1052,13 @@ def update_view(
     else:
         envs = [spack.cmd.require_active_env(parser)]
 
-    hashes = {h for e in envs for h in e.all_hashes()}
-
-    filter_fn = lambda x: x in hashes
-
-    def _spec_by_hash(spec_hash: str) -> Optional[Spec]:
-        for e in envs:
-            with contextlib.suppress(Exception):
-                return e.get_one_by_hash(spec_hash)
-        return None
+    specs_by_hash = {s.dag_hash(): s for e in envs for s in e.all_specs_generator()}
 
     # If in append mode and there is nothing to
     # append, skip updating the index, otherwise create
     # an index regardless of hashes.
-    if hashes or update_mode != ViewUpdateMode.APPEND:
-        if not hashes:
+    if specs_by_hash or update_mode != ViewUpdateMode.APPEND:
+        if not specs_by_hash:
             # This has to be a tty.warn or else the output is lost for tests
             tty.warn("No specs found for view, creating an empty index")
 
@@ -1078,8 +1069,8 @@ def update_view(
                 mirror_metadata,
                 tmpdir,
                 update_mode == ViewUpdateMode.APPEND,
-                filter_fn=filter_fn,
-                spec_by_hash=_spec_by_hash,
+                filter_fn=specs_by_hash.__contains__,
+                spec_by_hash=specs_by_hash.get,
                 config=spack.config.CONFIG,
             )
 
