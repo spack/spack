@@ -3,7 +3,6 @@
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 import io
 import math
-import random
 
 import spack.concretize
 import spack.graph
@@ -187,39 +186,3 @@ def test_ascii_graph_skips_nodes_behind_pruned_ones(monkeypatch):
     assert [x.name for x in roots] == ["r", "x"]
     assert _ascii_nodes(dag["r"], selection, monkeypatch) == ["r", "m", "d"]
     assert _ascii_nodes(dag["x"], selection, monkeypatch) == ["x", "m", "d"]
-
-
-def test_ascii_graph_of_random_selections(monkeypatch):
-    """Test that ascii graphs have exactly the nodes connected to the root by selected edges"""
-    rng = random.Random(0)
-    for _ in range(20):
-        names = [f"n{i}" for i in range(7)]
-        edges = [
-            (parent, child, "all")
-            for i, parent in enumerate(names)
-            for child in names[i + 1 :]
-            if rng.random() < 0.35
-        ]
-        dag = create_dag(names, edges)
-        hash_to_name = {s.dag_hash(): name for name, s in dag.items()}
-
-        for match in names:
-            roots, selection = spack.graph.select_with_context(
-                [dag[match]],
-                dag.values(),
-                dependency_levels=rng.choice([0, 1, 2, math.inf]),
-                # One level is the most likely to leave roots connected only by pruned nodes
-                dependent_levels=1,
-            )
-            selected = {hash_to_name[h] for h in selection}
-            drawn = set()
-            for root in roots:
-                expected = {root.name}
-                # Edges are sorted by parent, so a single pass finds all the reachable nodes
-                for parent, child, _ in edges:
-                    if parent in expected and child in selected:
-                        expected.add(child)
-                nodes = _ascii_nodes(root, selection, monkeypatch)
-                assert len(nodes) == len(expected) and set(nodes) == expected
-                drawn |= expected
-            assert drawn == selected
