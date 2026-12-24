@@ -383,6 +383,9 @@ def clean_environment():
         # show useful matches.
         env.set("LC_ALL", build_lang)
 
+    # Fixed timestamp for reproducible builds: the release of Spack v1.0.0
+    env.set("SOURCE_DATE_EPOCH", "1753008286")
+
     # Remove any macports installs from the PATH.  The macports ld can
     # cause conflicts with the built-in linker on el capitan.  Solves
     # assembler issues, e.g.:
