@@ -40,7 +40,7 @@ kind of like the graph git shows with ``git log --graph``, e.g.
 
 import enum
 import sys
-from typing import Dict, Iterable, List, Optional, Set, TextIO, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Set, TextIO, Tuple
 
 import spack.context
 import spack.deptypes as dt
@@ -643,7 +643,7 @@ def _edge_in_selection(edge: spack.spec.DependencySpec, selection: Set[str]) -> 
 
 
 def _adjacency(
-    specs: Iterable[spack.spec.Spec], depflag: dt.DepFlag
+    specs: Sequence[spack.spec.Spec], depflag: dt.DepFlag
 ) -> Tuple[Dict[str, spack.spec.Spec], Dict[str, Set[str]], Dict[str, Set[str]]]:
     """Return the nodes, dependencies and dependents in the DAGs of ``specs``, by dag hash."""
     nodes: Dict[str, spack.spec.Spec] = {}
