@@ -1106,6 +1106,30 @@ def test_reindex_removed_prefix_is_not_installed(mutable_database_store, mock_st
     assert mutable_database.query_one("libelf", installed=False)
 
 
+def test_reinstall_after_reindex_restores_path(
+    mutable_database_store: Store, tmp_path: pathlib.Path
+):
+    """Reindexing drops the path of a missing spec, so installing it again must record the path."""
+    mutable_database = mutable_database_store.db
+    spec = mutable_database.query_one("libelf")
+    assert spec is not None
+    prefix = str(spec.prefix)
+
+    # Reindex while libelf is missing from the filesystem
+    shutil.move(prefix, tmp_path / "libelf")
+    mutable_database_store.reindex()
+    record = mutable_database.get_record(spec)
+    assert not record.installed
+    assert record.path is None
+
+    # "Install" libelf again
+    shutil.move(str(tmp_path / "libelf"), prefix)
+    mutable_database.add(spec)
+    record = mutable_database.get_record(spec)
+    assert record.installed
+    assert record.path == prefix
+
+
 def test_reindex_when_all_prefixes_are_removed(mutable_database_store: Store, mock_store: Store):
     mutable_database = mutable_database_store.db
     # Remove all non-external installations from the filesystem
