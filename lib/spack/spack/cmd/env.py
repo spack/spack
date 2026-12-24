@@ -550,7 +550,7 @@ def _env_untrack_or_remove(
     # build a task list of environments and bad env names to remove
     envs_to_remove = [e for e in all_valid_envs if e.name in env_names_to_remove]
     bad_env_names_to_remove = env_names_to_remove - {e.name for e in envs_to_remove}
-    for remove_env in envs_to_remove:
+    for remove_env in list(envs_to_remove):
         for env in all_valid_envs:
             # don't check if an environment is included to itself
             if env.name == remove_env.name:
@@ -563,7 +563,8 @@ def _env_untrack_or_remove(
                     tty.warn(msg)
                 else:
                     tty.error(msg)
-                    envs_to_remove.remove(remove_env)
+                    if remove_env in envs_to_remove:
+                        envs_to_remove.remove(remove_env)
 
     # ask the user if they really want to remove the known environments
     # force should do the same as yes to all here following the semantics of rm
