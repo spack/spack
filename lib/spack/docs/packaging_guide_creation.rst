@@ -2719,6 +2719,87 @@ These mixins should be used as additional base classes for your package, in addi
 
 In the example above ``Cp2k`` inherits the variants and conflicts defined by ``CudaPackage``.
 
+.. _dropping_directives:
+
+Removing inherited directives
+-----------------------------
+
+A package inherits directives from its base classes.
+When an inherited directive does not apply to the derived package, use the corresponding ``drop_*`` directive to remove it instead of copying the base package and its metadata.
+For example:
+
+.. code-block:: python
+
+   class Parent(Package):
+       depends_on("mpi@3:", when="@2:")
+       conflicts("%gcc@14:")
+
+   class Child(Parent):
+       drop_depends_on("mpi", when="@4:")
+       drop_conflicts("%gcc")
+
+``drop_depends_on()`` matches inherited dependency specs by satisfaction, so the more general target ``mpi`` matches ``mpi@3:``.
+The ``when="@4:"`` argument limits the removal to versions ``4`` and newer; the dependency is retained for ``@2:3``.
+Similarly, ``drop_conflicts("%gcc")`` removes the more specific inherited conflict with ``%gcc@14:``.
+
+Spec-bearing drop directives use satisfaction matching.
+These are ``drop_can_splice()``, ``drop_conflicts()``, ``drop_depends_on()``, ``drop_deprecated()``, ``drop_provides()``, and ``drop_requires()``.
+When a target differs from an inherited spec only by its top-level version constraint, most of these directives subtract the target versions from the inherited spec.
+For example:
+
+.. code-block:: python
+
+   depends_on("mpi")
+   drop_depends_on("mpi@3:")
+
+is equivalent to retaining ``depends_on("mpi@:2")``.
+``drop_requires()`` is different: each ``requires()`` invocation is an atomic requirement group.
+If any member of the group satisfies the target, the entire group is removed; requirement members are never rewritten, since doing so could strengthen the requirement.
+
+Other drop directives identify entries by the value natural to the corresponding directive: ``drop_variant()`` and ``drop_resource()`` match names, ``drop_license()`` matches the SPDX expression, ``drop_maintainers()`` matches maintainer names, and ``drop_patch()`` matches the patch.
+``drop_version()`` accepts a version constraint or list, so an unadorned prefix can remove several declared versions while ``=`` removes only an exact version:
+
+.. code-block:: python
+
+   drop_version("14")                 # remove 14, 14.1, 14.2.0, ...
+   drop_version("=4.9.2,5.4.0:8")    # remove 4.9.2 and versions from 5.4.0 through 8
+
+Each targeted drop has a ``drop_all_*`` counterpart, including ``drop_all_versions()``, ``drop_all_depends_on()``, and ``drop_all_patches()``.
+The drop-all name otherwise follows the original directive name; for example, use ``drop_all_conflicts()``, ``drop_all_depends_on()``, ``drop_all_provides()``, and ``drop_all_requires()``.
+A version-only ``when=`` argument can limit a drop-all directive in the same way as a targeted drop.
+``drop_all_versions()`` and ``drop_all_maintainers()`` cannot be conditional because their metadata has no ``when`` condition.
+
+The ``when=`` argument of a drop directive is intentionally more restrictive than the argument on other directives.
+It may contain only package versions, because removing part of an inherited condition requires computing its complement.
+Package names, variants, compiler constraints, dependencies, architecture constraints, compiler flags, and Git versions are not supported.
+Exact prerelease constraints are also unsupported in drop conditions and spec-bearing drop targets; use the equivalent unadorned constraint instead, such as ``@1.0-alpha`` rather than ``@=1.0-alpha``.
+An unadorned prerelease constraint matches the same single prerelease while having a representable complement.
+
+``extends()`` records both an extension relationship and dependency metadata.
+``drop_extends()`` removes only the extension relationship, so it cannot accidentally remove an independently declared dependency.
+To undo all effects of an inherited extension, remove the dependencies explicitly:
+
+.. code-block:: python
+
+   drop_extends("python")
+   drop_depends_on("python")
+   drop_depends_on("python-venv")
+
+The last dependency is generated when extending Python.
+Likewise, ``drop_all_extends()`` leaves dependency metadata intact.
+
+Redistribution restrictions can be removed independently.
+Pass ``source=True`` or ``binary=True`` to select the restriction to remove; at least one must be selected.
+To remove both restrictions, pass both arguments:
+
+.. code-block:: python
+
+   drop_redistribute(source=True, when="@2:")
+   drop_redistribute(source=True, binary=True, when="@4:")
+
+The first directive permits source redistribution for versions ``2`` and newer without changing the binary redistribution policy.
+The second permits both source and binary redistribution for versions ``4`` and newer.
+
 .. index::
    single: directive; maintainers
    :name: maintainers

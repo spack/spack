@@ -388,6 +388,24 @@ class StandardVersion(ConcreteVersion):
             return self if self == other else VersionList()
         return other.intersection(self)
 
+    def complement(self) -> "VersionList":
+        """Everything except this exact version, i.e. ``[typemin, self)`` and
+        ``(self, typemax]``. Mirrors :meth:`ClosedOpenRange.complement` for the degenerate
+        case of a single version (``@=x``), which appears as a bare ``StandardVersion`` in a
+        ``VersionList``. Needed so that ``drop_*`` directives with a ``when="@=x"`` clause can
+        compute the complement of the removal range (see PR #48947)."""
+        if self <= StandardVersion.typemin():
+            return VersionList(
+                [ClosedOpenRange(_exact_version_successor(self), StandardVersion.typemax())]
+            )
+
+        below = ClosedOpenRange(StandardVersion.typemin(), self)
+        if self >= StandardVersion.typemax():
+            return VersionList([below])
+
+        above = ClosedOpenRange(_exact_version_successor(self), StandardVersion.typemax())
+        return VersionList([below, above])
+
     def isdevelop(self) -> bool:
         """Triggers on the special case of the ``@develop-like`` version."""
         return any(
@@ -892,6 +910,19 @@ class ClosedOpenRange(VersionType):
 
         raise TypeError(f"'intersection()' not supported for instances of {type(other)}")
 
+    def complement(self):
+        if self.lo <= StandardVersion.typemin():
+            if self.hi >= StandardVersion.typemax():
+                return VersionList()
+            return ClosedOpenRange(self.hi, StandardVersion.typemax())
+
+        if self.hi >= StandardVersion.typemax():
+            return ClosedOpenRange(StandardVersion.typemin(), self.lo)
+
+        below = ClosedOpenRange(StandardVersion.typemin(), self.lo)
+        above = ClosedOpenRange(self.hi, StandardVersion.typemax())
+        return below.union(above)
+
 
 def _is_ranged_ref(v: VersionType) -> bool:
     """Whether ``v`` is a git ref constrained to a range, rather than assigned a version."""
@@ -1156,6 +1187,16 @@ class VersionList(VersionType):
         self.versions = isection.versions
         return changed
 
+    def complement(self) -> "VersionList":
+        """Find the complement of this VersionList.
+
+        Return a new VersionList that contains all versions not in this list.
+        """
+        result = VersionList(ver(":"))
+        for val in self:
+            result.intersect(val.complement())  # Using De Morgan's Laws
+        return result
+
     def __getitem__(self, index):
         return self.versions[index]
 
@@ -1270,6 +1311,23 @@ def _prev_version_str_component(v: VersionStrComponent) -> VersionStrComponent:
             break
 
     return VersionStrComponent(data)
+
+
+def _exact_version_successor(v: StandardVersion) -> StandardVersion:
+    """Return the least version greater than the exact version ``v``."""
+    release, prerelease = v.version
+    if prerelease[0] != FINAL:
+        if len(prerelease) > 1:
+            prerelease = (prerelease[0], prerelease[1] + 1)
+            separators = v.separators
+        else:
+            prerelease = (prerelease[0], 0)
+            separators = v.separators + ("",)
+        return StandardVersion("", (release, prerelease), separators)
+
+    release = release + (VersionStrComponent("A"),)
+    separators = v.separators[:-1] + (v.separators[-1] or ".", "-", "")
+    return StandardVersion("", (release, (ALPHA,)), separators)
 
 
 def _next_version(v: StandardVersion) -> StandardVersion:
