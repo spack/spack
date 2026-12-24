@@ -296,3 +296,31 @@ class TestSpecList:
             ],
         )
         assert len(result.specs) == 1
+
+    @pytest.mark.regression("18049")
+    def test_spec_list_nested_matrix_without_names(self):
+        """The package name can come from the outer matrix, when the nested one sets variants"""
+        parser = SpecListParser()
+        parser.parse_definitions(
+            data=[
+                {
+                    "versions": [
+                        "@2.1",
+                        {
+                            "matrix": [["@2.2", "@2.3"], ["+debug", "~debug"]],
+                            "exclude": ["@2.2~debug"],
+                        },
+                    ]
+                }
+            ]
+        )
+        result = parser.parse_user_specs(
+            name="specs", yaml_list=[{"matrix": [["mpileaks"], ["$versions"]]}]
+        )
+
+        assert result.specs == [
+            Spec("mpileaks@2.1"),
+            Spec("mpileaks@2.2+debug"),
+            Spec("mpileaks@2.3+debug"),
+            Spec("mpileaks@2.3~debug"),
+        ]
