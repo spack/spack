@@ -125,6 +125,13 @@ recipes. To do that, you should visit the
 If you want to contribute to Spack itself, you can submit a pull request
 to the [spack repository](https://github.com/spack/spack) (this repository).
 
+AI-assisted contributions
+------------------------
+Read [Spack's AI usage policy](https://github.com/spack/governance/blob/main/AI-POLICY.md).
+
+Contributors are responsible for understanding and reviewing everything they submit.
+AI-assisted pull requests must be disclosed, and AI tools cannot be authors or co-authors.
+
 Your PR must:
 
   1. Make ``develop`` the destination branch;
