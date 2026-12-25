@@ -21,6 +21,7 @@ import spack.util.lang
 import spack.util.libc
 import spack.util.module_cmd
 import spack.util.path
+from spack.languages import COMPILER_WRAPPER_LANGUAGES
 from spack.util import tty
 from spack.util.environment import filter_system_paths
 from spack.util.file_cache import FileCache
@@ -345,11 +346,11 @@ def compiler_spec(node: spack.spec.Spec) -> Optional[spack.spec.Spec]:
     it returns :obj:`None`.
 
     Use of this function is *discouraged*, because a single spec can have multiple compilers
-    associated with it, and this function only returns one of them. It can be better to refer to
+    associated with it, and this function only returns one of them. It is better to refer to
     compilers on a per-language basis, through the language virtuals: ``spec["c"]``,
     ``spec["cxx"]``, and ``spec["fortran"]``.
     """
-    for language in ("c", "cxx", "fortran"):
+    for language in COMPILER_WRAPPER_LANGUAGES:
         candidates = node.dependencies(virtuals=[language])
         if candidates:
             break
