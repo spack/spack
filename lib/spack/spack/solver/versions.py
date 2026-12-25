@@ -17,6 +17,8 @@ class Provenance(enum.IntEnum):
     PACKAGES_YAML_GIT_VERSION = enum.auto()
     # A package requirement
     PACKAGE_REQUIREMENT = enum.auto()
+    # A git version in a depends_on directive
+    DEPENDS_ON = enum.auto()
     # A 'package.py' file
     PACKAGE_PY = enum.auto()
     # An installed spec

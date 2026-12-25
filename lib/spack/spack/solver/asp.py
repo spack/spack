@@ -2067,6 +2067,35 @@ class SpackSolverSetup:
 
             self.possible_versions[s.name][version].append(origin)
 
+    def define_ad_hoc_versions_from_dependencies(self, pkgs, *, require_checksum: bool):
+        """Add concrete git versions mentioned in ``depends_on`` directives.
+
+        A dependency such as ``depends_on("foo@git.v1.0=develop")`` constrains
+        ``foo`` to a git ref that is not declared in ``foo``'s package.py, so
+        without registering it here the solver has no possible version that
+        can satisfy the dependency constraint. This mirrors what
+        ``define_ad_hoc_versions_from_specs`` does for CLI/dev specs, but is
+        restricted to git versions: an undeclared standard version in a
+        ``depends_on`` remains unsatisfiable.
+        """
+        for pkg_name in pkgs:
+            if pkg_name in self.possible_virtuals:
+                continue
+            pkg_cls = self.clauses.pkg_class(pkg_name)
+            for deps_by_name in pkg_cls.dependencies.values():
+                for dep in deps_by_name.values():
+                    for s in traverse.traverse_nodes([dep.spec]):
+                        version = s.versions.concrete
+                        if not isinstance(version, vn.GitVersion):
+                            continue
+                        if s.name in self.possible_virtuals:
+                            continue
+                        if any(v == version for v in self.possible_versions[s.name]):
+                            continue
+                        if require_checksum and not _is_checksummed_git_version(version):
+                            continue
+                        self.possible_versions[s.name][version].append(Provenance.DEPENDS_ON)
+
     def _supported_targets(self, compiler_name, compiler_version, targets):
         """Get a list of which targets are supported by the compiler.
 
@@ -2626,6 +2655,7 @@ class SpackSolverSetup:
         self.define_ad_hoc_versions_from_specs(
             dev_specs, Provenance.DEV_SPEC, require_checksum=checksummed
         )
+        self.define_ad_hoc_versions_from_dependencies(self.pkgs, require_checksum=checksummed)
         self.validate_and_define_versions_from_requirements(require_checksum=checksummed)
 
         # Global deprecation-check scope (runtime vs. the whole DAG)

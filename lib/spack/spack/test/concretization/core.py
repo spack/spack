@@ -3600,6 +3600,21 @@ def test_relationship_git_versions_and_commit_variant(version_str):
         assert "commit" not in spec.variants
 
 
+@pytest.mark.regression("50171")
+@pytest.mark.usefixtures("mutable_config", "mock_packages")
+def test_depends_on_git_version():
+    """A git version in a depends_on directive should be concretizable.
+
+    git-version-dep depends on ``git-ref-package@git.v2.1.5=develop+opt``,
+    a git ref that is not declared in git-ref-package's package.py.
+    """
+    spec = spack.concretize.concretize_one("git-version-dep")
+    dep = spec["git-ref-package"]
+    assert str(dep.version) == "git.v2.1.5=develop"
+    assert dep.satisfies("@develop")
+    assert dep.satisfies("+opt")
+
+
 @pytest.mark.usefixtures("install_mockery")
 def test_abstract_commit_spec_reuse(mutable_config: Configuration):
     commit = "abcd" * 10
