@@ -1,6 +1,7 @@
 # Copyright Spack Project Developers. See COPYRIGHT file for details.
 #
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
+import hashlib
 import os
 import pathlib
 import shutil
@@ -10,9 +11,12 @@ import pytest
 import spack.concretize
 import spack.config
 import spack.environment as ev
+import spack.fetch_strategy
 import spack.package_base
+import spack.repo
 import spack.spec
 import spack.stage
+import spack.util.crypto
 import spack.util.filesystem as fs
 import spack.util.git
 from spack.config import Configuration
@@ -430,3 +434,69 @@ def test_develop_with_devpath_staging(
             pass
         else:
             assert os.path.exists(expected_resource_path)
+
+
+@pytest.mark.regression("53481")
+@pytest.mark.parametrize("sha256_matches", [True, False])
+def test_develop_with_devpath_url_patch(
+    sha256_matches,
+    mutable_mock_env_path,
+    mutable_config,
+    mock_packages,
+    repo_builder,
+    tmp_path: pathlib.Path,
+    mock_stage,
+):
+    """URL patches are fetched, verified and applied when the develop path already exists,
+    while sources and resources are still not fetched."""
+    patch_file = tmp_path / "fix.patch"
+    patch_file.write_text(
+        "--- a/message.txt\n+++ b/message.txt\n@@ -1 +1 @@\n-broken\n+fixed\n", encoding="utf-8"
+    )
+    sha256 = spack.util.crypto.checksum(hashlib.sha256, str(patch_file))
+    if not sha256_matches:
+        sha256 = "0" * 64
+
+    # Fetching the source or the resource fails, since neither of these files exists
+    missing = (tmp_path / "missing.tar.gz").as_uri()
+    repo_builder.add_package("url-patched")
+    pathlib.Path(repo_builder._recipe_filename("url-patched")).write_text(
+        f"""\
+from spack.package import *
+
+from ...build_systems.test_build_system import Package
+
+
+class UrlPatched(Package):
+    url = "{missing}"
+
+    version("1.0", sha256="{"1" * 64}")
+
+    resource(name="extra", url="{missing}", sha256="{"2" * 64}")
+
+    patch("{patch_file.as_uri()}", sha256="{sha256}")
+""",
+        encoding="utf-8",
+    )
+
+    develop_dir = tmp_path / "develop"
+    develop_dir.mkdir()
+    (develop_dir / "message.txt").write_text("broken\n", encoding="utf-8")
+
+    env("create", "test")
+    with spack.repo.use_repositories(repo_builder.root, override=False), ev.read("test") as e:
+        e.add("url-patched@=1.0")
+        e.concretize()
+        e.write()
+        develop(f"--path={develop_dir}", "url-patched@=1.0")
+
+        (spec,) = e.concrete_roots()
+        with spec.package.stage:
+            if sha256_matches:
+                spec.package.do_patch()
+            else:
+                with pytest.raises(spack.fetch_strategy.ChecksumError):
+                    spec.package.do_patch()
+
+    expected = "fixed\n" if sha256_matches else "broken\n"
+    assert (develop_dir / "message.txt").read_text(encoding="utf-8") == expected
