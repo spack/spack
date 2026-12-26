@@ -11,6 +11,7 @@ import pytest
 
 import spack.util.url
 from spack.util import compression
+from spack.util.filesystem import working_dir
 
 
 @pytest.fixture(params=spack.util.url.ALLOWED_ARCHIVE_TYPES)
@@ -180,15 +181,15 @@ def test_strip_compression_extension_preserves_basename_tokens():
     assert spack.util.url.strip_compression_extension("/tmp/tgz-1.0.tgz") == "/tmp/tgz-1.0.tar"
 
 
-def test_compressed_tgz_decompression_preserves_basename_contents(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
+def test_compressed_tgz_decompression_preserves_basename_contents(tmp_path):
     archive = tmp_path / "tgz-1.0.tgz"
     with gzip.open(archive, "wb") as f:
         f.write(b"contracted archive contents")
 
-    decompressed = compression.decompressor_for(str(archive), "gz")(str(archive))
-    assert Path(decompressed) == tmp_path / "tgz-1.0.tar"
-    assert (tmp_path / "tgz-1.0.tar").read_bytes() == b"contracted archive contents"
+    with working_dir(str(tmp_path)):
+        decompressed = compression.decompressor_for(str(archive), "gz")(str(archive))
+        assert Path(decompressed) == tmp_path / "tgz-1.0.tar"
+        assert (tmp_path / "tgz-1.0.tar").read_bytes() == b"contracted archive contents"
 
 
 @pytest.mark.parametrize(
