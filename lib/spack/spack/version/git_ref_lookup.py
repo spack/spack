@@ -31,8 +31,10 @@ _BUILD = rf"\+{_SEPARATED_IDENT}"
 _SEMVER = rf"{_VERSION_CORE}(?:{_PRERELEASE})?(?:{_BUILD})?"
 
 # clamp on the end, so versions like v1.2.3-rc1 will match
-# without the leading 'v'.
-SEMVER_REGEX = re.compile(rf"{_SEMVER}$")
+# without the leading 'v'. The lookbehind stops a match from starting
+# in the middle of a longer dotted version, so v0.9.8.7 does not
+# match as 9.8.7.
+SEMVER_REGEX = re.compile(rf"(?<![0-9.]){_SEMVER}$")
 
 
 class GitRefLookup:
