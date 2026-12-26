@@ -469,7 +469,7 @@ For an alphabetic list of every documented keyword and environment variable, see
    deprecate
    deprecation
       Marking a version (or whole package) as no longer supported.
-      Package authors set ``deprecated=True`` on a ``version(...)`` :term:`directive`; ``spack install`` then warns and prompts before fetching such a version (``spack install --deprecated`` or ``config:deprecated:true`` skips the check), and ``spack info`` lists it under "Deprecated versions".
+      Package authors use the ``deprecated()`` :term:`directive`; ``spack install`` then warns and prompts before fetching such a version (``spack install --deprecated`` or ``config:deprecated:true`` skips the check), and ``spack info`` lists it under "Deprecated versions".
       Distinct from ``spack deprecate``, which replaces one installed spec with another in the :term:`store` by symlinking the old :term:`prefix` at the new one.
       See :ref:`deprecate`.
 
