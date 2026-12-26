@@ -537,7 +537,7 @@ def test_mirror_matches(mock_packages, mutable_config):
 
 @pytest.mark.regression("53466")
 def test_mirror_url_from_env_var_resolves_correctly(monkeypatch):
-    """Prior attemtps to detect a file or url skipped variable expansion
+    """Prior attempts to detect a file or url skipped variable expansion
     This lead to a variable expansion being treated as an abs file path plus the url
     """
     expected_url = "http://somemirror:80"

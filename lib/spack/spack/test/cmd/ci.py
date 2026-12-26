@@ -654,7 +654,7 @@ def test_ci_rebuild_mock_failure_to_push(
     # Mock failure to push to the build cache
     def mock_push_or_raise(*args, **kwargs):
         raise spack.binary_distribution.PushToBuildCacheError(
-            "Encountered problem pushing binary <url>: <expection>"
+            "Encountered problem pushing binary <url>: <exception>"
         )
 
     monkeypatch.setattr(spack.binary_distribution.Uploader, "push_or_raise", mock_push_or_raise)

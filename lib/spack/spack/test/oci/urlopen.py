@@ -586,7 +586,7 @@ def test_image_reference_str():
     [
         # white space issue
         " example.com/image",
-        # not alpha-numeric
+        # not alphanumeric
         "hello#world:latest",
     ],
 )

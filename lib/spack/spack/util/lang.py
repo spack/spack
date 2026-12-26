@@ -320,7 +320,7 @@ def lazy_lexicographic_ordering(cls, set_hash=True):
     to complete. Instead of tuples, we simply make functions that lazily
     yield what would've been in the tuple. The
     ``@lazy_lexicographic_ordering`` decorator handles the details of
-    implementing comparison operators, and the ``Widget`` implementor
+    implementing comparison operators, and the ``Widget`` implementer
     only has to worry about writing ``_cmp_iter``, and making sure the
     elements in it are also comparable.
 
