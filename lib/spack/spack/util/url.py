@@ -541,10 +541,18 @@ def expand_contracted_extension_in_path(
     if extension is None:
         return path_or_url
 
+    extension = extension.strip(".")
     expanded = expand_contracted_extension(extension)
-    if expanded != extension:
-        return re.sub(rf"{extension}", rf"{expanded}", path_or_url)
-    return path_or_url
+    if expanded == extension:
+        return path_or_url
+
+    prefix, suffix = split_url_on_sourceforge_suffix(path_or_url)
+    contracted_suffix = f".{extension}"
+    if not prefix.endswith(contracted_suffix):
+        return path_or_url
+
+    prefix = prefix[: -len(contracted_suffix)] + f".{expanded}"
+    return prefix + suffix
 
 
 def compression_ext_from_compressed_archive(extension: str) -> Optional[str]:

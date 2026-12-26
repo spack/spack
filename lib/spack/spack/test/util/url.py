@@ -3,11 +3,15 @@
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 """Tests for spack.util.url functions"""
 
+import gzip
 import itertools
+from pathlib import Path
 
 import pytest
 
 import spack.util.url
+from spack.util import compression
+from spack.util.filesystem import working_dir
 
 
 @pytest.fixture(params=spack.util.url.ALLOWED_ARCHIVE_TYPES)
@@ -171,6 +175,80 @@ def test_strip_compression_extension(archive_and_expected):
         assert stripped == "Foo.tar" or stripped == "Foo.TAR"
     else:
         assert stripped == "Foo"
+
+
+def test_strip_compression_extension_preserves_basename_tokens():
+    assert spack.util.url.strip_compression_extension("/tmp/tgz-1.0.tgz") == "/tmp/tgz-1.0.tar"
+
+
+def test_compressed_tgz_decompression_preserves_basename_contents(tmp_path):
+    archive = tmp_path / "tgz-1.0.tgz"
+    with gzip.open(archive, "wb") as f:
+        f.write(b"contracted archive contents")
+
+    with working_dir(str(tmp_path)):
+        decompressed = compression.decompressor_for(str(archive), "gz")(str(archive))
+        assert Path(decompressed) == tmp_path / "tgz-1.0.tar"
+        assert (tmp_path / "tgz-1.0.tar").read_bytes() == b"contracted archive contents"
+
+
+@pytest.mark.parametrize(
+    "path_or_url,expected",
+    [
+        # Host, directory, and basename tokens must not be expanded
+        ("https://tgz.example.org/tgz-1.0.tgz", "https://tgz.example.org/tgz-1.0.tar.gz"),
+        (
+            "https://example.org/tgz/tbz/txz/archive.tbz2",
+            "https://example.org/tgz/tbz/txz/archive.tar.bz2",
+        ),
+        # All supported contracted extensions expand at the end of the path
+        ("https://tbz.example.org/tbz-1.0.tbz", "https://tbz.example.org/tbz-1.0.tar.bz2"),
+        ("https://tbz2.example.org/tbz2-1.0.tbz2", "https://tbz2.example.org/tbz2-1.0.tar.bz2"),
+        ("https://txz.example.org/txz-1.0.txz", "https://txz.example.org/txz-1.0.tar.xz"),
+        # SourceForge download suffix is preserved
+        (
+            "https://sourceforge.net/projects/tgz/files/tgz-1.0/tgz-1.0.tgz/download",
+            "https://sourceforge.net/projects/tgz/files/tgz-1.0/tgz-1.0.tar.gz/download",
+        ),
+        (
+            "https://sf.net/projects/tar/files/tar-1.0/tar-1.0.txz/download",
+            "https://sf.net/projects/tar/files/tar-1.0/tar-1.0.tar.xz/download",
+        ),
+        # Unknown extensions and paths without a contracted suffix are unchanged
+        ("https://tgz.example.org/tgz-1.0.tar.gz", "https://tgz.example.org/tgz-1.0.tar.gz"),
+        ("https://tgz.example.org/tgz-1.0.unknown", "https://tgz.example.org/tgz-1.0.unknown"),
+        ("https://tgz.example.org/tgz-1.0", "https://tgz.example.org/tgz-1.0"),
+        ("https://example.org/foo.tgz.txt", "https://example.org/foo.tgz.txt"),
+        (
+            "https://sourceforge.net/projects/tgz/files/tgz-1.0/tgz-1.0.zip/download",
+            "https://sourceforge.net/projects/tgz/files/tgz-1.0/tgz-1.0.zip/download",
+        ),
+    ],
+)
+def test_expand_contracted_extension_in_path(path_or_url, expected):
+    assert spack.util.url.expand_contracted_extension_in_path(path_or_url) == expected
+
+
+@pytest.mark.parametrize(
+    "path_or_url,extension,expected",
+    [
+        ("tgz-1.0.tgz", "tgz", "tgz-1.0.tar.gz"),
+        ("tgz-1.0.tgz", ".tgz", "tgz-1.0.tar.gz"),
+        (
+            "https://tgz.example.org/tgz-1.0.tbz2",
+            "tbz2",
+            "https://tgz.example.org/tgz-1.0.tar.bz2",
+        ),
+        ("tgz-1.0.tgz", "tbz", "tgz-1.0.tgz"),
+        ("tgz-1.0.tgz", "tar.gz", "tgz-1.0.tgz"),
+        ("tgz-1.0.tgz", "zip", "tgz-1.0.tgz"),
+    ],
+)
+def test_expand_contracted_extension_in_path_explicit(path_or_url, extension, expected):
+    assert (
+        spack.util.url.expand_contracted_extension_in_path(path_or_url, extension=extension)
+        == expected
+    )
 
 
 def test_allowed_archive(archive_and_expected):
