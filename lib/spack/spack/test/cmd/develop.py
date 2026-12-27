@@ -22,6 +22,7 @@ from spack.main import SpackCommand
 from spack.version.git_ref_lookup import GitRefLookup
 
 add = SpackCommand("add")
+concretize = SpackCommand("concretize")
 develop = SpackCommand("develop")
 env = SpackCommand("env")
 
@@ -430,3 +431,87 @@ def test_develop_with_devpath_staging(
             pass
         else:
             assert os.path.exists(expected_resource_path)
+
+
+@pytest.mark.regression("46546")
+def test_concretize_warns_unused_dev_specs(
+    mutable_mock_env_path, mock_packages, mutable_config, tmp_path: pathlib.Path
+):
+    """`spack concretize` warns about develop entries unused by any concrete spec."""
+    dev_dir = tmp_path / "dev_zlib"
+    dev_dir.mkdir()
+
+    env("create", "test")
+    with ev.read("test"):
+        add("mpich@1.0")
+        develop("--no-clone", "-p", str(dev_dir), "zlib@1.2.13")
+
+        output = concretize("-f")
+        assert (
+            "develop spec for 'zlib' was not used by any concrete spec in the environment"
+            in output
+        )
+
+        # --quiet suppresses the warning
+        quiet_output = concretize("-f", "--quiet")
+        assert "develop spec for 'zlib' was not used" not in quiet_output
+
+        # Once the dev package is actually used, no warning is emitted
+        add("zlib")
+        used_output = concretize("-f")
+        assert "develop spec for 'zlib' was not used" not in used_output
+
+
+@pytest.mark.regression("46546")
+def test_concretize_no_warning_when_dev_spec_used_as_dependency(
+    mutable_mock_env_path, mock_packages, mutable_config, tmp_path: pathlib.Path
+):
+    """No warning is emitted when a develop entry is used as a transitive dependency."""
+    dev_dir = tmp_path / "dev_mpich"
+    dev_dir.mkdir()
+
+    env("create", "test")
+    with ev.read("test"):
+        add("hdf5 ^mpich@1.0")
+        develop("--no-clone", "-p", str(dev_dir), "mpich@1.0")
+
+        output = concretize("-f")
+        assert "develop spec for 'mpich' was not used" not in output
+
+
+@pytest.mark.regression("46546")
+def test_concretize_warns_unused_dev_specs_in_group_override(
+    mutable_mock_env_path, mock_packages, mutable_config, tmp_path: pathlib.Path
+):
+    """Unused develop entries declared in a spec group's config override trigger a warning."""
+    unused_dir = tmp_path / "dev_zlib"
+    used_dir = tmp_path / "dev_mpich"
+    unused_dir.mkdir()
+    used_dir.mkdir()
+
+    manifest = f"""\
+spack:
+  specs:
+    - mpich@1.0
+    - group: custom
+      override:
+        develop:
+          mpich:
+            spec: mpich@1.0
+            path: "{used_dir.as_posix()}"
+          zlib:
+            spec: zlib@1.2.13
+            path: "{unused_dir.as_posix()}"
+      specs:
+        - mpich@1.0
+"""
+    manifest_file = tmp_path / "spack.yaml"
+    manifest_file.write_text(manifest, encoding="utf-8")
+    env("create", "test_group", str(manifest_file))
+    with ev.read("test_group"):
+        output = concretize("-f")
+
+    assert (
+        "develop spec for 'zlib' was not used by any concrete spec in the environment" in output
+    )
+    assert "develop spec for 'mpich' was not used" not in output

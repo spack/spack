@@ -2247,6 +2247,22 @@ class Environment:
         marked roots and dependencies."""
         self._warn_skipped(self._root_status())
 
+    def warn_unused_dev_specs(self) -> None:
+        """Warns about develop entries that do not match any concrete spec in the environment."""
+        dev_names: Dict[str, None] = dict.fromkeys(self.dev_specs)
+        for group in self.manifest.groups():
+            with self.config_override_for_group(group=group):
+                dev_names.update(dict.fromkeys(self.dev_specs))
+        if not dev_names:
+            return
+        concrete_dev_pkg_names = {s.name for s in self.all_specs_generator() if s.is_develop}
+        for name in dev_names:
+            if name not in concrete_dev_pkg_names:
+                tty.warn(
+                    f"develop spec for '{name}' was not used by any concrete spec "
+                    "in the environment"
+                )
+
     @staticmethod
     def _warn_skipped(status: _RootStatus) -> None:
         for root in status.marked.values():
