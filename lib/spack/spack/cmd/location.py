@@ -35,7 +35,7 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
         "-i",
         "--install-dir",
         action="store_true",
-        help="install prefix for spec (spec need not be installed)",
+        help="installation prefix for a spec (must be installed)",
     )
     directories.add_argument(
         "-p",
