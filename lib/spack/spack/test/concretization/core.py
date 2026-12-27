@@ -1573,6 +1573,44 @@ spack:
             second_spec = spack.concretize.concretize_one(second_spec)
         assert first_spec.dag_hash() != second_spec.dag_hash()
 
+    @pytest.mark.regression("34680")
+    @pytest.mark.parametrize("reuse", [False, True])
+    def test_concretize_hash_of_dev_build_spec(
+        self,
+        reuse,
+        tmp_path: pathlib.Path,
+        temporary_store: Store,
+        mutable_config: Configuration,
+    ):
+        """Test that concretizing against an explicit /hash of a dev-build spec succeeds."""
+        dev_path1 = tmp_path / "dev1"
+        dev_path2 = tmp_path / "dev2"
+        dev_path1.mkdir()
+        dev_path2.mkdir()
+
+        dev_dep = spack.concretize.concretize_one(f"dev-build-test-install dev_path={dev_path1}")
+        temporary_store.db.add(dev_dep)
+
+        with mutable_config.override("concretizer:reuse", reuse):
+            # Explicit ^/hash dependency on an installed dev-build package
+            dependent = spack.concretize.concretize_one(
+                f"dev-build-test-dependent ^/{dev_dep.dag_hash()}"
+            )
+            assert dependent["dev-build-test-install"].dag_hash() == dev_dep.dag_hash()
+            assert dependent["dev-build-test-install"].variants["dev_path"].value == str(dev_path1)
+
+            # Explicit /hash as root spec
+            root = spack.concretize.concretize_one(f"/{dev_dep.dag_hash()}")
+            assert root.dag_hash() == dev_dep.dag_hash()
+            assert root.variants["dev_path"].value == str(dev_path1)
+
+            # Different dev_path must not reuse the installed dev-build hash
+            other_dev = spack.concretize.concretize_one(
+                f"dev-build-test-dependent ^dev-build-test-install dev_path={dev_path2}"
+            )
+            assert other_dev["dev-build-test-install"].dag_hash() != dev_dep.dag_hash()
+            assert other_dev["dev-build-test-install"].variants["dev_path"].value == str(dev_path2)
+
     @pytest.mark.regression("20292")
     @pytest.mark.parametrize(
         "context",
