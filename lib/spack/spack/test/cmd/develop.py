@@ -525,9 +525,9 @@ def test_warn_unused_dev_specs_same_name_across_groups(
     package name in another group, while a global develop entry used in one group should not
     falsely warn for groups that do not use it.
     """
-    from spack.spec import Spec
     import spack.environment.environment as env_mod
     from spack.environment.environment import ConcretizedRootInfo
+    from spack.spec import Spec
 
     dir_a = tmp_path / "dev_mpich_a"
     dir_b = tmp_path / "dev_mpich_b"
@@ -594,9 +594,9 @@ def test_warn_unused_dev_specs_global_entry_used_in_one_group(
     mutable_mock_env_path, mock_packages, mutable_config, tmp_path: pathlib.Path, monkeypatch
 ):
     """A top-level develop entry used by at least one group must not emit a warning."""
-    from spack.spec import Spec
     import spack.environment.environment as env_mod
     from spack.environment.environment import ConcretizedRootInfo
+    from spack.spec import Spec
 
     dir_global = tmp_path / "dev_mpich_global"
     dir_global.mkdir()
