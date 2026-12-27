@@ -515,3 +515,130 @@ spack:
         "develop spec for 'zlib' was not used by any concrete spec in the environment" in output
     )
     assert "develop spec for 'mpich' was not used" not in output
+
+
+@pytest.mark.regression("46546")
+def test_warn_unused_dev_specs_same_name_across_groups(
+    mutable_mock_env_path, mock_packages, mutable_config, tmp_path: pathlib.Path, monkeypatch
+):
+    """A concrete dev spec in one group must not mask an unused develop entry with the same
+    package name in another group, while a global develop entry used in one group should not
+    falsely warn for groups that do not use it.
+    """
+    from spack.spec import Spec
+    import spack.environment.environment as env_mod
+    from spack.environment.environment import ConcretizedRootInfo
+
+    dir_a = tmp_path / "dev_mpich_a"
+    dir_b = tmp_path / "dev_mpich_b"
+    dir_a.mkdir()
+    dir_b.mkdir()
+
+    manifest = f"""\
+spack:
+  specs:
+    - group: group_a
+      override:
+        develop:
+          mpich:
+            spec: mpich@1.0
+            path: "{dir_a.as_posix()}"
+      specs:
+        - mpich@1.0
+    - group: group_b
+      override:
+        develop:
+          mpich:
+            spec: mpich@1.0
+            path: "{dir_b.as_posix()}"
+      specs:
+        - zlib@1.2.13
+"""
+    manifest_file = tmp_path / "spack.yaml"
+    manifest_file.write_text(manifest, encoding="utf-8")
+    env("create", "test_cross_group", str(manifest_file))
+
+    with ev.read("test_cross_group") as e:
+        # Build lightweight concrete-like stubs without requiring clingo concretization.
+        spec_a = Spec(f"mpich@1.0 dev_path={dir_a.as_posix()}")
+        spec_a._hash = "aaaa1111"
+        spec_a._concrete = True
+        spec_b = Spec("zlib@1.2.13")
+        spec_b._hash = "bbbb2222"
+        spec_b._concrete = True
+
+        e.specs_by_hash = {spec_a.dag_hash(): spec_a, spec_b.dag_hash(): spec_b}
+        e.concretized_roots = [
+            ConcretizedRootInfo(
+                root_spec=Spec("mpich@1.0"), root_hash=spec_a.dag_hash(), group="group_a"
+            ),
+            ConcretizedRootInfo(
+                root_spec=Spec("zlib@1.2.13"), root_hash=spec_b.dag_hash(), group="group_b"
+            ),
+        ]
+
+        warnings = []
+        monkeypatch.setattr(env_mod.tty, "warn", lambda msg, *a, **kw: warnings.append(msg))
+        e.warn_unused_dev_specs()
+
+    assert any("mpich" in w and "group_b" in w for w in warnings), (
+        f"Expected warning for unused 'mpich' in group_b, got: {warnings}"
+    )
+    assert not any("group_a" in w for w in warnings), (
+        f"Unexpected warning for used 'mpich' in group_a, got: {warnings}"
+    )
+
+
+@pytest.mark.regression("46546")
+def test_warn_unused_dev_specs_global_entry_used_in_one_group(
+    mutable_mock_env_path, mock_packages, mutable_config, tmp_path: pathlib.Path, monkeypatch
+):
+    """A top-level develop entry used by at least one group must not emit a warning."""
+    from spack.spec import Spec
+    import spack.environment.environment as env_mod
+    from spack.environment.environment import ConcretizedRootInfo
+
+    dir_global = tmp_path / "dev_mpich_global"
+    dir_global.mkdir()
+
+    manifest = f"""\
+spack:
+  develop:
+    mpich:
+      spec: mpich@1.0
+      path: "{dir_global.as_posix()}"
+  specs:
+    - group: group_a
+      specs:
+        - mpich@1.0
+    - group: group_b
+      specs:
+        - zlib@1.2.13
+"""
+    manifest_file = tmp_path / "spack.yaml"
+    manifest_file.write_text(manifest, encoding="utf-8")
+    env("create", "test_global_group", str(manifest_file))
+
+    with ev.read("test_global_group") as e:
+        spec_a = Spec(f"mpich@1.0 dev_path={dir_global.as_posix()}")
+        spec_a._hash = "cccc3333"
+        spec_a._concrete = True
+        spec_b = Spec("zlib@1.2.13")
+        spec_b._hash = "dddd4444"
+        spec_b._concrete = True
+
+        e.specs_by_hash = {spec_a.dag_hash(): spec_a, spec_b.dag_hash(): spec_b}
+        e.concretized_roots = [
+            ConcretizedRootInfo(
+                root_spec=Spec("mpich@1.0"), root_hash=spec_a.dag_hash(), group="group_a"
+            ),
+            ConcretizedRootInfo(
+                root_spec=Spec("zlib@1.2.13"), root_hash=spec_b.dag_hash(), group="group_b"
+            ),
+        ]
+
+        warnings = []
+        monkeypatch.setattr(env_mod.tty, "warn", lambda msg, *a, **kw: warnings.append(msg))
+        e.warn_unused_dev_specs()
+
+    assert warnings == [], f"Unexpected warnings for globally used dev spec: {warnings}"

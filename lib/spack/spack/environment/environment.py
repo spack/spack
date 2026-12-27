@@ -2248,19 +2248,66 @@ class Environment:
         self._warn_skipped(self._root_status())
 
     def warn_unused_dev_specs(self) -> None:
-        """Warns about develop entries that do not match any concrete spec in the environment."""
-        dev_names: Dict[str, None] = dict.fromkeys(self.dev_specs)
+        """Warns about develop entries that do not match any concrete spec in the environment.
+
+        Top-level develop entries are considered used when matched by any concrete spec across
+        the environment. Group-specific develop overrides are checked strictly against the
+        concrete specs in that group so same-name entries across groups cannot mask each other.
+        """
+
+        def _norm_path(path: Optional[str]) -> Optional[str]:
+            if not path:
+                return None
+            return os.path.normcase(os.path.normpath(path))
+
+        def _spec_matches_dev(spec: Spec, name: str, entry: Dict[str, Any]) -> bool:
+            if spec.name != name or not spec.is_develop:
+                return False
+            expected_path = _norm_path(entry.get("path"))
+            dev_path_var = spec.variants.get("dev_path")
+            if expected_path is not None and dev_path_var is not None:
+                raw_val = dev_path_var.value
+                if isinstance(raw_val, (tuple, list)):
+                    if not raw_val:
+                        return False
+                    raw_val = raw_val[0]
+                return _norm_path(str(raw_val)) == expected_path
+            return True
+
+        base_dev_specs = dict(self.dev_specs)
+        group_overrides: List[Tuple[str, str, Dict[str, Any]]] = []
         for group in self.manifest.groups():
             with self.config_override_for_group(group=group):
-                dev_names.update(dict.fromkeys(self.dev_specs))
-        if not dev_names:
+                group_dev_specs = self.dev_specs
+            for name, entry in group_dev_specs.items():
+                if name not in base_dev_specs or entry != base_dev_specs[name]:
+                    group_overrides.append((group, name, entry))
+
+        if not base_dev_specs and not group_overrides:
             return
-        concrete_dev_pkg_names = {s.name for s in self.all_specs_generator() if s.is_develop}
-        for name in dev_names:
-            if name not in concrete_dev_pkg_names:
+
+        if base_dev_specs:
+            all_dev_specs = [s for s in self.all_specs_generator() if s.is_develop]
+            for name, entry in base_dev_specs.items():
+                if not any(_spec_matches_dev(s, name, entry) for s in all_dev_specs):
+                    tty.warn(
+                        f"develop spec for '{name}' was not used by any concrete spec "
+                        "in the environment"
+                    )
+
+        group_dev_cache: Dict[str, List[Spec]] = {}
+        for group, name, entry in group_overrides:
+            if group not in group_dev_cache:
+                roots = [c for _, c in self.concretized_specs_by(group=group)]
+                group_dev_cache[group] = [
+                    s
+                    for s in traverse.traverse_nodes(roots, key=traverse.by_dag_hash)
+                    if s.is_develop
+                ]
+            if not any(_spec_matches_dev(s, name, entry) for s in group_dev_cache[group]):
                 tty.warn(
-                    f"develop spec for '{name}' was not used by any concrete spec "
-                    "in the environment"
+                    f"develop spec for '{name}' in group '{group}' was not used by any "
+                    "concrete spec in that group"
                 )
 
     @staticmethod
