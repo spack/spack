@@ -228,9 +228,18 @@ def _required_target(entry) -> str:
             candidates = [requirement]
         elif isinstance(requirement, dict):
             if "when" in requirement:
+                when_spec = spack.spec.Spec(requirement["when"])
+                when_target = when_spec.architecture.target if when_spec.architecture else None
+                if (
+                    when_target is None
+                    or when_spec != spack.spec.Spec(f"target={when_target}")
+                ):
+                    # Skip non-target conditions (e.g. %gcc, @12:, +mpi, platform=, os=)
+                    # so conditional requirements are not misapplied unconditionally.
+                    continue
                 if host_spec is None:
                     host_spec = spack.spec.Spec(f"target={host_family}")
-                if not host_spec.intersects(requirement["when"]):
+                if not host_spec.intersects(when_spec):
                     continue
             if "spec" in requirement:
                 candidates = [requirement["spec"]]

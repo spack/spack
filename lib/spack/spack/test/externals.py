@@ -560,6 +560,11 @@ def test_external_with_value_conditional_on_another_version(mutable_config: Conf
         ("x86_64", "target=x86_64:", "x86_64"),
         # Single unknown target is preserved
         ("x86_64", "target=unknown_custom_target", "unknown_custom_target"),
+        # Non-target `when` conditions must not be applied unconditionally
+        ("x86_64", [{"when": "%gcc", "spec": "target=x86_64_v3"}], ""),
+        ("x86_64", [{"when": "target=x86_64: %gcc", "spec": "target=x86_64_v3"}], ""),
+        ("x86_64", [{"when": "@12:", "spec": "target=x86_64_v3"}], ""),
+        ("x86_64", [{"when": "+mpi", "spec": "target=x86_64_v3"}], ""),
     ],
 )
 def test_required_target_multi_family(host_family, require, expected, monkeypatch):
