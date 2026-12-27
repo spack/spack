@@ -7,6 +7,7 @@ import os
 import pytest
 
 import spack.config
+import spack.error
 import spack.main
 import spack.repo
 import spack.store
@@ -125,3 +126,38 @@ def test_find_recursive():
     # be greater
     out = module("tcl", "find", "-r", "mpileaks ^zmpi")
     assert len(out.split()) > 1
+
+
+@pytest.mark.db
+def test_refresh_multiple_sets(mutable_database, mutable_config, module_type, tmp_path):
+    """Refresh each requested set once, without touching the default set."""
+    sets = {}
+    for name in ("default", "first", "second"):
+        sets[name] = {
+            "roots": {module_type: str(tmp_path / name)},
+            "lmod": {"core_compilers": ["clang@3.3"]},
+        }
+    mutable_config.set("modules", sets)
+    output = module(
+        module_type, "-n", "first", "--name", "second", "-n", "second", "refresh", "-y"
+    )
+    assert output.count("Regenerating") == 2
+    for name in ("first", "second"):
+        assert (tmp_path / name / "module-index.yaml").is_file()
+    assert not (tmp_path / "default").exists()
+
+
+@pytest.mark.db
+def test_refresh_multiple_sets_invalid_name(mutable_database, mutable_config, tmp_path):
+    """An invalid second set must not leave a partially refreshed first set."""
+    mutable_config.set("modules", {"first": {"roots": {"tcl": str(tmp_path / "first")}}})
+    with pytest.raises(spack.error.ConfigError, match="invalid module set 'missing'"):
+        module("tcl", "-n", "first", "-n", "missing", "refresh", "-y")
+    assert not (tmp_path / "first").exists()
+
+
+@pytest.mark.parametrize("command", [("refresh", "--delete-tree"), ("rm",)])
+def test_multiple_sets_reject_unsafe_commands(command):
+    with pytest.raises(spack.main.SpackCommandError) as exc:
+        module("tcl", "-n", "first", "-n", "second", *command)
+    assert exc.value.code == 2
