@@ -2464,6 +2464,50 @@ spack:
         for s in spec.traverse(deptype=("link", "run")):
             assert s.satisfies(f"target={required_target}")
 
+    @pytest.mark.regression("53505")
+    @pytest.mark.parametrize(
+        "host_target,host_family,expected_target",
+        [("x86_64_v3", "x86_64", "x86_64_v3"), ("armv8.2a", "aarch64", "armv8.2a")],
+    )
+    @pytest.mark.parametrize(
+        "require",
+        [
+            [{"one_of": ["target=x86_64_v3", "target=armv8.2a"]}],
+            [{"any_of": ["target=x86_64_v3", "target=armv8.2a"]}],
+            "target=x86_64_v3,armv8.2a",
+            [
+                {"spec": "target=x86_64_v3", "when": "target=x86_64:"},
+                {"spec": "target=armv8.2a", "when": "target=aarch64:"},
+            ],
+        ],
+    )
+    def test_require_targets_multi_family(
+        self,
+        host_target,
+        host_family,
+        expected_target,
+        require,
+        mutable_config: Configuration,
+        monkeypatch,
+    ):
+        """Test that packages:all:require can specify target preferences across 2+ CPU families."""
+        target = spack.vendor.archspec.cpu.TARGETS[host_target]
+        monkeypatch.setattr(spack.platforms.Test, "default", host_target)
+        monkeypatch.setattr(
+            spack.archspec, "HOST_TARGET_FAMILY", spack.vendor.archspec.cpu.TARGETS[host_family]
+        )
+        monkeypatch.setattr(spack.vendor.archspec.cpu, "host", lambda: target)
+
+        packages_conf = mutable_config.get("packages")
+        packages_conf.setdefault("all", {})["require"] = require
+        mutable_config.set("packages", packages_conf)
+
+        with mutable_config.override("concretizer:reuse", False):
+            spec = spack.concretize.concretize_one("mpich")
+
+        for s in spec.traverse():
+            assert s.satisfies(f"target={expected_target}"), s.tree()
+
     target = spack.platforms.test.Test.default
 
     @pytest.mark.regression("36190")
