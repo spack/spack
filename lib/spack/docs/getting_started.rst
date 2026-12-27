@@ -40,7 +40,14 @@ For *fish* users:
 
    $ . spack/share/spack/setup-env.fish
 
-Now you're ready to use Spack!
+Before installing your first package, check for missing dependencies:
+
+.. code-block:: console
+
+   $ spack bootstrap status
+
+If any tools are marked ``[-]``, follow the :ref:`verify-spack-prerequisites` instructions for your operating system to install them.
+Spack automatically installs dependencies marked ``[B]`` when it needs them.
 
 List packages you can install
 -----------------------------
