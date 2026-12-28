@@ -983,6 +983,44 @@ class TestScheduleBuilds:
         finally:
             jobserver.close()
 
+    def test_external_needs_no_build(self, temporary_store, mock_packages):
+        """An external is returned as a database insert that holds the prefix write lock."""
+        spec = self._make_spec("trivial-install-test-package")
+        spec.external_path = "/usr"
+        pending = [spec.dag_hash()]
+        result = _schedule(
+            pending, _FakeBuildGraph([spec]), temporary_store, explicit={spec.dag_hash()}
+        )
+        assert not result.blocked
+        assert not result.to_start
+        assert not pending
+        (action,) = result.externals
+        assert action.spec is spec and action.explicit
+        assert action.prefix_lock is not None
+        action.prefix_lock.release_write()
+
+    @pytest.mark.not_on_windows("Windows has no POSIX jobserver, only NoopJobServer")
+    def test_external_needs_no_jobserver_token(self, temporary_store, mock_packages):
+        """An external is scheduled when there is no token available for a build."""
+        spec = self._make_spec("trivial-install-test-package")
+        spec.external_path = "/usr"
+        pending = [spec.dag_hash()]
+        # num_jobs=1 writes 0 tokens to the FIFO. Only the implicit token exists.
+        jobserver = PosixJobServer(num_jobs=1, makeflags="")
+        try:
+            result = _schedule(
+                pending,
+                _FakeBuildGraph([spec]),
+                temporary_store,
+                jobserver=jobserver,
+                needs_jobserver_token=True,
+            )
+            assert not pending
+            (action,) = result.externals
+            action.prefix_lock.release_write()
+        finally:
+            jobserver.close()
+
     def test_all_locked_returns_blocked(self, temporary_store, mock_packages, monkeypatch):
         """When all pending specs are locked externally, blocked_on_locks is True."""
         spec = self._make_spec("trivial-install-test-package")

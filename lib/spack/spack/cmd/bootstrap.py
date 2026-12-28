@@ -28,7 +28,7 @@ level = "long"
 
 
 # Tarball to be downloaded if binary packages are requested in a local mirror
-BINARY_TARBALL = "https://github.com/spack/spack-bootstrap-mirrors/releases/download/v2.2/bootstrap-buildcache.tar.gz"
+BINARY_TARBALL = "https://github.com/spack/spack-bootstrap-mirrors/releases/download/v3.0/bootstrap-buildcache.tar.gz"
 
 #: Subdirectory where to create the mirror
 LOCAL_MIRROR_DIR = "bootstrap_cache"
@@ -50,8 +50,8 @@ BINARY_METADATA = {
     },
 }
 
-CLINGO_JSON = "$spack/share/spack/bootstrap/github-actions-v2/clingo.json"
-GNUPG_JSON = "$spack/share/spack/bootstrap/github-actions-v2/gnupg.json"
+CLINGO_JSON = "$spack/share/spack/bootstrap/github-actions-v3/clingo.json"
+GNUPG_JSON = "$spack/share/spack/bootstrap/github-actions-v3/gnupg.json"
 
 # Metadata for a generated source mirror
 SOURCE_METADATA = {

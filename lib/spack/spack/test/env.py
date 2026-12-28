@@ -2365,3 +2365,28 @@ class TestLockfileWrites:
             e.concretize()
             e.write()
         assert roots() == {"mpileaks"}
+
+
+def test_conflict_with_kept_root_is_reported_as_user_error(mutable_mock_env_path):
+    """Tests that adding a root whose variants conflict with a root that is already concretized
+    names the conflicting variant, instead of asking the user to report an internal error.
+    """
+    mutable_mock_env_path.mkdir()
+    (mutable_mock_env_path / ev.manifest_name).write_text(
+        """spack:
+      specs:
+      - mpich~debug
+      concretizer:
+        unify: true
+    """
+    )
+    with ev.Environment(mutable_mock_env_path) as env:
+        env.concretize()
+        env.write()
+
+        env.add("mpich+debug")
+        with pytest.raises(
+            spack.solver.asp.UnsatisfiableSpecError,
+            match=r"'mpich' is already concrete, and does not satisfy '\+debug'",
+        ):
+            env.concretize()

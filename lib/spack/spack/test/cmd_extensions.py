@@ -178,6 +178,18 @@ def test_multi_extension_search(hello_world_extension, extension_creator):
         assert ("Hello world") in spack.main.SpackCommand("hello-world")()
 
 
+def test_load_extension_loads_all_commands(extension_creator):
+    """Commands whose name ends in "p" or "y" must be loaded too."""
+    with extension_creator() as extension:
+        for name in ("hello", "deploy", "dump"):
+            extension.add_command(name, f"def {name}(parser, args):\n    pass\n")
+
+        spack.extensions.load_extension("testcommand")
+
+        for name in ("hello", "deploy", "dump"):
+            assert f"spack.extensions.testcommand.cmd.{name}" in sys.modules
+
+
 def test_duplicate_module_load(hello_world_cmd, capfd):
     """Ensure duplicate module load attempts are successful.
 

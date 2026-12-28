@@ -477,7 +477,7 @@ def test_ci_rebuild_missing_config(tmp_path: pathlib.Path, working_env, mutable_
     env_cmd("activate", "--without-view", "--sh", "test")
     out = ci_cmd("rebuild", fail_on_error=False)
     assert "env containing ci" in out
-    env_cmd("deactivate")
+    env_cmd("deactivate", "--sh")
 
 
 def _signing_key():
@@ -732,7 +732,7 @@ spack:
     monkeypatch.setenv("SPACK_REQUIRE_SIGNING", "True")
     output = ci_cmd("rebuild", fail_on_error=False)
     assert "spack must have exactly one signing key" in output
-    env_cmd("deactivate")
+    env_cmd("deactivate", "--sh")
 
 
 def test_ci_nothing_to_rebuild(
@@ -797,7 +797,7 @@ spack:
 
             assert "No need to rebuild archive-files" in ci_out
 
-            env_cmd("deactivate")
+            env_cmd("deactivate", "--sh")
 
 
 @pytest.mark.disable_clean_stage_check

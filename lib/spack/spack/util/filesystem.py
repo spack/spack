@@ -8,7 +8,6 @@ import errno
 import fnmatch
 import glob
 import hashlib
-import io
 import itertools
 import numbers
 import os
@@ -254,15 +253,6 @@ def _win_rename(src, dst):
     elif os.path.isdir(dst):
         os.rmdir(dst)  # only passes if empty, same as POSIX
     os.replace(src, dst)
-
-
-@system_path_filter
-def msdos_escape_parens(path):
-    """MS-DOS interprets parens as grouping parameters even in a quoted string"""
-    if sys.platform == "win32":
-        return path.replace("(", "^(").replace(")", "^)")
-    else:
-        return path
 
 
 @system_path_filter
@@ -2591,20 +2581,6 @@ def find_all_libraries(root: str, recursive: bool = False) -> LibraryList:
 
 @system_path_filter
 @memoized
-def can_access_dir(path):
-    """Returns True if the argument is an accessible directory.
-
-    Args:
-        path: path to be tested
-
-    Returns:
-        True if ``path`` is an accessible directory, else False
-    """
-    return os.path.isdir(path) and os.access(path, os.R_OK | os.X_OK)
-
-
-@system_path_filter
-@memoized
 def can_write_to_dir(path):
     """Return True if the argument is a directory in which we can write.
 
@@ -2615,29 +2591,6 @@ def can_write_to_dir(path):
         True if ``path`` is an writeable directory, else False
     """
     return os.path.isdir(path) and os.access(path, os.R_OK | os.X_OK | os.W_OK)
-
-
-@system_path_filter
-@memoized
-def files_in(*search_paths):
-    """Returns all the files in paths passed as arguments.
-
-    Caller must ensure that each path in ``search_paths`` is a directory.
-
-    Args:
-        *search_paths: directories to be searched
-
-    Returns:
-        List of (file, full_path) tuples with all the files found.
-    """
-    files = []
-    for d in filter(can_access_dir, search_paths):
-        files.extend(
-            filter(
-                lambda x: os.path.isfile(x[1]), [(f, os.path.join(d, f)) for f in os.listdir(d)]
-            )
-        )
-    return files
 
 
 def is_readable_file(file_path):
@@ -2820,20 +2773,6 @@ def keep_modification_time(*filenames: str) -> Generator[None, None, None]:
     for f, mtime in mtimes.items():
         if os.path.exists(f):
             os.utime(f, (os.path.getatime(f), mtime))
-
-
-@contextmanager
-def temporary_file_position(stream):
-    orig_pos = stream.tell()
-    yield
-    stream.seek(orig_pos)
-
-
-@contextmanager
-def current_file_position(stream: IO, loc: int, relative_to=io.SEEK_CUR):
-    with temporary_file_position(stream):
-        stream.seek(loc, relative_to)
-        yield
 
 
 @contextmanager

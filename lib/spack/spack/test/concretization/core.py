@@ -459,6 +459,19 @@ class TestConcretize:
                 s.compiler_flags[x] == ["-O0", "-g"] for x in ("cflags", "cxxflags", "fflags")
             )
 
+    def test_hipflags_from_compiler_config(self, compiler_factory, mutable_config):
+        """Test that hipflags set on a compiler in config are applied to packages"""
+        # This attaches hipflags to a compiler that would not normally be used for HIP,
+        # but the flag processing works regardless (whether the compiler wrapper will
+        # actually use those flags depends on whether a given compiler invocation is
+        # detected as a HIP object build).
+        gcc_with_hipflags = compiler_factory(spec="gcc@12.100.100 languages:=c,c++")
+        gcc_with_hipflags["extra_attributes"]["flags"] = {"hipflags": "--amdgpu-target=gfx90a"}
+        mutable_config.set("packages", {"gcc": {"externals": [gcc_with_hipflags]}})
+
+        s = spack.concretize.concretize_one("mpileaks %gcc@12.100.100")
+        assert s.compiler_flags.get("hipflags") == ["--amdgpu-target=gfx90a"]
+
     @pytest.mark.parametrize(
         "spec_str,expected,not_expected",
         [
@@ -2453,28 +2466,6 @@ spack:
 
     target = spack.platforms.test.Test.default
 
-    def test_external_python_extension_find_dependency_from_config(self, mutable_config, tmp_path):
-        """Tests that an external Python extension gets a dependency on Python."""
-        packages_yaml = f"""
-packages:
-  py-extension1:
-    buildable: false
-    externals:
-    - spec: py-extension1@2.0
-      prefix: {tmp_path / "py-extension1"}
-  python:
-    externals:
-    - spec: python@3.8.13
-      prefix: {tmp_path / "python"}
-"""
-        configuration = syaml.load_config(packages_yaml)
-        mutable_config.set("packages", configuration["packages"])
-        py_extension = spack.concretize.concretize_one("py-extension1")
-
-        assert py_extension.external
-        assert py_extension["python"].external
-        assert py_extension["python"].prefix == str(tmp_path / "python")
-
     @pytest.mark.regression("36190")
     @pytest.mark.parametrize(
         "specs",
@@ -2662,6 +2653,19 @@ packages:
             without_reuse = spack.concretize.concretize_one("py-extension2")
 
         assert with_reuse.dag_hash() == without_reuse.dag_hash()
+
+    def test_build_dependency_from_cli_hash(self, install_mockery, mutable_config: Configuration):
+        """Tests that we can request an installed build dependency by hash, when it has link and
+        run dependencies that the root doesn't have.
+        """
+        dtbuild1 = spack.concretize.concretize_one("dtbuild1")
+        PackageInstaller([dtbuild1.package], fake=True, explicit=True).install()
+
+        mutable_config.set("concretizer:unify", True)
+        for other_roots in ([], ["dtlink2", "dtrun2"]):
+            roots = [f"dttop ^/{dtbuild1.dag_hash()}", *other_roots]
+            dttop, *_ = spack.concretize.concretize_spec_pairs([(Spec(x), None) for x in roots])
+            assert dttop["dtbuild1"].dag_hash() == dtbuild1.dag_hash()
 
     @pytest.mark.regression("35536")
     @pytest.mark.parametrize(

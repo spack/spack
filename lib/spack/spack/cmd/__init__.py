@@ -37,9 +37,6 @@ from spack.util.tty.color import colorize
 
 from ..enums import InstallRecordStatus
 
-# cmd has a submodule called "list" so preserve the python list module
-python_list = list
-
 # Patterns to ignore in the commands directory when looking for commands.
 ignore_files = r"^\.|^__init__.py$|^#"
 
@@ -99,15 +96,6 @@ def all_commands():
         _all_commands.sort()
 
     return _all_commands
-
-
-def remove_options(parser, *options):
-    """Remove some options from a parser."""
-    for option in options:
-        for action in parser._actions:
-            if vars(action)["option_strings"][0] == option:
-                parser._handle_conflict_resolve(None, [(option, action)])
-                break
 
 
 def get_module(cmd_name):

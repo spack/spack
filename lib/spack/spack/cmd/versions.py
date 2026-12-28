@@ -36,7 +36,7 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
 
 def versions(parser, args):
     spec = spack.spec.Spec(args.package)
-    pkg_cls = spack.repo.PATH.get_pkg_class(spec.name)
+    pkg_cls = spack.repo.PATH.get_pkg_class(spec.fullname)
     pkg = pkg_cls(spec)
 
     safe_versions = pkg.versions

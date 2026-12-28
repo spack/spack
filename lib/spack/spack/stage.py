@@ -955,12 +955,6 @@ class StageComposite:
         for stage in self._stages:
             stage.steal_source(dest)
 
-    def disable_mirrors(self) -> None:
-        """Disable mirrors for all stages that support it."""
-        for stage in self._stages:
-            if isinstance(stage, Stage):
-                stage.default_fetcher_only = True
-
     # Properties that act only on the *first* stage in the composite
     @property
     def source_path(self):

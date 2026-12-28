@@ -74,7 +74,7 @@ spack:
         dirty: False
     packages:
         all:
-            compiler: [ 'gcc@4.5.3' ]
+            target: [ 'x86_64' ]
     repos:
         z: /x/y/z
 """
@@ -1550,8 +1550,8 @@ def test_deepcopy_as_builtin(env_yaml):
     packages_copy = cfg.deepcopy_as_builtin("packages")
     assert type(packages_copy) is DictWithLineInfo
     assert type(packages_copy["all"]) is DictWithLineInfo
-    assert type(packages_copy["all"]["compiler"]) is list
-    assert type(packages_copy["all"]["compiler"][0]) is str
+    assert type(packages_copy["all"]["target"]) is list
+    assert type(packages_copy["all"]["target"][0]) is str
 
     line_info = cfg.deepcopy_as_builtin("packages", line_info=True)
     assert line_info.line_info == f"{env_yaml}:6"

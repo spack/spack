@@ -504,7 +504,6 @@ def _rewrite_relative_dev_paths_on_relocation(env, init_file_dir, copied_env=Fal
 
         spack.config.CONFIG.set("develop", dev_specs, scope=env.scope_name)
 
-        env._dev_specs = None
         # If we changed the environment's spack.yaml scope, that will not be reflected
         # in the manifest that we read
         env._re_read()
@@ -1261,7 +1260,6 @@ class Environment:
         lock_enabled = spack.config.CONFIG.get("config:locks", True)
         self.txlock = lk.Lock(self._transaction_lock_path, enable=lock_enabled)
 
-        self._unify = None
         self.views: Dict[str, ViewDescriptor] = {}
 
         #: Parser for spec lists
@@ -1280,7 +1278,6 @@ class Environment:
 
         #: Previously active environment
         self._previous_active = None
-        self._dev_specs = None
         #: Fingerprint of the lockfile on disk, None if there is none
         self._lockfile_fingerprint_on_disk: Optional[Tuple[Any, ...]] = None
 
@@ -1508,7 +1505,6 @@ class Environment:
     def clear(self):
         """Clear the contents of the environment"""
         self.spec_lists = {}
-        self._dev_specs = {}
         self.concretized_roots = []
         self.specs_by_hash = {}  # concretized specs by hash
         self._lockfile_fingerprint_on_disk = None
@@ -1716,7 +1712,8 @@ class Environment:
 
     def remove(self, query_spec, list_name=USER_SPECS_KEY, force=False) -> List[Spec]:
         """Remove specs from an environment that match a query_spec, and return the specs whose
-        entries were removed from the manifest
+        entries were removed from the manifest. If ``force=True``, no matching specs is not an
+        error and an empty list is returned.
         """
         err_msg_header = (
             f"Cannot remove '{query_spec}' from '{list_name}' definition "
@@ -1736,8 +1733,10 @@ class Environment:
             # concrete specs match against concrete specs in the env by dag hash.
             matches = [x.root for x in self.concretized_roots if query_spec.dag_hash() == x.hash]
 
-        if not matches:
+        if not matches and not force:
             raise SpackEnvironmentError(f"{err_msg_header}, no spec matches")
+        elif not matches:
+            return []
 
         old_specs = set(self.user_specs)
 
@@ -3581,7 +3580,6 @@ class EnvironmentManifestFile(collections.abc.Mapping):
         self.name = name or str(manifest_dir)
         self.manifest_file = self.manifest_dir / manifest_name
         self.scope_name = f"env:{self.name}"
-        self.config_stage_dir = os.path.join(env_subdir_path(manifest_dir), "config")
 
         #: Configuration scope associated with this environment. Note that this is not
         #: invalidated by a re-read of the manifest file.

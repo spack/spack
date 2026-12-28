@@ -118,7 +118,7 @@ def load_extension(name: str) -> str:
     commands = glob.glob(
         os.path.join(extension_root, extension_name(extension_root), "cmd", "*.py")
     )
-    commands = [os.path.basename(x).rstrip(".py") for x in commands]
+    commands = [os.path.splitext(os.path.basename(x))[0] for x in commands]
     for command in commands:
         load_command_extension(command, extension_root)
     return extension_root

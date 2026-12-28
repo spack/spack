@@ -1197,7 +1197,6 @@ class SpackSolverSetup:
             collections.defaultdict(dict)
         )
         self.possible_compilers: List[spack.spec.Spec] = []
-        self.rejected_compilers: Set[spack.spec.Spec] = set()
         self.possible_oses: Set = set()
         self.default_targets: List = []
         self.variant_ids_by_def_id: Dict[int, int] = {}
@@ -2523,7 +2522,7 @@ class SpackSolverSetup:
         compilers_from_reuse = {
             x for x in reuse if x.name in supported_compilers and not x.external
         }
-        candidate_compilers, self.rejected_compilers = possible_compilers(context=self.context)
+        candidate_compilers = possible_compilers(context=self.context)
         # Compilers installed by Spack are candidates for the solve, no matter what
         # "concretizer:reuse" says. Their link and run dependencies are needed to impose a
         # reused compiler, but they must not become reusable specs on their own: that is up
@@ -2784,6 +2783,9 @@ class SpackSolverSetup:
                     pkg_name = clause.args[1]
                     self.gen.fact(fn.mentioned_in_literal(trigger_id, root_name, pkg_name))
 
+            for dependency_name in self._literal_dependencies(spec):
+                self.gen.fact(fn.literal_dependency(trigger_id, root_name, dependency_name))
+
             requirements.append(
                 fn.attr(
                     "virtual_root" if self.context.repo.is_virtual(spec.name) else "root",
@@ -2804,6 +2806,18 @@ class SpackSolverSetup:
         # Trigger rules are needed to allow conditional specs
         self.trigger_rules()
         self.effect_rules()
+
+    def _literal_dependencies(self, spec: spack.spec.Spec) -> List[str]:
+        """Return the names requested with an unconditional ``^`` in an abstract input spec."""
+        if spec.concrete:
+            return []
+        return sorted(
+            {
+                edge.spec.name
+                for edge in spec.edges_to_dependencies()
+                if not edge.direct and edge.when == EMPTY_SPEC and edge.spec.name != spec.name
+            }
+        )
 
     def generate_conditional_dep_conditions(self, spec: spack.spec.Spec, condition_id: int):
         """Generate a subcondition in the trigger for any conditional dependencies.
@@ -3028,17 +3042,14 @@ class ProblemInstanceBuilder:
         self.asp_problem.append("")
 
 
-def possible_compilers(
-    *, context: "spack.context.SpackContext"
-) -> Tuple[Set["spack.spec.Spec"], Set["spack.spec.Spec"]]:
-    result, rejected = set(), set()
+def possible_compilers(*, context: "spack.context.SpackContext") -> Set["spack.spec.Spec"]:
+    result = set()
 
     cache = FileCompilerCache(context.misc_cache)
     # Compilers defined in configuration
     for c in spack.compilers.config.all_compilers_from(context.config, repo=context.repo):
         detector = CompilerPropertyDetector(c, repo=context.repo, cache=cache)
         if spack.platforms.using_libc_compatibility() and not c_compiler_runs(detector):
-            rejected.add(c)
             try:
                 compiler = c.extra_attributes["compilers"]["c"]
                 tty.debug(
@@ -3051,7 +3062,6 @@ def possible_compilers(
             continue
 
         if spack.platforms.using_libc_compatibility() and not detector.default_libc():
-            rejected.add(c)
             warnings.warn(
                 f"cannot detect libc from {c}. The compiler will not be used "
                 f"during concretization."
@@ -3069,7 +3079,7 @@ def possible_compilers(
     for pkg_name in supported_compilers:
         result.update(context.store.db.query(pkg_name))
 
-    return result, rejected
+    return result
 
 
 FunctionTupleT = Tuple[str, Tuple[Union[str, NodeId], ...]]

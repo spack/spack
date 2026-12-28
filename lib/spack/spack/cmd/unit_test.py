@@ -213,6 +213,9 @@ def unit_test(parser, args, unknown_args):
     global pytest
     import spack.bootstrap
 
+    if not args.extension and not os.path.isdir(spack.paths.test_path):
+        tty.die("spack unit-test requires a source checkout of Spack")
+
     # Ensure clingo is available before switching to the
     # mock configuration used by unit tests
     with spack.bootstrap.ensure_bootstrap_configuration():

@@ -323,9 +323,12 @@ class Tee(abc.ABC):
         control_w: Optional[IpcChannel],
         parent: IpcChannel,
         log_path: str,
+        echo: bool,
     ) -> None:
         # Read end: the parent sends echo on/off here.
         self.control_r = control_r
+        #: Whether echoing is enabled before the parent sends anything
+        self.echo = echo
         self.parent = parent
         # Write end, used by tee itself to stop the thread (and by parent to toggle echoing).
         self.control_w = control_w
