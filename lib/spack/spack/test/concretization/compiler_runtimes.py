@@ -196,10 +196,12 @@ def test_runtimes_are_not_reused_if_compiler_not_used(runtime_repo, mutable_conf
 
 
 @pytest.mark.regression("52375")
-def test_multiple_intel_oneapi_compilers_versions(mutable_config, runtime_repo):
+@pytest.mark.parametrize("completion", ["architecture_only", "default_variants"])
+def test_multiple_intel_oneapi_compilers_versions(mutable_config, runtime_repo, completion):
     """Tests that multiple installed versions of intel-oneapi-compilers don't interfere with each
     other during concretization.
     """
+    mutable_config.set("concretizer:externals:completion", completion)
     # Configure two external versions of intel-oneapi-compilers, each depending on a different gcc.
     extra_attributes = {"compilers": {"c": "/usr/bin/icx", "cxx": "/usr/bin/icpx"}}
     mutable_config.set(

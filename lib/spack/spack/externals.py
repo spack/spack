@@ -15,6 +15,7 @@ The helper function ``extract_dicts_from_configuration`` is used to transform th
 into the intermediate representation.
 """
 
+import itertools
 import re
 import uuid
 import warnings
@@ -27,6 +28,7 @@ import spack.deptypes
 import spack.repo
 import spack.spec
 import spack.variant as vt
+from spack.config import Configuration
 from spack.error import SpackError
 from spack.util import tty
 
@@ -160,6 +162,31 @@ def complete_variants_and_architecture(node: spack.spec.Spec, repo: spack.repo.R
             changed = True
 
 
+def normalize_packages_yaml(packages_yaml: Dict[str, Any], *, repo: spack.repo.RepoPath) -> None:
+    """Move external entries and buildability settings from virtuals to their providers."""
+    for pkg_name in list(packages_yaml.keys()):
+        is_virtual = repo.is_virtual(pkg_name)
+        if pkg_name == "all" or not is_virtual:
+            continue
+
+        # Remove the virtual entry from the normalized configuration
+        data = packages_yaml.pop(pkg_name)
+        is_buildable = data.get("buildable", True)
+        if not is_buildable:
+            for provider in repo.providers_for(pkg_name):
+                entry = packages_yaml.setdefault(provider.name, {})
+                entry["buildable"] = False
+
+        externals = data.get("externals", [])
+
+        def keyfn(x):
+            return spack.spec.Spec(x["spec"]).name
+
+        for provider, specs in itertools.groupby(externals, key=keyfn):
+            entry = packages_yaml.setdefault(provider, {})
+            entry.setdefault("externals", []).extend(specs)
+
+
 def extract_dicts_from_configuration(packages_yaml) -> List[ExternalDict]:
     """Transforms the packages.yaml configuration into a list of external dictionaries.
 
@@ -221,6 +248,16 @@ class ExternalSpecAndConfig(NamedTuple):
 
 
 CompleteNodeFn = Callable[[spack.spec.Spec, spack.repo.RepoPath], None]
+
+
+def completion_for_config(config: Configuration) -> CompleteNodeFn:
+    """Use the same completion for configured compilers and reusable externals so hashes match."""
+    mode = config.get("concretizer:externals:completion", "default_variants")
+    if mode == "default_variants":
+        return complete_variants_and_architecture
+    if mode == "architecture_only":
+        return complete_architecture
+    raise ValueError(f"Unknown value for concretizer:externals:completion: {mode!r}")
 
 
 class ExternalSpecsParser:
@@ -441,9 +478,14 @@ class ExternalSpecsParser:
         return result
 
 
-def external_spec(config: ExternalDict, *, repo: spack.repo.RepoPath) -> spack.spec.Spec:
+def external_spec(
+    config: ExternalDict,
+    *,
+    repo: spack.repo.RepoPath,
+    complete_node: CompleteNodeFn = complete_variants_and_architecture,
+) -> spack.spec.Spec:
     """Returns an external spec from a dictionary representation."""
-    return ExternalSpecsParser([config], repo=repo).all_specs()[0]
+    return ExternalSpecsParser([config], repo=repo, complete_node=complete_node).all_specs()[0]
 
 
 class DuplicateExternalError(SpackError):
