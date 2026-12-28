@@ -65,12 +65,7 @@ def test_paths_to_env_scripts(
     "shell", (["bat", "pwsh"] if sys.platform == "win32" else ["sh", "csh", "fish"])
 )
 def test_write_env_activate_script(
-    shell,
-    install_mockery,
-    mock_fetch,
-    mock_archive,
-    mock_packages,
-    mutable_mock_env_path,
+    shell, install_mockery, mock_fetch, mock_archive, mock_packages, mutable_mock_env_path
 ):
     """Test that write_env_activate_script creates a script."""
     env_name = f"test_write_activate_{shell}"
@@ -92,8 +87,7 @@ def test_write_env_activate_script(
     cmd_name = "_spack_env_set"
     var_name = "SPACK_ENV"
     assert (
-        _get_shell_cmd_invocation(shell, cmd_name, var_name, test_env_path)
-        in activation_content
+        _get_shell_cmd_invocation(shell, cmd_name, var_name, test_env_path) in activation_content
     )
 
 
@@ -101,12 +95,7 @@ def test_write_env_activate_script(
     "shell", (["bat", "pwsh"] if sys.platform == "win32" else ["sh", "csh", "fish"])
 )
 def test_write_env_deactivate_script(
-    shell,
-    install_mockery,
-    mock_fetch,
-    mock_archive,
-    mock_packages,
-    mutable_mock_env_path,
+    shell, install_mockery, mock_fetch, mock_archive, mock_packages, mutable_mock_env_path
 ):
     """Test that write_env_deactivate_script creates a script."""
     env_name = f"test_write_deactivate_{shell}"
@@ -125,8 +114,7 @@ def test_write_env_deactivate_script(
         deactivation_content = f.read()
 
     assert (
-        _get_shell_cmd_invocation(shell, "_spack_env_unset", "SPACK_ENV")
-        in deactivation_content
+        _get_shell_cmd_invocation(shell, "_spack_env_unset", "SPACK_ENV") in deactivation_content
     )
 
 
@@ -134,12 +122,7 @@ def test_write_env_deactivate_script(
     "shell", (["bat", "pwsh"] if sys.platform == "win32" else ["sh", "csh", "fish"])
 )
 def test_create_individual_env_scripts(
-    shell,
-    install_mockery,
-    mock_fetch,
-    mock_archive,
-    mock_packages,
-    mutable_mock_env_path,
+    shell, install_mockery, mock_fetch, mock_archive, mock_packages, mutable_mock_env_path
 ):
     """Ensure that each environment's activation/deactivation scripts contain only
     their own environment modifications and aren't mixed when multiple environments
@@ -254,12 +237,7 @@ def test_copied_env_uses_correct_path(
     "shell", (["bat", "pwsh"] if sys.platform == "win32" else ["sh", "csh", "fish"])
 )
 def test_custom_env_vars_in_activation_script(
-    shell,
-    install_mockery,
-    mock_fetch,
-    mock_archive,
-    mock_packages,
-    mutable_mock_env_path,
+    shell, install_mockery, mock_fetch, mock_archive, mock_packages, mutable_mock_env_path
 ):
     """Test that custom environment variables defined in spack.yaml env_vars section
     are applied when generating environment activation scripts.
@@ -308,12 +286,7 @@ def test_custom_env_vars_in_activation_script(
     "shell", (["bat", "pwsh"] if sys.platform == "win32" else ["sh", "csh", "fish"])
 )
 def test_moved_env_uses_correct_path(
-    shell,
-    install_mockery,
-    mock_fetch,
-    mock_archive,
-    mock_packages,
-    mutable_mock_env_path,
+    shell, install_mockery, mock_fetch, mock_archive, mock_packages, mutable_mock_env_path
 ):
     """Test that when an environment is moved and then activated, the environment commands
     use the new moved path, not the original
@@ -342,7 +315,5 @@ def test_moved_env_uses_correct_path(
     with open(moved_script_path, "r", encoding="utf-8") as f:
         script_content = f.read()
 
-    assert (
-        f"_spack_env_set SPACK_ENV {moved_env.path}\n" in script_content
-    ), script_content
+    assert f"_spack_env_set SPACK_ENV {moved_env.path}\n" in script_content, script_content
     assert f"_spack_env_set SPACK_ENV {original_env.path}\n" not in script_content
