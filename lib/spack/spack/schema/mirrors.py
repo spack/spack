@@ -136,8 +136,8 @@ mirror_entry = {
                         },
                         "fail_on_error": {
                             "type": "boolean",
-                            "description": "Whether a failure to push a package fails its "
-                            "installation. If false, a warning is printed instead "
+                            "description": "Whether a failure to push a package makes "
+                            "`spack install` fail. If false, a warning is printed instead "
                             "(default: true)",
                         },
                     },

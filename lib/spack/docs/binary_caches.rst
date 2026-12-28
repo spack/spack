@@ -398,8 +398,9 @@ will have the same effect as
 
     Packages are automatically pushed to a build cache only if they are built from source.
 
-By default, a failure to push a package to a build cache fails its installation.
-To print a warning instead and keep the installed package, use the long form of the ``autopush`` setting of the mirror in ``mirrors.yaml``:
+By default, a failure to push a package to a build cache makes ``spack install`` fail.
+The package stays installed, and can be pushed with ``spack buildcache push`` afterwards.
+To print a warning instead, use the long form of the ``autopush`` setting of the mirror in ``mirrors.yaml``:
 
 .. code-block:: yaml
 

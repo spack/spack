@@ -2593,6 +2593,7 @@ class BuildProcessInstaller:
             # Run post install hooks before build stage is removed.
             self.timer.start("post-install")
             spack.hooks.post_install(self.pkg.spec, self.explicit)
+            binary_distribution.autopush(self.pkg.spec)
             self.timer.stop("post-install")
 
             # Stop the timer and save results

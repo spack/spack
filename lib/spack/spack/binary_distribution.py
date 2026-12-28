@@ -1350,6 +1350,27 @@ def make_uploader(
         )
 
 
+def autopush_mirrors(spec: spack.spec.Spec) -> List[spack.mirrors.mirror.Mirror]:
+    """The mirrors with autopush enabled that accept the spec."""
+    mirrors = spack.mirrors.mirror.MirrorCollection(binary=True, autopush=True).values()
+    return [m for m in mirrors if m.matches_binary(spec, direction="push")]
+
+
+def autopush(spec: spack.spec.Spec) -> None:
+    """Push an installed spec to the mirrors with autopush enabled."""
+    for mirror in autopush_mirrors(spec):
+        try:
+            signing_key = select_signing_key() if mirror.signed else None
+            with make_uploader(mirror=mirror, force=True, signing_key=signing_key) as uploader:
+                uploader.push_or_raise([spec], config=spack.config.CONFIG)
+        except Exception as e:
+            if mirror.autopush_fail_on_error:
+                raise
+            tty.warn(f"{spec.name}: Failed to push to build cache '{mirror.name}': {e}")
+        else:
+            tty.msg(f"{spec.name}: Pushed to build cache: '{mirror.name}'")
+
+
 def _format_spec(spec: spack.spec.Spec) -> str:
     return spec.cformat("{name}{@version}{/hash:7}")
 

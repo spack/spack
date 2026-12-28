@@ -42,6 +42,7 @@ def rewire_node(spec, explicit):
 
     # run post install hooks and add to db
     spack.hooks.post_install(spec, explicit)
+    spack.binary_distribution.autopush(spec)
     spack.store.STORE.db.add(spec, explicit=explicit)
 
 
