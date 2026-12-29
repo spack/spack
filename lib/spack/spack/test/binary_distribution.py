@@ -57,6 +57,7 @@ from spack.url_buildcache import (
     get_url_buildcache_class,
     get_valid_spec_file,
 )
+from spack.util.executable import which
 from spack.util.filesystem import join_path, readlink, working_dir
 
 pytestmark = pytest.mark.not_on_windows("does not run on windows")
@@ -710,6 +711,42 @@ def test_text_relocate_if_needed(
     assert join_path("bin", "exe") in manifest["relocate_textfiles"]
     assert join_path("bin", "otherexe") not in manifest["relocate_textfiles"]
     assert join_path("bin", "secretexe") not in manifest["relocate_textfiles"]
+
+
+@pytest.mark.regression("53550")
+@pytest.mark.requires_executables("tic", "infocmp")
+def test_relocate_compiled_terminfo(install_mockery, tmp_path: pathlib.Path):
+    tic = which("tic", required=True)
+    infocmp = which("infocmp", required=True)
+
+    install_cmd("--fake", "--no-cache", "libelf")
+    spec = spack.store.STORE.db.query_one("libelf")
+    assert spec is not None
+    old_prefix = pathlib.Path(spec.prefix)
+    init_file = pathlib.Path("share/tabset/init")
+    (old_prefix / init_file).parent.mkdir(parents=True, exist_ok=True)
+    (old_prefix / init_file).write_text("init", encoding="utf-8")
+
+    source = tmp_path / "test.ti"
+    source.write_text(
+        f"spack-test|Spack relocation test,\n\tif={old_prefix / init_file},\n", encoding="utf-8"
+    )
+    terminfo = pathlib.Path("share/terminfo")
+    tic("-o", str(old_prefix / terminfo), str(source))
+
+    tarball = str(tmp_path / "relocatable.tar.gz")
+    spack.binary_distribution.create_tarball(spec, tarball)
+
+    with spack.store.use_store(str(tmp_path / "s")):
+        spec._prefix = None
+        new_prefix = pathlib.Path(spec.prefix)
+        spack.binary_distribution.extract_buildcache_tarball(tarball, str(new_prefix))
+        spack.binary_distribution.relocate_package(spec)
+
+        entry = infocmp("-A", str(new_prefix / terminfo), "spack-test", output=str)
+        capability = re.search(r"\bif=([^,]+),", entry)
+        assert capability is not None
+        assert os.path.samefile(capability[1], new_prefix / init_file)
 
 
 def test_compression_writer(tmp_path: pathlib.Path):

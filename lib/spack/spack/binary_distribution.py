@@ -1009,19 +1009,22 @@ class FileTypes:
     BINARY = 0
     TEXT = 1
     UNKNOWN = 2
+    TERMINFO = 3
 
 
 NOT_ISO8859_1_TEXT = re.compile(b"[\x00\x7f-\x9f]")
 
 
-def file_type(f: IO[bytes]) -> int:
+def file_type(f: IO[bytes], *, check_terminfo: bool = False) -> int:
     try:
-        # first check if this is an ELF or mach-o binary.
-        magic = f.read(8)
-        if len(magic) < 8:
+        header = f.read(12)
+        if len(header) < 8:
             return FileTypes.UNKNOWN
-        elif relocate.is_elf_magic(magic) or relocate.is_macho_magic(magic):
+        elif relocate.is_elf_magic(header) or relocate.is_macho_magic(header):
             return FileTypes.BINARY
+        # Legacy and 32-bit-number terminfo formats (term(5)).
+        elif check_terminfo and len(header) == 12 and header[:2] in (b"\x1a\x01", b"\x1e\x02"):
+            return FileTypes.TERMINFO
 
         f.seek(0)
 
@@ -1070,8 +1073,10 @@ def tarfile_of_spec_prefix(
         skip = lambda entry: False
 
     binary_regex = utf8_paths_to_single_binary_regex(prefixes_to_relocate)
+    terminfo_dir = os.path.join("share", "terminfo", "")
 
     relocate_binaries = []
+    relocate_binary_strings = []
     relocate_links = []
     relocate_textfiles = []
 
@@ -1084,11 +1089,13 @@ def tarfile_of_spec_prefix(
             if relpath.split(os.sep, 1)[0] == ".spack":
                 tar.addfile(info, f)
                 return
-            f_type = file_type(f)
+            f_type = file_type(f, check_terminfo=relpath.startswith(terminfo_dir))
             if f_type == FileTypes.BINARY:
-                relocate_binaries.append(os.path.relpath(path, prefix))
+                relocate_binaries.append(relpath)
             elif f_type == FileTypes.TEXT and file_matches(f, binary_regex):
-                relocate_textfiles.append(os.path.relpath(path, prefix))
+                relocate_textfiles.append(relpath)
+            elif f_type == FileTypes.TERMINFO and file_matches(f, binary_regex):
+                relocate_binary_strings.append(relpath)
             tar.addfile(info, f)
 
     def add_symlink(tar: tarfile.TarFile, info: tarfile.TarInfo, path: str):
@@ -1107,11 +1114,14 @@ def tarfile_of_spec_prefix(
         add_symlink=add_symlink,
     )
 
-    return {
+    files_to_relocate = {
         "relocate_binaries": relocate_binaries,
         "relocate_links": relocate_links,
         "relocate_textfiles": relocate_textfiles,
     }
+    if relocate_binary_strings:
+        files_to_relocate["relocate_binary_strings"] = relocate_binary_strings
+    return files_to_relocate
 
 
 def create_tarball(spec: spack.spec.Spec, tarfile_path: str) -> Tuple[str, str]:
@@ -2141,7 +2151,7 @@ def dedupe_hardlinks_if_necessary(root, buildinfo):
     # Note: we do *not* dedupe hardlinked symlinks, since
     # it seems difficult or even impossible to relink
     # symlinks while preserving inode.
-    for key in ("relocate_textfiles", "relocate_binaries"):
+    for key in ("relocate_textfiles", "relocate_binaries", "relocate_binary_strings"):
         if key not in buildinfo:
             continue
         new_list = []
@@ -2353,6 +2363,10 @@ def relocate_package(spec: spack.spec.Spec) -> None:
     relocate.relocate_links(links, prefix_to_prefix)
     relocate.relocate_text(textfiles, prefix_to_prefix)
     changed_files = relocate.relocate_text_bin(binaries, prefix_to_prefix)
+    binary_strings = [
+        os.path.join(spec_prefix, f) for f in buildinfo.get("relocate_binary_strings", [])
+    ]
+    relocate.relocate_text_bin(binary_strings, prefix_to_prefix)
 
     # Add ad-hoc signatures to patched macho files when on macOS.
     if "macho" in platform.binary_formats and sys.platform == "darwin":
