@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 
 import argparse
+import contextlib
 import os
 import shlex
 import sys
@@ -227,6 +228,66 @@ def repo_create(args):
     tty.msg("To register it with spack, run this command:", "spack repo add %s" % full_path)
 
 
+def _checkout_is_configured(checkout: str, config: spack.config.Configuration) -> bool:
+    """Return True if a repository in any config scope uses the directory ``checkout``."""
+    checkout = os.path.normcase(os.path.realpath(checkout))
+    lock = spack.repo.package_repository_lock(config)
+
+    # Inspect every scope separately, since a higher scope may override an entry that uses it.
+    for scope in config.scopes:
+        for name, entry in config.get_config("repos", scope=scope).items():
+            if isinstance(entry, str):
+                path = spack.config.canonicalize_path(entry)
+            elif entry.get("destination") is not None:
+                path = spack.config.canonicalize_path(entry["destination"])
+            elif "git" in entry:
+                other = spack.repo.parse_config_descriptor(name, entry, lock)
+                assert isinstance(other, spack.repo.RemoteRepoDescriptor)
+                path = other.destination
+            else:
+                # A partial override without a location of its own inherits it from a lower scope.
+                continue
+
+            if fs.path_contains_subdirectory(os.path.normcase(os.path.realpath(path)), checkout):
+                return True
+
+    return False
+
+
+@contextlib.contextmanager
+def _remove_new_checkout_on_error(
+    descriptor: spack.repo.RepoDescriptor,
+    destination: Optional[str],
+    git: Optional[spack.util.executable.Executable],
+    config: spack.config.Configuration,
+) -> Generator[None, None, None]:
+    """Remove a git checkout created in the default location if the wrapped block fails."""
+    if (
+        not isinstance(descriptor, spack.repo.RemoteRepoDescriptor)
+        or destination
+        or not git
+        or os.path.lexists(descriptor.destination)
+    ):
+        yield
+        return
+
+    # Hold the lock from the existence check through cleanup, so that no other process can
+    # create or reuse the checkout in between.
+    with descriptor.write_transaction:
+        existed = os.path.lexists(descriptor.destination)
+        try:
+            yield
+        except BaseException:
+            # Drop the new checkout so that a retry clones the repository again.
+            if not existed:
+                try:
+                    if not _checkout_is_configured(descriptor.destination, config):
+                        fs.remove_linked_tree(descriptor.destination)
+                except Exception as e:
+                    tty.warn(f"Could not clean up '{descriptor.destination}': {e}")
+            raise
+
+
 def _add_repo(
     path_or_repo: str,
     name: Optional[str],
@@ -264,20 +325,23 @@ def _add_repo(
     descriptor = spack.repo.parse_config_descriptor(
         name or "<unnamed>", entry, lock=spack.repo.package_repository_lock(spack.config.CONFIG)
     )
-    descriptor.initialize(git=spack.util.executable.which("git"))
 
-    packages_repos = descriptor.construct(cache=spack.caches.MISC_CACHE)
+    git = spack.util.executable.which("git")
+    with _remove_new_checkout_on_error(descriptor, destination, git, config):
+        descriptor.initialize(git=git)
 
-    usable_repos: Dict[str, spack.repo.Repo] = {}
+        packages_repos = descriptor.construct(cache=spack.caches.MISC_CACHE)
 
-    for _path, _repo_or_err in packages_repos.items():
-        if isinstance(_repo_or_err, Exception):
-            tty.warn(f"Skipping package repository '{_path}' due to: {_repo_or_err}")
-        else:
-            usable_repos[_path] = _repo_or_err
+        usable_repos: Dict[str, spack.repo.Repo] = {}
 
-    if not usable_repos:
-        raise SpackError(f"No package repository could be constructed from {path_or_repo}")
+        for _path, _repo_or_err in packages_repos.items():
+            if isinstance(_repo_or_err, Exception):
+                tty.warn(f"Skipping package repository '{_path}' due to: {_repo_or_err}")
+            else:
+                usable_repos[_path] = _repo_or_err
+
+        if not usable_repos:
+            raise SpackError(f"No package repository could be constructed from {path_or_repo}")
 
     # For the config key, default to --name, then to the namespace if there's only one repo.
     # Otherwise, the name is unclear and we require the user to specify it.

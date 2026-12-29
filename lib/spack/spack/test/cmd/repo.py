@@ -4,6 +4,7 @@
 import io
 import os
 import pathlib
+import subprocess
 import sys
 from typing import Dict, Optional, Union
 
@@ -16,6 +17,7 @@ import spack.main
 import spack.repo
 import spack.repo_migrate
 import spack.util.filesystem
+import spack.util.lock
 from spack.config import Configuration
 from spack.error import SpackError
 from spack.util.executable import Executable
@@ -820,6 +822,212 @@ def test_add_repo_prepends_instead_of_appends(monkeypatch, tmp_path: pathlib.Pat
     assert repo_names == ["new_repo", "existing_repo"]
     assert repos_config["new_repo"] == new_path
     assert repos_config["existing_repo"] == existing_path
+
+
+def _commit_all(git: Executable, root: pathlib.Path) -> None:
+    with working_dir(str(root)):
+        git("add", "-f", ".")
+        git("-c", "commit.gpgsign=false", "commit", "-m", "update")
+
+
+@pytest.fixture
+def invalid_git_repo(git: Executable, tmp_path: pathlib.Path, monkeypatch):
+    """A git repository without a spack-repo-index.yaml, and its default checkout location."""
+    package_repos = str(tmp_path / "package_repos")
+    monkeypatch.setattr(spack.config, "package_repos_path", lambda: package_repos)
+
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    (upstream / "README").write_text("not a package repository", encoding="utf-8")
+    with working_dir(str(upstream)):
+        git("init")
+        git("config", "user.email", "testing@spack.io")
+        git("config", "user.name", "Spack Testing")
+    _commit_all(git, upstream)
+
+    url = upstream.as_uri()
+    descriptor = spack.repo.parse_config_descriptor(
+        "test", {"git": url}, spack.repo.package_repository_lock(spack.config.CONFIG)
+    )
+    assert isinstance(descriptor, spack.repo.RemoteRepoDescriptor)
+    return upstream, url, pathlib.Path(descriptor.destination)
+
+
+@pytest.mark.regression("51038")
+def test_repo_add_removes_new_checkout_on_failure(
+    mutable_config: Configuration, git: Executable, invalid_git_repo
+):
+    """A failed `repo add` removes the checkout it created, so a retry clones again."""
+    upstream, url, checkout = invalid_git_repo
+    # Unrelated remote repositories and partial overrides do not prevent cleanup.
+    mutable_config.set("repos", {"other": {"git": "https://example.com/other.git"}}, scope="site")
+    mutable_config.set("repos", {"other": {"branch": "main"}}, scope="user")
+
+    with pytest.raises(SpackError, match="No package repository could be constructed"):
+        repo("add", url)
+    assert not checkout.exists()
+
+    root, _ = spack.repo.create_repo(str(upstream), "fixed")
+    (pathlib.Path(root) / "packages" / ".keep").touch()
+    (upstream / spack.repo.SPACK_REPO_INDEX_FILE_NAME).write_text(
+        "repo_index:\n  paths:\n  - spack_repo/fixed\n", encoding="utf-8"
+    )
+    _commit_all(git, upstream)
+
+    assert "Added repo to config with name 'fixed'" in repo("add", url)
+    assert (checkout / ".git").exists()
+    assert mutable_config.get("repos")["fixed"]["git"] == url
+
+
+@pytest.mark.regression("51038")
+def test_repo_add_removes_new_checkout_on_invalid_repo_yaml(
+    mutable_config: Configuration, git: Executable, invalid_git_repo
+):
+    """Cleanup also happens when loading the repository exits with an error."""
+    upstream, url, checkout = invalid_git_repo
+    root, _ = spack.repo.create_repo(str(upstream), "broken")
+    (pathlib.Path(root) / "repo.yaml").write_text("invalid: true\n", encoding="utf-8")
+    _commit_all(git, upstream)
+
+    output = repo("add", "--path", "spack_repo/broken", url, fail_on_error=False)
+    assert "Invalid repo.yaml" in output
+    assert not checkout.exists()
+
+
+@pytest.mark.regression("51038")
+def test_repo_add_keeps_existing_checkout_on_failure(
+    mutable_config: Configuration, git: Executable, invalid_git_repo
+):
+    upstream, url, checkout = invalid_git_repo
+    git("clone", str(upstream), str(checkout))
+
+    with pytest.raises(SpackError, match="No package repository could be constructed"):
+        repo("add", url)
+    assert (checkout / "README").exists()
+
+
+@pytest.mark.regression("51038")
+def test_repo_add_keeps_custom_destination_on_failure(
+    mutable_config: Configuration, tmp_path: pathlib.Path, invalid_git_repo
+):
+    _, url, _ = invalid_git_repo
+    destination = tmp_path / "custom"
+
+    with pytest.raises(SpackError, match="No package repository could be constructed"):
+        repo("add", url, str(destination))
+    assert (destination / "README").exists()
+
+
+@pytest.mark.regression("51038")
+@pytest.mark.parametrize("reference", ["git", "destination", "local"])
+def test_repo_add_keeps_checkout_used_by_other_scope(
+    mutable_config: Configuration, invalid_git_repo, reference: str
+):
+    """A checkout referenced from another scope is kept, even if that entry is overridden."""
+    _, url, checkout = invalid_git_repo
+    entries = {
+        "git": {"git": url},
+        "destination": {"destination": str(checkout)},
+        "local": str(checkout / "spack_repo" / "other"),
+    }
+    mutable_config.set("repos", {"other": entries[reference]}, scope="site")
+    mutable_config.set("repos", {"other": "/unrelated/repo"}, scope="user")
+    assert mutable_config.get("repos")["other"] == "/unrelated/repo"
+
+    with pytest.raises(SpackError, match="No package repository could be constructed"):
+        repo("add", "--scope=user", url)
+    assert (checkout / "README").exists()
+
+
+@pytest.mark.regression("51038")
+@pytest.mark.parametrize("failure", ["config", "remove"])
+def test_repo_add_cleanup_error_keeps_original_error(
+    mutable_config: Configuration, monkeypatch, invalid_git_repo, failure: str
+):
+    """An error during cleanup is reported as a warning and the original error is raised."""
+    _, url, checkout = invalid_git_repo
+
+    if failure == "config":
+        repos_yaml = mutable_config.get_config_filename("system", "repos")
+        pathlib.Path(repos_yaml).write_text("repos:\n  bad:\n    git: 3\n", encoding="utf-8")
+        mutable_config.clear_caches()
+    else:
+
+        def fail_remove(path):
+            raise OSError("cannot remove")
+
+        monkeypatch.setattr(spack.cmd.repo.fs, "remove_linked_tree", fail_remove)
+
+    output = repo("add", "--scope=user", url, fail_on_error=False)
+    assert isinstance(repo.error, SpackError)
+    assert "No package repository could be constructed" in str(repo.error)
+    assert f"Could not clean up '{checkout}'" in output
+    assert (checkout / ".git").exists()
+
+
+@pytest.mark.regression("51038")
+def test_repo_add_keeps_checkout_created_while_waiting_for_lock(
+    mutable_config: Configuration, git: Executable, monkeypatch, invalid_git_repo
+):
+    """A checkout created by another process before the lock is acquired is kept."""
+    upstream, url, checkout = invalid_git_repo
+    lock_path = spack.repo.package_repository_lock(mutable_config).path
+    acquire_write = spack.util.lock.Lock.acquire_write
+
+    def concurrent_acquire_write(self, timeout=None):
+        if self.path == lock_path and not checkout.exists():
+            git("clone", str(upstream), str(checkout))
+        return acquire_write(self, timeout)
+
+    monkeypatch.setattr(spack.util.lock.Lock, "acquire_write", concurrent_acquire_write)
+
+    with pytest.raises(SpackError, match="No package repository could be constructed"):
+        repo("add", url)
+    assert (checkout / "README").exists()
+
+
+def _lock_is_held_elsewhere(path: str) -> bool:
+    """Return True if another process cannot take a write lock on ``path``."""
+    probe = (
+        "import fcntl, sys\n"
+        "with open(sys.argv[1], 'a') as f:\n"
+        "    try:\n"
+        "        fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+        "    except OSError:\n"
+        "        sys.exit(1)\n"
+    )
+    return subprocess.call([sys.executable, "-c", probe, path]) == 1
+
+
+@pytest.mark.regression("51038")
+@pytest.mark.not_on_windows("Spack disables file locks on Windows")
+def test_repo_add_holds_lock_until_cleanup(
+    mutable_config: Configuration, monkeypatch, invalid_git_repo
+):
+    """Other processes are locked out from initialization through cleanup."""
+    _, url, checkout = invalid_git_repo
+    lock_path = spack.repo.package_repository_lock(mutable_config).path
+    observed = {}
+
+    def observe(owner, name):
+        original = getattr(owner, name)
+
+        def wrapper(*args, **kwargs):
+            observed[name] = _lock_is_held_elsewhere(lock_path)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, wrapper)
+
+    observe(spack.repo.RemoteRepoDescriptor, "initialize")
+    observe(spack.repo.RemoteRepoDescriptor, "construct")
+    observe(spack.cmd.repo.fs, "remove_linked_tree")
+
+    with pytest.raises(SpackError, match="No package repository could be constructed"):
+        repo("add", url)
+
+    assert observed == {"initialize": True, "construct": True, "remove_linked_tree": True}
+    assert not checkout.exists()
+    assert not _lock_is_held_elsewhere(lock_path)
 
 
 def test_repo_list_format_flags(
