@@ -51,22 +51,23 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
         action="store_false",
         default=True,
         dest="prune",
-        help="report every differing node, instead of reporting the node where a difference "
-        "first appears and skipping the subgraph below it",
+        help="report every differing node\n"
+        "(by default reports only the root of each differing subgraph)",
     )
     exit_code = subparser.add_argument(
         "--exit-code",
         action="store_true",
         default=False,
-        help=f"exit with status {EXIT_DIFFERENT} if the two inputs differ, and 0 otherwise",
+        help=f"exit with status {EXIT_DIFFERENT} if inputs differ, 0 otherwise",
     )
     subparser.add_argument(
         "inputs",
         nargs=argparse.REMAINDER,
         metavar="before after",
-        help="two concrete environments, each a name, a directory, or a lockfile, or else two "
-        "specs, each a spec file, a hash, or a spec matching one spec of the active environment "
-        "or else one installed spec; the second is taken to be the later state of the first",
+        help="two of either:\n"
+        "- concrete environments: env name, directory, or lockfile; or\n"
+        "- specs: file, hash, or expression matching one concrete spec\n"
+        "  in the active environment, or one install if no env is active.",
     )
     # The inputs take the rest of the command line, so options written after them end up there
     subparser.set_defaults(

@@ -1539,9 +1539,9 @@ complete -c spack -n '__fish_spack_using_command diff' -s h -l help -d 'show thi
 complete -c spack -n '__fish_spack_using_command diff' -l json -f -a dump_json
 complete -c spack -n '__fish_spack_using_command diff' -l json -d 'dump json output instead of pretty printing'
 complete -c spack -n '__fish_spack_using_command diff' -l no-prune -f -a prune
-complete -c spack -n '__fish_spack_using_command diff' -l no-prune -d 'report every differing node, instead of reporting the node where a difference first appears and skipping the subgraph below it'
+complete -c spack -n '__fish_spack_using_command diff' -l no-prune -d 'report every differing node'
 complete -c spack -n '__fish_spack_using_command diff' -l exit-code -f -a exit_code
-complete -c spack -n '__fish_spack_using_command diff' -l exit-code -d 'exit with status 4 if the two inputs differ, and 0 otherwise'
+complete -c spack -n '__fish_spack_using_command diff' -l exit-code -d 'exit with status 4 if inputs differ, 0 otherwise'
 
 # spack docs
 set -g __fish_spack_optspecs_spack_docs h/help
