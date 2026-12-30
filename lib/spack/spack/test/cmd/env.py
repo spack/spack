@@ -117,16 +117,23 @@ def _get_cmds_from_script(env_output, shell, activate_script):
         quote = "'"
 
     if activate_script:
-        script_ending = "_activate"
+        script_type = "activate"
     else:
-        script_ending = "_deactivate"
+        script_type = "deactivate"
+
+    if shell == "bat":
+        expected_ending = f"_{script_type}.bat"
+    elif shell == "pwsh":
+        expected_ending = f"_{script_type}.ps1"
+    else:  # sh, csh, fish - all use the same script with no extension
+        expected_ending = f"_{script_type}"
 
     path_to_script = None
     for line in env_output.splitlines():
         if line.startswith(source_cmd) and quote in line:
             potential_path = line.split(quote)[1]
 
-            if potential_path.endswith(script_ending):
+            if potential_path.endswith(expected_ending):
                 path_to_script = potential_path
                 break
 

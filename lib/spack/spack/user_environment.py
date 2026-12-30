@@ -5,17 +5,57 @@ import os
 import re
 import shlex
 import sys
+from datetime import datetime
 from typing import List, Optional
 
 import spack.build_environment
 import spack.config
+import spack.paths
 import spack.spec
+import spack.util.filesystem as fs
+import spack.util.tty as tty
 from spack import traverse
 from spack.enums import Context
 from spack.util import environment
 
 #: Environment variable name Spack uses to track individually loaded packages
 spack_loaded_hashes_var = "SPACK_LOADED_HASHES"
+
+
+def get_preamble(shell: str) -> str:
+    """Get the preamble for sourcing helper functions.
+
+    Args:
+        shell: The shell that the user is running (sh, csh, fish, bat, pwsh)
+
+    Returns:
+        The preamble string with the appropriate commands to make helper functions available
+    """
+    env_mods_path = os.path.join(spack.paths.share_path, f"environment-mods.{shell}")
+    if shell == "sh":
+        return f". {shlex.quote(env_mods_path)}\n\n"
+    elif shell == "csh":
+        quoted_path = shlex.quote(env_mods_path)
+        return (
+            f"alias _spack_env_set 'source {quoted_path} _spack_env_set';\n"
+            f"alias _spack_env_unset 'source {quoted_path} _spack_env_unset';\n"
+            f"alias _spack_env_prepend 'source {quoted_path} _spack_env_prepend';\n"
+            f"alias _spack_env_append 'source {quoted_path} _spack_env_append';\n"
+            f"alias _spack_env_remove_value 'source {quoted_path} _spack_env_remove_value';\n"
+            f"alias _spack_env_remove_first 'source {quoted_path} _spack_env_remove_first';\n"
+            f"alias _spack_env_remove_last 'source {quoted_path} _spack_env_remove_last';\n"
+            f"alias _spack_env_prune_duplicates "
+            f"'source {quoted_path} _spack_env_prune_duplicates';\n\n"
+        )
+    elif shell == "fish":
+        return f"source {shlex.quote(env_mods_path)}\n\n"
+    elif shell == "bat":
+        return f"call {shlex.quote(env_mods_path)}\n\n"
+    elif shell == "pwsh":
+        env_mods_path = os.path.join(spack.paths.share_path, "environment-mods.ps1")
+        return f". {shlex.quote(env_mods_path)}\n\n"
+    else:
+        return ""
 
 
 def prefix_inspections(platform: str) -> dict:
@@ -196,12 +236,6 @@ def write_shell_script(shell_script_path: str, mods: str, shell: str):
         mods: Shell modifications to write to the script
         shell: Shell type (used to determine comment character)
     """
-    from datetime import datetime
-
-    import spack.paths
-    import spack.util.filesystem as fs
-    import spack.util.tty as tty
-
     comments = "::" if shell == "bat" else "###"
 
     try:
@@ -213,41 +247,12 @@ def write_shell_script(shell_script_path: str, mods: str, shell: str):
             f"{comments} Generated on: {datetime.now().strftime('%Y-%m-%d')}\n\n"
         )
 
-        # Source helper functions so the script works in environments without Spack setup
         preamble = ""
         if "_spack_env_" in mods:
-            if shell == "sh":
-                env_mods_path = os.path.join(spack.paths.share_path, "environment-mods.sh")
-                preamble = f". {shlex.quote(env_mods_path)}\n\n"
-            elif shell == "csh":
-                # Define aliases that call the environment-mods.csh script
-                env_mods_path = os.path.join(spack.paths.share_path, "environment-mods.csh")
-                quoted_path = shlex.quote(env_mods_path)
-                preamble = (
-                    f"alias _spack_env_set 'source {quoted_path} _spack_env_set';\n"
-                    f"alias _spack_env_unset 'source {quoted_path} _spack_env_unset';\n"
-                    f"alias _spack_env_prepend "
-                    f"'source {quoted_path} _spack_env_prepend';\n"
-                    f"alias _spack_env_append "
-                    f"'source {quoted_path} _spack_env_append';\n"
-                    f"alias _spack_env_remove_value "
-                    f"'source {quoted_path} _spack_env_remove_value';\n"
-                    f"alias _spack_env_remove_first "
-                    f"'source {quoted_path} _spack_env_remove_first';\n"
-                    f"alias _spack_env_remove_last "
-                    f"'source {quoted_path} _spack_env_remove_last';\n"
-                    f"alias _spack_env_prune_duplicates "
-                    f"'source {quoted_path} _spack_env_prune_duplicates';\n\n"
-                )
-            elif shell == "fish":
-                env_mods_path = os.path.join(spack.paths.share_path, "environment-mods.fish")
-                preamble = f"source {shlex.quote(env_mods_path)}\n\n"
-            elif shell == "bat":
-                env_mods_path = os.path.join(spack.paths.share_path, "environment-mods.bat")
-                preamble = f"call {shlex.quote(env_mods_path)}\n\n"
-            elif shell == "pwsh":
-                env_mods_path = os.path.join(spack.paths.share_path, "environment-mods.ps1")
-                preamble = f". {shlex.quote(env_mods_path)}\n\n"
+            preamble = get_preamble(shell)
+
+        if shell not in ["bat", "pwsh"]:
+            mods = mods.replace("\n", ";\n")
 
         with fs.write_tmp_and_move(shell_script_path, encoding="utf-8") as f:
             f.write(header)

@@ -315,5 +315,6 @@ def test_moved_env_uses_correct_path(
     with open(moved_script_path, "r", encoding="utf-8") as f:
         script_content = f.read()
 
-    assert f"_spack_env_set SPACK_ENV {moved_env.path}\n" in script_content, script_content
-    assert f"_spack_env_set SPACK_ENV {original_env.path}\n" not in script_content
+    line_ending = ";" if shell not in ["bat", "pwsh"] else ""
+    assert f"_spack_env_set SPACK_ENV {moved_env.path}{line_ending}" in script_content
+    assert f"_spack_env_set SPACK_ENV {original_env.path}{line_ending}" not in script_content

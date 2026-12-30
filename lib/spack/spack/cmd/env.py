@@ -22,6 +22,7 @@ import spack.environment.environment
 import spack.environment.generate_env_scripts as env_script
 import spack.environment.shell
 import spack.tengine
+import spack.user_environment as uenv
 import spack.util.filesystem as fs
 from spack.active_environment import active_environment
 from spack.cmd.common import arguments
@@ -447,9 +448,13 @@ def env_activate(args):
     except Exception as e:
         # If script generation fails, fall back to generating commands directly
         tty.debug(f"Could not write activation scripts, using fallback: {e}")
-        prefix_env_cmds, env_cmds = env_script.get_activate_commands(
+
+        env_cmds = uenv.get_preamble(args.shell)
+        prefix_env_cmds_tmp, env_cmds_tmp = env_script.get_activate_commands(
             active_env, view=view, shell=args.shell, use_cache=True
         )
+        prefix_env_cmds = prefix_env_cmds_tmp
+        env_cmds += env_cmds_tmp
 
     # Validate that the environment view is accessible.
     spack.environment.shell.validate_view(active_env, view)
@@ -560,9 +565,13 @@ def env_deactivate(args):
         env_cmds = env_script.source_env_script(env_deactivate_script_path, args.shell)
     except Exception as e:
         tty.debug(f"Could not write deactivation scripts, using fallback: {e}")
-        prefix_env_cmds, env_cmds = env_script.get_deactivate_commands(
+
+        env_cmds = uenv.get_preamble(args.shell)
+        prefix_env_cmds_tmp, env_cmds_tmp = env_script.get_deactivate_commands(
             current_env, view=view, shell=args.shell, use_cache=True
         )
+        prefix_env_cmds = prefix_env_cmds_tmp
+        env_cmds += env_cmds_tmp
 
     ev.deactivate()
 

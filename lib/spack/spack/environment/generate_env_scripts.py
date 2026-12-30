@@ -105,19 +105,27 @@ def get_deactivate_prefix_commands(env, view: Optional[str] = None, shell: str =
     return prefix_cmds
 
 
-def _script_matches_env(env, script_path: str) -> bool:
+def _script_matches_env(env, script_path: str, shell: str) -> bool:
     """Check if a script matches the environment.
 
     Args:
         env: the environment to check against
         script_path: path to the cached activation/deactivation script
+        shell: The shell that the user is running (sh, csh, fish, bat, pwsh)
     Returns:
         True if the script matches the environment, False otherwise
     """
     with open(script_path, "r", encoding="utf-8") as f:
         script_content = f.read()
 
-    if f"_spack_env_set SPACK_ENV {env.path}\n" not in script_content:
+    env_setting_base = f"_spack_env_set SPACK_ENV {env.path}"
+
+    if shell in ["bat", "pwsh"]:
+        env_setting = f"{env_setting_base}\n"
+    else:
+        env_setting = f"{env_setting_base};"
+
+    if env_setting not in script_content:
         return False
 
     return True
@@ -172,7 +180,7 @@ def _write_env_script(
         script_path = path_to_env_script(env, shell, script_type, view)
 
         if _script_needs_update(lockfile_mtime, script_path) or (
-            script_type == "activate" and not _script_matches_env(env, script_path)
+            script_type == "activate" and not _script_matches_env(env, script_path, shell)
         ):
             if activate:
                 _, cmds = get_activate_commands(env, view=view, shell=shell, use_cache=True)
@@ -195,12 +203,11 @@ def path_to_env_script(env, shell: str, script_type: str, view: Optional[str] = 
         extension = ".bat"
     elif shell == "pwsh":
         extension = ".ps1"
-    else:
+    else:  # sh, csh, fish - all use the same script
         extension = ""
 
-    script_name = (
-        f"{view}_{script_type}{extension}" if view else f"noview_{script_type}{extension}"
-    )
+    view_prefix = view if view else "noview"
+    script_name = f"{view_prefix}_{script_type}{extension}"
 
     return os.path.join(env.path, ".spack-env", script_name)
 

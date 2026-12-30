@@ -87,12 +87,13 @@ def test_shell_scripts_modify_loaded_hashes(
         prepend_var = _get_shell_cmd_invocation(
             "_spack_env_prepend", uenv.spack_loaded_hashes_var, dag_hash, shell
         )
-        assert f"{prepend_var} {separator}" in load_script.splitlines()
+        line_ending = ";" if shell not in ["bat", "pwsh"] else ""
+        assert f"{prepend_var} {separator}{line_ending}" in load_script.splitlines()
 
         remove_var = _get_shell_cmd_invocation(
             "_spack_env_remove_value", uenv.spack_loaded_hashes_var, dag_hash, shell
         )
-        assert f"{remove_var} {separator}" in unload_script.splitlines()
+        assert f"{remove_var} {separator}{line_ending}" in unload_script.splitlines()
 
 
 @pytest.mark.parametrize("install_together", (True, False))
