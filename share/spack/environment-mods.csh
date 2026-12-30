@@ -65,12 +65,7 @@ case _spack_env_remove_value:
         else
             set _spack_env_var = $_spack_env_sep`printenv $_spack_env_varname`$_spack_env_sep
 
-            if ( "$_spack_env_sep" == "/") then
-                # add delimiter escape for sed if sep is a forward slash
-                set _spack_env_sep = "\/"
-            endif
-
-            set _spack_env_result = `echo $_spack_env_var | sed "s/$_spack_env_sep$_spack_env_value$_spack_env_sep/$_spack_env_sep/g" | rev | cut -c 2- | rev | cut -c 2-`
+            set _spack_env_result = `echo $_spack_env_var | sed "s|$_spack_env_sep$_spack_env_value$_spack_env_sep|$_spack_env_sep|g" | rev | cut -c 2- | rev | cut -c 2-`
         endif
     endif
 
@@ -87,12 +82,7 @@ case _spack_env_remove_first:
         else
             set _spack_env_var = $_spack_env_sep`printenv $_spack_env_varname`$_spack_env_sep
 
-            if ( "$_spack_env_sep" == "/") then
-                # add delimiter escape for sed if sep is a forward slash
-                set _spack_env_sep = "\/"
-            endif
-
-            set _spack_env_result = `echo $_spack_env_var | sed "s/$_spack_env_sep$_spack_env_value$_spack_env_sep/$_spack_env_sep/" | rev | cut -c 2- | rev | cut -c 2-`
+            set _spack_env_result = `echo $_spack_env_var | sed "s|$_spack_env_sep$_spack_env_value$_spack_env_sep|$_spack_env_sep|" | rev | cut -c 2- | rev | cut -c 2-`
         endif
     endif
 
@@ -109,12 +99,7 @@ case _spack_env_remove_last:
         else
             set _spack_env_var = $_spack_env_sep`printenv $_spack_env_varname`$_spack_env_sep
 
-            if ( "$_spack_env_sep" == "/") then
-                # add delimiter escape for sed if sep is a forward slash
-                set _spack_env_sep = "\/"
-            endif
-
-            set _spack_env_result = `echo $_spack_env_var | sed "s/\(.*\)$_spack_env_sep$_spack_env_value$_spack_env_sep/\1$_spack_env_sep/" | rev | cut -c 2- | rev | cut -c 2-`
+            set _spack_env_result = `echo $_spack_env_var | sed "s|\(.*\)$_spack_env_sep$_spack_env_value$_spack_env_sep|\1$_spack_env_sep|" | rev | cut -c 2- | rev | cut -c 2-`
         endif
     endif
 
