@@ -228,6 +228,21 @@ def test_diff_names_node_state_that_nothing_else_explains(mock_packages, config)
     assert other.value_b == "4"
 
 
+def test_diff_ignores_flag_types_with_no_flags(mock_packages, config):
+    """Tests that a flag type unset on one side and missing on the other is not a flag
+    difference, as with specs written before that flag type existed."""
+    spec_a, spec_b = _concretize_twice("mpileaks")
+    del spec_b["callpath"].compiler_flags["hipflags"]
+
+    divergences = spec_diff.diff_concrete_dags(spec_a, spec_b)
+
+    categories = {x.category for d in divergences for x in d.attributes}
+    assert spec_diff.DiffCategory.FLAGS not in categories
+    # The flag type is still hashed, so it is reported as other node state
+    other = _first_attribute(divergences[0], spec_diff.DiffCategory.OTHER, "parameters.hipflags")
+    assert (other.value_a, other.value_b) == ("[]", "")
+
+
 def test_diff_reports_a_differing_namespace(mock_packages, config):
     """Tests that we consider the namespace when computing the diff."""
     spec_a, spec_b = _concretize_twice("mpileaks")

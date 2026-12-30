@@ -159,6 +159,11 @@ def _architecture(node: Spec) -> Dict[str, Any]:
     return {part: getattr(node.architecture, part) for part in ("platform", "os", "target")}
 
 
+def _set_flags(node: Spec) -> Dict[str, Any]:
+    """Flag types with flags set. Older specs omit flag types added since, like ``hipflags``."""
+    return {flag_type: flags for flag_type, flags in node.compiler_flags.items() if flags}
+
+
 def _node_local_difference(node_a: Spec, node_b: Spec) -> List[AttributeDiff]:
     """Returns the configuration differences between two nodes."""
     attributes = _attribute_difference(DiffCategory.VERSION, "", node_a.version, node_b.version)
@@ -170,7 +175,7 @@ def _node_local_difference(node_a: Spec, node_b: Spec) -> List[AttributeDiff]:
     )
     attributes += _mapping_difference(DiffCategory.VARIANT, node_a.variants, node_b.variants)
     attributes += _mapping_difference(
-        DiffCategory.FLAGS, node_a.compiler_flags, node_b.compiler_flags, render=_join
+        DiffCategory.FLAGS, _set_flags(node_a), _set_flags(node_b), render=_join
     )
 
     attributes += _attribute_difference(
