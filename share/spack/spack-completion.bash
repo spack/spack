@@ -1031,7 +1031,7 @@ _spack_develop() {
 _spack_diff() {
     if $list_options
     then
-        SPACK_COMPREPLY="-h --help --json --no-prune --exit-code"
+        SPACK_COMPREPLY="-h --help --json --no-prune --exit-code -e --environments -s --specs"
     else
         SPACK_COMPREPLY=""
     fi

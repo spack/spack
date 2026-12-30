@@ -1088,3 +1088,68 @@ def test_diff_points_at_the_lockfile_in_a_directory_written_as_a_word(
             diff_cmd(*arguments)
 
     assert f"pass '{os.path.join('base', ev.lockfile_name)}'" in exc.value.long_message
+
+
+@_needs_environments
+def test_diff_specs_compares_packages_named_like_environments(
+    concretized_env, install_mockery, mock_fetch, mock_archive
+):
+    """With --specs, a word naming an environment is a spec."""
+    concretized_env("mpileaks", PINNED.format("2.3"))
+    _install_and_find("mpileaks")
+
+    assert "the two specs are identical" in diff_cmd("--specs", "mpileaks", "mpileaks")
+    assert "the two environments are equivalent" in diff_cmd("mpileaks", "mpileaks")
+
+
+def test_diff_specs_reads_spec_files(tmp_path):
+    """With --specs, a file is read as a spec file."""
+    before = spack.concretize.concretize_one("mpileaks~debug")
+    after = spack.concretize.concretize_one("mpileaks+debug")
+    (tmp_path / "before.yaml").write_text(before.to_yaml())
+    (tmp_path / "after.json").write_text(after.to_json())
+
+    with fs.working_dir(str(tmp_path)):
+        output = diff_cmd("-s", "before.yaml", "after.json")
+
+    assert "before: mpileaks~debug/" in output
+    assert "after:  mpileaks+debug/" in output
+
+
+@_needs_environments
+def test_diff_specs_refuses_a_file_that_is_not_a_spec_file(concretized_env):
+    """With --specs, a lockfile is not taken as an environment."""
+    environment = concretized_env("test1", PINNED.format("2.3"))
+
+    with pytest.raises(spack.error.SpackError, match="is not a spec file"):
+        diff_cmd("-s", environment.lock_path, environment.lock_path)
+
+
+@_needs_environments
+def test_diff_environments_refuses_a_spec(
+    concretized_env, install_mockery, mock_fetch, mock_archive
+):
+    """With --environments, an argument that is only a spec is refused."""
+    concretized_env("test1", PINNED.format("2.3"))
+    installed = _install_and_find("mpileaks")
+
+    with pytest.raises(ev.SpackEnvironmentError, match="is not an environment"):
+        diff_cmd("--environments", "test1", installed)
+
+
+@pytest.mark.parametrize(
+    "arguments,message",
+    [
+        (["-e", "-s", "a", "b"], "not allowed with argument"),
+        (["-e", "mpileaks", "+debug", "mpileaks"], "you must provide two environments"),
+        (["-s", "mpileaks"], "you must provide two specs"),
+        (["a", "b", "-s"], "options must come before"),
+    ],
+)
+def test_diff_mode_usage_errors(arguments, message):
+    """--environments and --specs exclude each other, and each checks its number of inputs."""
+    with pytest.raises(spack.main.SpackCommandError) as exc:
+        diff_cmd(*arguments)
+
+    assert exc.value.code == 2
+    assert message in exc.value.output

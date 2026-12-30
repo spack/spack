@@ -1532,7 +1532,7 @@ complete -c spack -n '__fish_spack_using_command develop' -s r -l recursive -f -
 complete -c spack -n '__fish_spack_using_command develop' -s r -l recursive -d 'traverse nodes of the graph to mark everything up to the root as a develop spec'
 
 # spack diff
-set -g __fish_spack_optspecs_spack_diff h/help json no-prune exit-code
+set -g __fish_spack_optspecs_spack_diff h/help json no-prune exit-code e/environments s/specs
 complete -c spack -n '__fish_spack_using_command_pos_remainder 0 diff' $__fish_spack_force_files -a '(__fish_spack_environments)'
 complete -c spack -n '__fish_spack_using_command diff' -s h -l help -f -a help
 complete -c spack -n '__fish_spack_using_command diff' -s h -l help -d 'show this help message and exit'
@@ -1542,6 +1542,10 @@ complete -c spack -n '__fish_spack_using_command diff' -l no-prune -f -a prune
 complete -c spack -n '__fish_spack_using_command diff' -l no-prune -d 'report every differing node'
 complete -c spack -n '__fish_spack_using_command diff' -l exit-code -f -a exit_code
 complete -c spack -n '__fish_spack_using_command diff' -l exit-code -d 'exit with status 4 if inputs differ, 0 otherwise'
+complete -c spack -n '__fish_spack_using_command diff' -s e -l environments -f -a mode
+complete -c spack -n '__fish_spack_using_command diff' -s e -l environments -d 'compare the inputs as environments, never as specs'
+complete -c spack -n '__fish_spack_using_command diff' -s s -l specs -f -a mode
+complete -c spack -n '__fish_spack_using_command diff' -s s -l specs -d 'compare the inputs as specs, even if they name environments'
 
 # spack docs
 set -g __fish_spack_optspecs_spack_docs h/help

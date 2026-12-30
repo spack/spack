@@ -704,7 +704,8 @@ A hash is looked up as in other commands, so it can also refer to a spec outside
 An argument can also be a spec file, like the output of ``spack spec --json``.
 
 When both arguments are environments, ``spack diff`` compares the two environments instead (see :ref:`cmd-spack-diff-environments`).
-An argument that is the name of an environment is taken to be that environment, so to compare a spec whose name is also the name of an environment, write the spec by hash or with a version.
+Pass ``-s/--specs`` to force the arguments to be interpreted as specs (e.g., if a spec's name is also the name of an environment).
+Similarly, pass ``-e/--environments`` to force both arguments to be interpreted as environments.
 
 
 Using Installed Packages

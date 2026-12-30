@@ -60,6 +60,23 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
         default=False,
         help=f"exit with status {EXIT_DIFFERENT} if inputs differ, 0 otherwise",
     )
+    mode = subparser.add_mutually_exclusive_group()
+    environments = mode.add_argument(
+        "-e",
+        "--environments",
+        action="store_const",
+        const="environments",
+        dest="mode",
+        help="compare the inputs as environments, never as specs",
+    )
+    specs = mode.add_argument(
+        "-s",
+        "--specs",
+        action="store_const",
+        const="specs",
+        dest="mode",
+        help="compare the inputs as specs, even if they name environments",
+    )
     subparser.add_argument(
         "inputs",
         nargs=argparse.REMAINDER,
@@ -72,7 +89,7 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
     # The inputs take the rest of the command line, so options written after them end up there
     subparser.set_defaults(
         option_strings={"-h", "--help"}.union(
-            *(x.option_strings for x in (json, no_prune, exit_code))
+            *(x.option_strings for x in (json, no_prune, exit_code, environments, specs))
         )
     )
 
@@ -87,13 +104,21 @@ def diff(parser, args) -> int:
             f"options must come before the two environments or specs: {', '.join(misplaced)}"
         )
 
+    if args.mode == "environments" and len(args.inputs) != 2:
+        args.subparser.error("you must provide two environments to compare")
+
     with contextlib.ExitStack() as stack:
-        resolved = _resolve_inputs(stack, args.inputs)
-        environments = [x.environment for x in resolved if x.environment is not None]
-        if len(environments) == 2:
-            equivalent = _diff_environments(args, *environments)
+        if args.mode == "environments":
+            equivalent = _diff_environments(args, *_resolve_environments(stack, args.inputs))
+        elif args.mode == "specs":
+            equivalent = _diff_specs(args, _resolve_spec_inputs(args.inputs), hints=False)
         else:
-            equivalent = _diff_specs(args, resolved)
+            resolved = _resolve_inputs(stack, args.inputs)
+            environments = [x.environment for x in resolved if x.environment is not None]
+            if len(environments) == 2:
+                equivalent = _diff_environments(args, *environments)
+            else:
+                equivalent = _diff_specs(args, resolved)
     return EXIT_DIFFERENT if args.exit_code and not equivalent else 0
 
 
@@ -297,6 +322,40 @@ def _resolve_inputs(stack: contextlib.ExitStack, inputs: List[str]) -> List[_Inp
     return resolved
 
 
+def _resolve_environments(
+    stack: contextlib.ExitStack, inputs: List[str]
+) -> List[_EnvironmentInput]:
+    """Resolve two arguments that must each be an environment, for ``--environments``."""
+    environments = []
+    for argument in inputs:
+        resolved = _resolve_input(stack, argument)
+        if resolved.environment is None:
+            raise resolved.path_error or ev.SpackEnvironmentError(
+                f"'{argument}' is not an environment, an environment directory, or a lockfile"
+            )
+        environments.append(resolved.environment)
+    return environments
+
+
+def _resolve_spec_inputs(inputs: List[str]) -> List[_Input]:
+    """Resolve two arguments as specs, for ``--specs``. A bare word is always a spec, and any other
+    existing file must be a spec file. Return an empty list for any other number of arguments,
+    which can still be two specs spanning several words."""
+    if len(inputs) != 2:
+        return []
+    resolved = []
+    for argument in inputs:
+        path = spack.config.substitute_path_variables(argument)
+        if not _is_word(argument) and os.path.isfile(path):
+            data = _load_input_file(path)
+            if not _is_specfile(data):
+                raise spack.error.SpackError(f"'{argument}' is not a spec file")
+            resolved.append(_Input(spec=spack.spec.Spec.from_dict(data)))
+        else:
+            resolved.append(_Input(spec=_standalone_spec(argument)))
+    return resolved
+
+
 def _diff_environments(args, before: _EnvironmentInput, after: _EnvironmentInput) -> bool:
     """Compare two environments, and return whether they are equivalent."""
     env_before, identity_before = before
@@ -346,23 +405,27 @@ def _concrete_spec(
     return matches[0]
 
 
-def _diff_specs(args, resolved: List[_Input]) -> bool:
-    """Compare two concrete specs, and return whether they are equivalent."""
+def _diff_specs(args, resolved: List[_Input], *, hints: bool = True) -> bool:
+    """Compare two concrete specs, and return whether they are equivalent. With ``hints``, a spec
+    that matches nothing says why its argument was not taken as an environment either."""
     # Two arguments that are specs on their own are two specs, even if the second is a /hash
     specs = [x.spec for x in resolved if x.spec is not None]
-    hints = [_no_match_hint(*x) for x in zip(args.inputs, resolved)]
+    no_match_hints = [_no_match_hint(*x) if hints else None for x in zip(args.inputs, resolved)]
     if len(specs) != 2:
         specs = spack.cmd.parse_specs(args.inputs)
-        hints = [None] * len(specs)
+        no_match_hints = [None] * len(specs)
     if len(specs) != 2:
-        message = "you must provide two environments or two specs to compare"
+        what = "two specs" if args.mode == "specs" else "two environments or two specs"
+        message = f"you must provide {what} to compare"
         if len(specs) == 1 and len(args.inputs) > 1:
             # As in other commands, `hdf5 +mpi` is one spec
             message = f"'{' '.join(args.inputs)}' is a single spec: {message}"
         args.subparser.error(message)
 
     env = active_environment()
-    before, after = (_concrete_spec(x, env, no_match_hint=h) for x, h in zip(specs, hints))
+    before, after = (
+        _concrete_spec(x, env, no_match_hint=h) for x, h in zip(specs, no_match_hints)
+    )
     result = spack.spec_diff.diff_specs(before, after, prune=args.prune)
 
     if args.dump_json:
