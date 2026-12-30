@@ -127,7 +127,7 @@ def gzip_compressed_tarfile(
         yield tar, gzip_checksum, tarfile_checksum
 
 
-#: Fixed timestamp for source archives and builds: the release of Spack v1.0.0. Do not use 0, since
+#: Fixed timestamp for source archives and builds, the release of Spack v1.0.0. Do not use 0, since
 #: the ZIP format cannot store dates before 1980.
 SOURCE_DATE_EPOCH = 1753008286
 
