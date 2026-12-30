@@ -196,7 +196,8 @@ jobs:
           install: clingo==5.8.0
           experimental: false
         - variant: v6
-          install: --pre --extra-index-url https://test.pypi.org/simple clingo
+          # post94 and later segfault solving some compiler-reuse problems
+          install: --pre --extra-index-url https://test.pypi.org/simple clingo==6.0.0.post93
           experimental: true
     steps:
     - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
