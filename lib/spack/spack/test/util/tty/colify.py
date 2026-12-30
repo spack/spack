@@ -94,6 +94,13 @@ def test_render_blocks_packs_several_per_row():
     assert render_blocks(blocks, 80) == ["  aa    cc", "  bb    dd"]
 
 
+def test_render_blocks_fills_aligned_columns_top_to_bottom():
+    """Blocks fill columns as colify does, each column as wide as its widest block."""
+    blocks = [["a"], ["bbbbbb"], ["c"], ["d"]]
+
+    assert render_blocks(blocks, 16) == ["  a         c", "  bbbbbb    d"]
+
+
 def test_render_blocks_uses_a_single_column_when_width_is_zero():
     """A width of zero, which is what a redirected output reports, stacks the blocks."""
     blocks = [["aa", "bb"], ["cc", "dd"]]

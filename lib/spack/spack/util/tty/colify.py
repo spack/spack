@@ -10,7 +10,7 @@ import io
 import os
 import shutil
 import sys
-from typing import IO, Any, List, Optional, Tuple
+from typing import IO, Any, List, Optional
 
 from spack.util.tty.color import _cached_isatty, cextra, clen
 
@@ -298,37 +298,32 @@ _BLOCK_GAP = 4
 
 
 def render_blocks(blocks: List[List[str]], width: int, *, indent: int = 2) -> List[str]:
-    """Lay blocks of lines out in rows, side by side when the width allows it, aligning the lines
-    of the blocks in a row. A width of zero puts each block on its own row."""
-    sized = [(block, max(clen(line) for line in block)) for block in blocks]
+    """Lay blocks of lines out in columns, as :func:`colify` does for single strings.
 
-    rows: List[List[Tuple[List[str], int]]] = []
-    row: List[Tuple[List[str], int]] = []
-    used = 0
-    for block, size in sized:
-        needed = size if not row else size + _BLOCK_GAP
-        # A block too wide to share a row takes one for itself, and overflows
-        if row and used + needed > width - indent:
-            rows.append(row)
-            row, used = [(block, size)], size
-        else:
-            row.append((block, size))
-            used += needed
-
-    if row:
-        rows.append(row)
+    Blocks fill columns top to bottom, each column as wide as its widest block, and blocks in
+    the same row have their lines aligned. A width of zero puts all blocks in one column.
+    """
+    if not blocks:
+        return []
+    widest = [max(block, key=clen, default="") for block in blocks]
+    cols = 1 if width <= 0 else 0
+    config = config_variable_cols(widest, max(1, width - indent), _BLOCK_GAP, cols)
+    rows = (len(blocks) + config.cols - 1) // config.cols
 
     # Rows of blocks several lines tall need telling apart; rows of one line read as a list
     separate = any(len(block) > 1 for block in blocks)
 
-    lines = []
-    for index, row in enumerate(rows):
-        if index and separate:
+    lines: List[str] = []
+    for row in range(rows):
+        cells = [
+            (blocks[i], config.widths[c]) for c, i in enumerate(range(row, len(blocks), rows))
+        ]
+        if row and separate:
             lines.append("")
-        for line_index in range(max(len(block) for block, _ in row)):
-            cells = []
-            for block, size in row:
+        for line_index in range(max(len(block) for block, _ in cells)):
+            text = ""
+            for block, col_width in cells:
                 line = block[line_index] if line_index < len(block) else ""
-                cells.append(line + " " * (size - clen(line)))
-            lines.append((" " * indent + (" " * _BLOCK_GAP).join(cells)).rstrip())
+                text += line + " " * (col_width - clen(line))
+            lines.append((" " * indent + text).rstrip())
     return lines
