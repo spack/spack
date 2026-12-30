@@ -80,10 +80,10 @@ def recorded_package_hash(node: Spec) -> Optional[str]:
 
 
 def _serialize(value) -> str:
-    """Render a piece of node state for display."""
-    if not value:
+    """Render a piece of node state for display, with "" for a value that is absent."""
+    if value is None:
         return ""
-    return sjson.dumps(value) if isinstance(value, (dict, list)) else str(value)
+    return sjson.dumps(value) if isinstance(value, (dict, list, tuple)) else str(value)
 
 
 def _direct_children(node: Spec) -> Dict[str, Spec]:
@@ -198,12 +198,30 @@ def _node_local_difference(node_a: Spec, node_b: Spec) -> List[AttributeDiff]:
     return attributes
 
 
+def _hashed_state(node: Spec) -> Dict[str, Any]:
+    """Hashed node state, flattened one level so a diff names the entry that differs.
+
+    Dependencies are left out: the edge signature compares their deptypes and virtuals, and the
+    ``direct`` flag means nothing on a concrete spec. Old spec file readers set it on every edge.
+    """
+    state = node.to_node_dict()
+    for name in ("dependencies", "package_hash", "name"):
+        state.pop(name, None)
+
+    flat: Dict[str, Any] = {}
+    for key, value in state.items():
+        if isinstance(value, dict):
+            flat.update((f"{key}.{sub}", sub_value) for sub, sub_value in value.items())
+        else:
+            flat[key] = value
+    return flat
+
+
 def _serialized_difference(node_a: Spec, node_b: Spec) -> List[AttributeDiff]:
     """Compare the hashed node state not covered by the other checks, as OTHER differences."""
-    dropped = {"dependencies", "package_hash", "name"}
-    state_a = {k: v for k, v in node_a.to_node_dict().items() if k not in dropped}
-    state_b = {k: v for k, v in node_b.to_node_dict().items() if k not in dropped}
-    return _mapping_difference(DiffCategory.OTHER, state_a, state_b, render=_serialize)
+    return _mapping_difference(
+        DiffCategory.OTHER, _hashed_state(node_a), _hashed_state(node_b), render=_serialize
+    )
 
 
 def _compare_nodes(node_a: Spec, node_b: Spec) -> List[AttributeDiff]:

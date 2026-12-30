@@ -222,7 +222,10 @@ def test_diff_names_node_state_that_nothing_else_explains(mock_packages, config)
     divergences = spec_diff.diff_concrete_dags(spec_a, spec_b)
 
     assert [x.node_a.name for x in divergences] == ["callpath"]
-    assert _first_attribute(divergences[0], spec_diff.DiffCategory.OTHER, "annotations")
+    other = _first_attribute(
+        divergences[0], spec_diff.DiffCategory.OTHER, "annotations.original_specfile_version"
+    )
+    assert other.value_b == "4"
 
 
 def test_diff_reports_a_differing_namespace(mock_packages, config):
