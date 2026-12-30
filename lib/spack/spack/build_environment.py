@@ -85,6 +85,7 @@ from spack.enums import Context
 from spack.error import InstallError, NoHeadersError, NoLibrariesError
 from spack.install_test import spack_install_test_log
 from spack.util import tty
+from spack.util.archive import SOURCE_DATE_EPOCH
 from spack.util.ctest_log_parser import Severity
 from spack.util.environment import (
     SYSTEM_DIR_CASE_ENTRY,
@@ -383,8 +384,8 @@ def clean_environment():
         # show useful matches.
         env.set("LC_ALL", build_lang)
 
-    # Fixed timestamp for reproducible builds: the release of Spack v1.0.0
-    env.set("SOURCE_DATE_EPOCH", "1753008286")
+    # Fixed timestamp for reproducible builds
+    env.set("SOURCE_DATE_EPOCH", str(SOURCE_DATE_EPOCH))
 
     # Remove any macports installs from the PATH.  The macports ld can
     # cause conflicts with the built-in linker on el capitan.  Solves

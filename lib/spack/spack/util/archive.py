@@ -127,6 +127,11 @@ def gzip_compressed_tarfile(
         yield tar, gzip_checksum, tarfile_checksum
 
 
+#: Fixed timestamp for source archives and builds, the release of Spack v1.0.0. Do not use 0, since
+#: the ZIP format cannot store dates before 1980.
+SOURCE_DATE_EPOCH = 1753008286
+
+
 def default_path_to_name(path: str) -> str:
     """Converts a path to a tarfile name, which uses posix path separators."""
     p = pathlib.PurePath(path)
@@ -148,6 +153,7 @@ def reproducible_tarfile_from_prefix(
     tar: tarfile.TarFile,
     prefix: str,
     *,
+    mtime: int = 0,
     include_parent_directories: bool = False,
     skip: Callable[[os.DirEntry], bool] = lambda entry: False,
     path_to_name: Callable[[str], str] = default_path_to_name,
@@ -164,6 +170,7 @@ def reproducible_tarfile_from_prefix(
     Args:
         tar: tarfile object opened in write mode
         prefix: path to directory to tar (either absolute or relative)
+        mtime: modification time of all entries in the tarball
         include_parent_directories: whether to include every directory leading up to ``prefix`` in
             the tarball
         skip: function that receives a DirEntry and returns True if the entry should be skipped,
@@ -184,6 +191,7 @@ def reproducible_tarfile_from_prefix(
             dir_info = tarfile.TarInfo(str(parent_dir))
             dir_info.type = tarfile.DIRTYPE
             dir_info.mode = 0o755
+            dir_info.mtime = mtime
             tar.addfile(dir_info)
 
     dir_stack = [prefix]
@@ -196,6 +204,7 @@ def reproducible_tarfile_from_prefix(
         dir_info = tarfile.TarInfo(path_to_name(dir))
         dir_info.type = tarfile.DIRTYPE
         dir_info.mode = 0o755
+        dir_info.mtime = mtime
         tar.addfile(dir_info)
 
         # Sort by name: reproducible & improves compression
@@ -211,6 +220,7 @@ def reproducible_tarfile_from_prefix(
                 continue
 
             file_info = tarfile.TarInfo(path_to_name(entry.path))
+            file_info.mtime = mtime
 
             if entry.is_symlink():
                 file_info.type = tarfile.SYMTYPE

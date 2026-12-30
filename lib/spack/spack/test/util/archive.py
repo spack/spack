@@ -182,9 +182,11 @@ def test_reproducible_tarfile_from_prefix_path_to_name(tmp_path: Path):
             str(tmp_path / "example"),
             include_parent_directories=True,
             path_to_name=map_prefix,
+            mtime=1234567890,
         )
 
     with tarfile.open(tmp_path / "example.tar", "r") as tar:
+        assert all(t.mtime == 1234567890 for t in tar.getmembers())
         assert [t.name for t in tar.getmembers() if t.isdir()] == [
             "some",
             "some/common",
