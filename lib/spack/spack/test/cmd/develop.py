@@ -512,9 +512,10 @@ spack:
         output = concretize("-f")
 
     assert (
-        "develop spec for 'zlib' was not used by any concrete spec in the environment" in output
+        "develop spec for 'zlib' in group 'custom' was not used by any concrete spec in that group"
+        in output
     )
-    assert "develop spec for 'mpich' was not used" not in output
+    assert "develop spec for 'mpich'" not in output
 
 
 @pytest.mark.regression("46546")
