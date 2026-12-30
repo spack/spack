@@ -6,6 +6,7 @@ import copy
 import os
 import pathlib
 import shutil
+import zipfile
 
 import pytest
 
@@ -21,7 +22,9 @@ from spack.package_base import PackageBase
 from spack.repo import RepoPath
 from spack.spec import Spec
 from spack.stage import stage_from_config
+from spack.util.archive import SOURCE_DATE_EPOCH
 from spack.util.filesystem import mkdirp, touch, working_dir
+from spack.util.url import path_to_file_url
 from spack.variant import SingleValuedVariant
 from spack.version import Version
 
@@ -497,3 +500,25 @@ def test_commit_variant_clone(git, config, mutable_mock_repo, mock_git_version_i
     s.package.do_stage()
     with working_dir(s.package.stage.source_path):
         assert git("rev-parse", "HEAD", output=str, error=str).strip() == test_commit
+
+
+def test_archived_sources_can_be_zipped(
+    git, mock_git_repository, tmp_path: pathlib.Path, mutable_config: Configuration
+):
+    """Sources from a mirror or the download cache should have an mtime the ZIP format supports."""
+    fetcher = GitFetchStrategy(git=mock_git_repository.url, branch="main")
+    archive = str(tmp_path / "archive.tar.gz")
+
+    with stage_from_config(fetcher, config=mutable_config) as stage:
+        stage.fetch()
+        fetcher.archive(archive)
+
+    with stage_from_config(path_to_file_url(archive), config=mutable_config) as stage:
+        stage.fetch()
+        stage.expand_archive()
+        files = [f for f in pathlib.Path(stage.source_path).rglob("*") if f.is_file()]
+        assert files
+        with zipfile.ZipFile(tmp_path / "sources.zip", "w") as zip_file:
+            for file in files:
+                zip_file.write(file)
+                assert file.stat().st_mtime == SOURCE_DATE_EPOCH

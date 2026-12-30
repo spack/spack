@@ -719,6 +719,7 @@ class VCSFetchStrategy(FetchStrategy):
             spack.util.archive.reproducible_tarfile_from_prefix(
                 tar=tar,
                 prefix=".",
+                mtime=spack.util.archive.SOURCE_DATE_EPOCH,
                 skip=lambda entry: entry.name == exclude,
                 path_to_name=lambda path: (top_level_dir / PurePath(path)).as_posix(),
             )
