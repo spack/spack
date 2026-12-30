@@ -649,9 +649,9 @@ class ErrorHandler:
                 atom_id = backend.add_atom(atom)
                 backend.add_rule([atom_id], [], choice=False)
 
-            error_causation.load(str(errors_lp))
-            error_causation.ground([("base", []), ("error_messages", [])])
-            _ = error_causation.solve(on_model=on_model)
+        error_causation.load(str(errors_lp))
+        error_causation.ground([("base", []), ("error_messages", [])])
+        _ = error_causation.solve(on_model=on_model)
 
         # No choices so there will be only one model
         error_args = extract_args(self.full_model, "error")
