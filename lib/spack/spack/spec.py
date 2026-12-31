@@ -4316,7 +4316,7 @@ class Spec:
 
                         raise SpecFormatStringError(
                             f"Attempted to format attribute {attribute}. "
-                            f"Spec {'.'.join(parts[:idx])} has no attribute {part}"
+                            f"{'.'.join(['spec', *parts[:idx]])} has no attribute {part}"
                         )
                     if isinstance(current, vn.VersionList) and current == vn.any_version:
                         # don't print empty version lists
