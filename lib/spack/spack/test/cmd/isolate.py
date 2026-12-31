@@ -296,6 +296,7 @@ def test_isolate_reuse_old_self_target(isolate_paths, tmp_path, args):
     assert spack.config.canonicalize_path(user_scope_path) == str(isolate_scope_path / "user")
 
 
+@pytest.mark.legacy_isolate
 @pytest.mark.parametrize("use_self", [False, True])
 def test_legacy_isolation_stops_migration(isolate_paths, tmp_path, capfd, use_self):
     """Make sure an instance isolated by Spack < 1.3 is told how to isolate it again, and that
