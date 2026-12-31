@@ -212,7 +212,7 @@ class PosixTee(Tee):
         Thread exit is triggered by EOF or by reading TEE_STOP from control."""
         control_r = self.control_r.fileno()
         parent_w = self.parent.fileno()
-        echo_on = False
+        echo_on = self.echo
         stop = False
         selector = selectors.DefaultSelector()
         selector.register(log_r, selectors.EVENT_READ)

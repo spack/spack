@@ -12,6 +12,8 @@ pushd %CD%\..
 set spackinstdir=%CD%
 popd
 
+:: A Spack installed with pip is run by spack.exe, which knows its Python
+if not exist "%SPACK_ROOT%\bin\spack" goto :exitpoint
 
 :: Check if Python is on the PATH
 if not defined python_pf_ver (

@@ -20,7 +20,10 @@ if "%SPACK_ROOT%" =="" (
     popd
 )
 
-set spack="%SPACK_ROOT%\bin\spack"
+:: A source checkout has bin\spack, which is run with python. A Spack installed
+:: with pip has spack.exe in the PATH instead.
+set spack=python "%SPACK_ROOT%\bin\spack"
+if not exist "%SPACK_ROOT%\bin\spack" set spack=spack.exe
 
 ::#######################################################################
 :: This is a wrapper around the spack command that forwards calls to
@@ -102,20 +105,20 @@ if defined cl_args goto :process_cl_args
 :: If we encounter, execute and exit
 if defined _sp_flags (
     if NOT "%_sp_flags%"=="%_sp_flags:-h=%" (
-        python %spack% %_sp_flags%
+        %spack% %_sp_flags%
         exit /B 0
     ) else if NOT "%_sp_flags%"=="%_sp_flags:--help=%" (
-        python %spack% %_sp_flags%
+        %spack% %_sp_flags%
         exit /B 0
     ) else if NOT "%_sp_flags%"=="%_sp_flags:-V=%" (
-        python %spack% %_sp_flags%
+        %spack% %_sp_flags%
         exit /B 0
     )
 )
 if not defined _sp_subcommand (
    if not defined _sp_args (
       if not defined _sp_flags (
-         python %spack% --help
+         %spack% --help
          exit /B 0
       )
    )
@@ -153,16 +156,16 @@ if "%_sp_subcommand%" == "cd" (
 :: Here, they may be anywhere in the args
 if defined _sp_args (
     if NOT "%_sp_args%"=="%_sp_args:--help=%" (
-        python %spack% cd -h
+        %spack% cd -h
         goto :end_switch
     ) else if NOT "%_sp_args%"=="%_sp_args:-h=%" (
-        python %spack% cd -h
+        %spack% cd -h
         goto :end_switch
     )
 )
 
 for /F "tokens=* USEBACKQ" %%F in (
-  `python %spack% location %_sp_args%`) do (
+  `%spack% location %_sp_args%`) do (
     set "LOC=%%F"
 )
 for %%Z in ("%LOC%") do if EXIST %%~sZ\NUL (cd /d "%LOC%")
@@ -182,11 +185,11 @@ if NOT "%_sp_args%"=="%_sp_args:--help=%" (
     goto :default_case
 ) else if NOT "%_sp_args%"=="%_sp_args:deactivate=%" (
     for /f "tokens=* USEBACKQ" %%I in (
-        `call python %spack% %_sp_flags% env deactivate --bat %_sp_args:deactivate=%`
+        `call %spack% %_sp_flags% env deactivate --bat %_sp_args:deactivate=%`
     ) do %%I
 ) else if NOT "%_sp_args%"=="%_sp_args:activate=%" (
     for /f "tokens=* USEBACKQ" %%I in (
-        `python %spack% %_sp_flags% env activate --bat %_sp_args:activate=%`
+        `%spack% %_sp_flags% env activate --bat %_sp_args:activate=%`
     ) do %%I
 ) else (
     goto :default_case
@@ -210,13 +213,13 @@ if NOT "%_sp_args%"=="%_sp_args:--help=%" (
 )
 
 for /f "tokens=* USEBACKQ" %%I in (
-    `python %spack% %_sp_flags% %_sp_subcommand% --bat %_sp_args%`
+    `%spack% %_sp_flags% %_sp_subcommand% --bat %_sp_args%`
     ) do %%I
 
 goto :end_switch
 
 :default_case
-python %spack% %_sp_flags% %_sp_subcommand% %_sp_args%
+%spack% %_sp_flags% %_sp_subcommand% %_sp_args%
 goto :end_switch
 
 :end_switch

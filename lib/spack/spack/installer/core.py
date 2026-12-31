@@ -932,6 +932,9 @@ class PackageInstaller:
             self.log_paths[dag_hash] = log_path
         log_path = self.log_paths[dag_hash]
 
+        # Ask before the launch: a build does not forward output from before an echo command
+        echo = self.ui.on_build_added(self._build_info(spec, explicit, log_path))
+
         # Move an existing prefix out of the way
         pivoter = PrefixPivoter(spec.prefix)
         try:
@@ -957,6 +960,7 @@ class PackageInstaller:
             install_source=self.install_source,
             run_tests=run_tests,
             log_path=log_path,
+            echo=echo,
             stop_before=self.stop_before if is_root else None,
             stop_at=self.stop_at if is_root else None,
         )
@@ -974,9 +978,6 @@ class PackageInstaller:
         child_info.pivoter = pivoter
         self.running_builds[dag_hash] = child_info
         child_info.register_with_selector(selector, dag_hash)
-        self.ui.on_build_added(
-            self._build_info(child_info.spec, explicit=explicit, log_path=child_info.log_path)
-        )
         self.report_data.start_record(spec)
 
     def _fail_to_start(
@@ -994,7 +995,6 @@ class PackageInstaller:
         prefix_lock.release_write()
         jobserver.release()
         self.ui.on_jobs_changed(jobserver.num_jobs, jobserver.target_jobs)
-        self.ui.on_build_added(self._build_info(spec, dag_hash in self.explicit, log_path))
         self.report_data.start_record(spec)
         self.report_data.finish_record(spec, ExitCode.BUILD_ERROR, log_path)
         failures.append(spec)

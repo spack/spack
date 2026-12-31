@@ -264,6 +264,17 @@ def test_set_echo_commands_reach_control_channel(temporary_store, mock_packages)
     assert read_connection(launcher.builds[0].channels.control_r, 16) == b"10"
 
 
+def test_build_is_launched_with_echo_of_frontend(temporary_store, mock_packages):
+    """A build forwards its output from the start if the frontend says so when it is added."""
+    a, b = _make_concrete("pkg-a"), _make_concrete("pkg-b")
+    launcher = ScriptedLauncher({a.name: Script(), b.name: Script()})
+    ui = RecordingUI()
+    ui.echo.add(a.dag_hash())
+    _install(launcher, a, b, ui=ui)
+
+    assert {r.spec.name: r.echo for r in launcher.requests} == {a.name: True, b.name: False}
+
+
 def test_external_is_recorded_without_a_job(temporary_store, mock_packages):
     """An external is added to the database without launching a job, and its dependent is built
     in the same run."""
