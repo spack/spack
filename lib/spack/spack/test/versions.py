@@ -120,6 +120,11 @@ def check_intersection(expected, a, b):
     assert ver(expected) == ver(b).intersection(ver(a))
 
 
+def check_complement(expected, a):
+    """Asserts that the complement of 'a' == 'expected'."""
+    assert ver(expected) == ver(a).complement()
+
+
 def check_union(expected, a, b):
     """Asserts that 'a' union 'b' == 'expected'."""
     assert ver(expected) == ver(a).union(ver(b))
@@ -475,6 +480,43 @@ def test_intersect_with_containment():
 
     check_intersection("11.2", "11", "11.2")
     check_intersection("11.2", "11.2", "11")
+
+
+def test_complement():
+    check_complement(VersionList(), ":")
+    check_complement(":2", "3:")
+    check_complement("4:develop", ":3")
+    check_complement(":1,4:develop", "2:3")
+
+    # Test VersionLists
+    check_complement(":1,4,7:develop", "2:3,5:6")
+    check_complement(":0,2:develop", "1")
+    check_complement(":2.4,2.6:develop", "2.5")
+    check_complement([":0", "1.A-alpha:develop"], "=1")
+    assert ver("=1.1.2").satisfies(ver("=1").complement())
+    assert not ver("=1").satisfies(ver("=1").complement())
+    check_complement([":2.4", "2.5.A-alpha:develop"], "=2.5")
+
+    exact = ver("=1.2.3")
+    complement = exact.complement()
+    assert VersionList() == exact.intersection(complement)
+    assert all(
+        candidate.satisfies(exact) or candidate.satisfies(complement)
+        for candidate in map(ver, ["=1.2.2", "=1.2.3", "=1.2.3.A-alpha", "=1.2.4"])
+    )
+    assert complement == ver(str(complement))
+
+    mixed = ver(["=1", "3:4"])
+    check_complement(":0,1.A-alpha:2,5:develop", mixed)
+
+    develop = ver("=develop")
+    develop_complement = develop.complement()
+    assert VersionList() == develop.intersection(develop_complement)
+    assert all(
+        candidate.satisfies(develop) or candidate.satisfies(develop_complement)
+        for candidate in map(ver, ["=main", "=develop", "=develop.A-alpha"])
+    )
+    assert develop_complement == ver(str(develop_complement))
 
 
 def test_union_with_containment():
