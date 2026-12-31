@@ -131,7 +131,8 @@ def remove(name, scope):
         mirrors = syaml.syaml_dict()
 
     removed = mirrors.pop(name, False)
-    spack.config.CONFIG.set("mirrors", mirrors, scope=scope)
+    if removed:
+        spack.config.CONFIG.set("mirrors", mirrors, scope=scope)
     return bool(removed)
 
 
