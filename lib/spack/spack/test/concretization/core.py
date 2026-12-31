@@ -5093,6 +5093,64 @@ def test_activating_variant_for_conditional_language_dependency(config, mock_pac
     assert s.satisfies("+fortran")
 
 
+@pytest.mark.parametrize(
+    "spec_str,compiler,languages",
+    [
+        # The compiler is needed only by tests
+        ("language-for-tests", "gcc", ("cxx",)),
+        ("language-for-tests %gcc@9", "gcc@9", ("cxx",)),
+        ("language-for-tests %cxx=llvm", "llvm", ("cxx",)),
+        # The same compiler is used to build the package, and its tests
+        ("language-for-tests+c", "gcc", ("c", "cxx")),
+        ("language-for-tests+c %gcc@9", "gcc@9", ("c", "cxx")),
+        # The same language is used to build the package, and its tests
+        ("language-for-tests+fortran", "gcc", ("cxx", "fortran")),
+    ],
+)
+def test_language_needed_by_tests_is_a_build_dependency(
+    spec_str, compiler, languages, config, mock_packages
+):
+    """Tests that a compiler needed by tests is used like any other compiler, i.e. it is a "build"
+    dependency and comes with the compiler wrapper.
+    """
+    s = spack.concretize.concretize_one(spec_str, tests=["language-for-tests"])
+
+    assert s["cxx"].satisfies(compiler)
+    (edge,) = s.edges_to_dependencies(name=s["cxx"].name)
+    assert edge.depflag == dt.BUILD
+    assert edge.virtuals == languages
+    assert s.dependencies("compiler-wrapper", deptype="build")
+
+
+def test_language_needed_by_tests_is_not_used_without_tests(config, mock_packages):
+    """Tests that a compiler needed only by tests is not in the DAG if tests are not requested."""
+    s = spack.concretize.concretize_one("language-for-tests", tests=False)
+    assert not s.dependencies()
+
+
+def test_languages_needed_by_tests_can_use_different_compilers(config, mock_packages):
+    """Tests that compilers needed only by tests are not unified, as for other build
+    dependencies.
+    """
+    specs = [Spec("language-for-tests %gcc@9"), Spec("conditional-languages+cxx %gcc@10")]
+    first, second = spack.concretize._concretize_specs_together(specs, tests=True)
+    assert first.satisfies("%cxx=gcc@9")
+    assert second.satisfies("%cxx=gcc@10")
+
+
+def test_reuse_spec_installed_with_a_language_needed_by_tests(
+    install_mockery, mutable_config: Configuration
+):
+    """Tests that a spec installed with tests can be reused when tests are not requested."""
+    installed = spack.concretize.concretize_one("language-for-tests", tests=True)
+    PackageInstaller([installed.package], fake=True, explicit=True).install()
+
+    with mutable_config.override("concretizer:reuse", True):
+        s = spack.concretize.concretize_one("language-for-tests", tests=False)
+
+    assert s.dag_hash() == installed.dag_hash()
+
+
 def test_when_condition_with_direct_dependency_on_virtual_provider(config, mock_packages):
     """If a when condition contains a direct dependency on a provider of a virtual, it should only
     trigger if the provider is used for that current package, and not if the provider happens to be

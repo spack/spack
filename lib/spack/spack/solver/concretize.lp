@@ -1139,7 +1139,14 @@ error(100, "Package '{0}' needs to also provide '{1}' (provided_together constra
 % provider for that virtual then it depends on the provider
 node_depends_on_virtual(PackageNode, Virtual, Type)
   :- attr("dependency_holds", PackageNode, Virtual, Type),
-     virtual(Virtual).
+     virtual(Virtual),
+     Type != "test" : language(Virtual).
+
+% Tests are compiled when the package is built, so a language needed by tests is a "build"
+% dependency. The rules on compilers, e.g. to inject the compiler wrapper, rely on this type.
+node_depends_on_virtual(PackageNode, Language, "build")
+  :- attr("dependency_holds", PackageNode, Language, "test"),
+     language(Language).
 
 node_depends_on_virtual(PackageNode, Virtual) :- node_depends_on_virtual(PackageNode, Virtual, Type).
 virtual_is_needed(Virtual) :- node_depends_on_virtual(PackageNode, Virtual).

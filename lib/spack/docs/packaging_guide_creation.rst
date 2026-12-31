@@ -2211,6 +2211,15 @@ Typically one compiler will be used to provide all languages, but Spack is allow
 For example, the ``c`` compiler could be ``clang`` from the ``llvm`` package, whereas the ``fortran`` compiler could be ``gfortran`` from the ``gcc``.
 This means that language dependencies translate to one or more compiler packages as build dependencies.
 
+If a language is needed only to compile the tests, as is common for header-only libraries, use the ``test`` type:
+
+.. code-block:: python
+
+   depends_on("cxx", type="test")
+
+The compiler is then a dependency only if the user requests tests with ``spack install --test``.
+In that case it is a build dependency, exactly as with ``type="build"``.
+
 
 .. index::
    single: conflict; in package.py
