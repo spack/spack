@@ -49,6 +49,7 @@ import spack.deptypes as dt
 import spack.error
 import spack.externals_config
 import spack.hash_lookup
+import spack.languages
 import spack.package_base
 import spack.package_prefs
 import spack.platforms
@@ -99,7 +100,7 @@ from .input_analysis import create_counter, create_graph_analyzer
 from .requirements import RequirementKind, RequirementOrigin, RequirementParser, RequirementRule
 from .result import Answer, Result, SpecDict, build_criteria_names
 from .reuse import ReusableSpecsSelector, SpecFiltersFactory
-from .runtimes import COMPILER_WRAPPER_LANGUAGES, RuntimePropertyRecorder
+from .runtimes import RuntimePropertyRecorder
 from .versions import Provenance
 
 if TYPE_CHECKING:
@@ -691,7 +692,9 @@ def _merge_deprecated_errors(error_args):
 
 
 def _raise_if_no_compiler_is_available(setup: "SpackSolverSetup") -> None:
-    needs_compiler = any(x in setup.possible_virtuals for x in ("c", "cxx", "fortran"))
+    needs_compiler = any(
+        x in setup.possible_virtuals for x in spack.languages.COMPILER_WRAPPER_LANGUAGES
+    )
     if needs_compiler and not setup.possible_compilers:
         raise spack.compilers.config.NoAvailableCompilerError(
             "no compiler configured, and Spack cannot find working compilers in PATH, in the "
@@ -2684,7 +2687,7 @@ class SpackSolverSetup:
         if should_mix is True:
             return
         # anything besides should_mix: true
-        for lang in COMPILER_WRAPPER_LANGUAGES:
+        for lang in spack.languages.COMPILER_WRAPPER_LANGUAGES:
             self.gen.fact(fn.no_compiler_mixing(lang))
         # user specified an allow-list
         if isinstance(should_mix, list):
@@ -2710,11 +2713,11 @@ class SpackSolverSetup:
 
             # Add a dependency on the compiler wrapper
             compiler_str = f"{compiler.name} /{compiler.dag_hash()}"
-            for language in COMPILER_WRAPPER_LANGUAGES:
+            for language, wrapper_dep in spack.languages.lang_wrapper_deps.items():
                 # Using compiler.name causes a bit of duplication, but that is taken care of by
                 # clingo during grounding.
                 recorder("*").depends_on(
-                    "compiler-wrapper",
+                    wrapper_dep,
                     when=f"%[deptypes=build virtuals={language}] {compiler.name}",
                     type="build",
                     description=f"Add compiler wrapper when using {compiler.name} for {language}",

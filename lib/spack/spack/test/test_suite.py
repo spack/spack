@@ -217,31 +217,6 @@ def test_test_functions_pkgless(mock_packages, install_mockery, ensure_debug, ca
     assert "virtual does not appear to have a package file" in out[1]
 
 
-# TODO: This test should go away when compilers as dependencies is supported
-def test_test_virtuals():
-    """Confirm virtuals picks up non-unique, provided compilers."""
-
-    # This is an unrealistic case but it is set up to retrieve all possible
-    # virtual names in a single call.
-    def satisfies(spec):
-        return True
-
-    # Ensure spec will pick up the llvm+clang virtual compiler package names.
-    VirtualSpec = collections.namedtuple("VirtualSpec", ["name", "satisfies"])
-    vspec = VirtualSpec("llvm", satisfies)
-
-    # Ensure the package name is in the list that provides c, cxx, and fortran
-    # to pick up the three associated compilers and that virtuals provided will
-    # be deduped.
-    MyPackage = collections.namedtuple("MyPackage", ["name", "spec", "virtuals_provided"])
-    pkg = MyPackage("gcc", vspec, [vspec, vspec])
-
-    # This check assumes the method will not provide a unique set of compilers
-    v_names = spack.install_test.virtuals(pkg)
-    for name, number in [("c", 2), ("cxx", 2), ("fortran", 1), ("llvm", 1)]:
-        assert v_names.count(name) == number, "Expected {0} of '{1}'".format(number, name)
-
-
 def test_package_copy_test_files_fails(mock_packages):
     """Confirm copy_test_files fails as expected without package or test_suite."""
     vspec = spack.spec.Spec("something")

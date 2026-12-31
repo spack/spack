@@ -738,16 +738,7 @@ def virtuals(pkg):
     Returns: names of unique virtual packages
     """
     # provided virtuals have to be deduped by name
-    v_names = list({vspec.name for vspec in pkg.virtuals_provided})
-
-    # hack for compilers that are not dependencies (yet)
-    # TODO: this all eventually goes away
-    c_names = ("gcc", "intel", "intel-parallel-studio")
-    if pkg.name in c_names:
-        v_names.extend(["c", "cxx", "fortran"])
-    if pkg.spec.satisfies("llvm+clang"):
-        v_names.extend(["c", "cxx"])
-    return v_names
+    return list({vspec.name for vspec in pkg.virtuals_provided})
 
 
 def get_all_test_suites():
