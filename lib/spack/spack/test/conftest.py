@@ -44,6 +44,7 @@ import spack.directives_meta
 import spack.environment as ev
 import spack.error
 import spack.extensions
+import spack.migrate
 import spack.modules
 import spack.modules.common
 import spack.package_base
@@ -796,6 +797,16 @@ def working_env():
 
 
 @pytest.fixture(scope="function", autouse=True)
+def check_for_valid_configs(request, ignore_stage_files):
+    """Ensure that the end state of all tests are in a valid migratable config state."""
+    yield
+    if request.node.get_closest_marker("legacy_isolate"):
+        return
+
+    spack.migrate._check_migratable_configs()
+
+
+@pytest.fixture(scope="function", autouse=True)
 def check_for_leftover_stage_files(request, mock_stage, ignore_stage_files):
     """
     Ensure that each (mock_stage) test leaves a clean stage when done.
@@ -1231,6 +1242,9 @@ def configuration_dir(request, tmp_path_factory: pytest.TempPathFactory, linux_o
             textwrap.dedent(
                 """
                 include:
+                # Add isolate
+                - path: "isolate"
+                  optional: true
                 # user configuration scope
                 - name: "user"
                   path_override_env_var: SPACK_USER_CONFIG_PATH
@@ -1296,10 +1310,15 @@ def config(mock_configuration_scopes):
 
 
 @pytest.fixture(scope="function")
-def mutable_config(tmp_path_factory: pytest.TempPathFactory, configuration_dir):
+def mutable_config(tmp_path_factory: pytest.TempPathFactory, configuration_dir, monkeypatch):
     """Like config, but tests can modify the configuration."""
     mutable_dir = tmp_path_factory.mktemp("mutable_config") / "tmp"
     shutil.copytree(configuration_dir, mutable_dir)
+
+    # Need to emulate the old isolation method to trigger errors related to its existance
+    # Catches issues related to automatic creation of optional scopes.
+    isolate_scope_path = str(mutable_dir / "spack" / "isolate")
+    monkeypatch.setattr(spack.paths, "isolate_scope_path", isolate_scope_path)
 
     scopes = _create_mock_configuration_scopes(mutable_dir)
     with _use_configuration_and_store(*scopes) as cfg:

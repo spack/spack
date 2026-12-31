@@ -1944,11 +1944,12 @@ def _prompt_for_prefix_migration(old_resources: Dict[str, bool], timeout: float 
     This can also return False if it detects that no resources are eligible for
     moving (in which case there would be no point in prompting the user for that).
     """
-    if spack.util.environment.env_flag("SPACK_AUTOMIGRATE_YES"):
-        return True
     resources = copy_locations(old_resources)
     if not resources:
         return False
+
+    if spack.util.environment.env_flag("SPACK_AUTOMIGRATE_YES"):
+        return True
 
     # Prompt on the controlling terminal, not stdin/stderr: shell integration captures
     # stderr (`spack env activate` in fish, `$(spack ...)`), and `2>&1 | tee` is common, yet
@@ -2313,6 +2314,19 @@ def perform_migration():
         _announce_pending = False
 
 
+def _check_migratable_configs() -> bool:
+    isolate_include = os.path.join(spack.paths.isolate_scope_path, "include.yaml")
+    if os.path.exists(isolate_include):
+        # This instance has been isolated post-1.3
+        # The isolate scope is responsible for handling the layout to see old resources
+        return False
+
+    if _is_nonempty_directory(spack.paths.isolate_scope_path):
+        _die_on_legacy_isolation()
+
+    return True
+
+
 def _perform_migration():
     """Check for migration and prompt if needed.
 
@@ -2324,14 +2338,9 @@ def _perform_migration():
     This method rewrites config. It must be run either before config is loaded or immediately prior
     to exiting (terminating the process).
     """
-    isolate_include = os.path.join(spack.paths.isolate_scope_path, "include.yaml")
-    if os.path.exists(isolate_include):
-        # This instance has been isolated post-1.3
-        # The isolate scope is responsible for handling the layout to see old resources
-        return False
 
-    if _is_nonempty_directory(spack.paths.isolate_scope_path):
-        _die_on_legacy_isolation()
+    if not _check_migratable_configs():
+        return False
 
     # Migrate user config scope and package repos. An entirely-new spack
     # instance can do this (and needs to in order to access user config
@@ -2342,7 +2351,6 @@ def _perform_migration():
     # The method returns a dict with keys "user_config" and "package_repos", and
     # values whether they were migrated
     config_migrated = migrate_home()["user_config"]
-
     if migration_done():
         return config_migrated
 
