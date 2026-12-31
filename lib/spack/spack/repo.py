@@ -733,6 +733,9 @@ class RepoPath:
         self._package_names: Dict[bool, List[str]] = {}
         self._package_names_set: Dict[bool, Set[str]] = {}
 
+        # Entries that enable() added to sys.path, so that disable() removes no others
+        self._added_python_paths: List[str] = []
+
         for repo in repos:
             self.put_last(repo)
 
@@ -779,14 +782,16 @@ class RepoPath:
         for p in reversed(self.python_paths()):
             if p not in sys.path:
                 sys.path.insert(0, p)
+                self._added_python_paths.append(p)
 
     def disable(self) -> None:
         """Disable the search paths for package module loading"""
         if hasattr(REPOS_FINDER, "repo_path"):
             del REPOS_FINDER.repo_path
-        for p in self.python_paths():
+        for p in self._added_python_paths:
             if p in sys.path:
                 sys.path.remove(p)
+        self._added_python_paths.clear()
 
     def put_first(self, repo: Union["Repo", "RepoPath"]) -> None:
         """Add repo first in the search path."""
