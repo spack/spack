@@ -13,92 +13,15 @@ raising an OSError if we are unable to find one.
 """
 
 import os
-import re
-import shlex
 import subprocess
 import sys
-from typing import Callable, Iterator, List, Optional, Tuple
+from typing import Callable, List
 
 import spack.util.executable
 from spack.util import tty
 
 #: editors to try if VISUAL and EDITOR are not set
 _default_editors = ["vim", "vi", "emacs", "nano", "notepad"]
-
-
-def _split_windows_args(args: str) -> List[str]:
-    """Split a Windows command line string into arguments, following the MSVC runtime rules.
-
-    Whitespace separates arguments, double quotes group them, and backslashes are literal
-    unless they precede a double quote (``2n`` backslashes + ``"`` yield ``n`` backslashes and
-    toggle quoting, ``2n+1`` backslashes + ``"`` yield ``n`` backslashes and a literal ``"``).
-    """
-    result: List[str] = []
-    current: Optional[str] = None
-    in_quotes = False
-    for match in re.finditer(r'(\\*)"|(\\+)|(\s+)|([^\\"\s]+)', args):
-        slashes_before_quote, slashes, space, text = match.groups()
-        if space is not None and not in_quotes:
-            if current is not None:
-                result.append(current)
-                current = None
-            continue
-        current = current or ""
-        if slashes_before_quote is not None:
-            current += "\\" * (len(slashes_before_quote) // 2)
-            if len(slashes_before_quote) % 2:
-                current += '"'
-            else:
-                in_quotes = not in_quotes
-        else:
-            current += slashes or space or text
-    if current is not None:
-        result.append(current)
-    return result
-
-
-def _windows_exe_candidates(value: str) -> Iterator[Tuple[str, List[str]]]:
-    """Yield possible ``(program, args)`` splits of a Windows command line, in the order
-    ``CreateProcess`` would try them."""
-    if value.startswith('"'):
-        program, _, rest = value[1:].partition('"')
-        yield program, _split_windows_args(rest)
-        return
-
-    # An unquoted program path may contain spaces (e.g. C:\Program Files\...), so like
-    # CreateProcess, try each whitespace-delimited prefix, shortest first.
-    for match in re.finditer(r"\s+|$", value):
-        yield value[: match.start()], _split_windows_args(value[match.end() :])
-
-
-def _find_exe_from_env_var(var: str) -> Tuple[Optional[str], List[str]]:
-    """Find an executable from an environment variable.
-
-    Args:
-        var: environment variable name
-
-    Returns:
-        executable path (or None if not found) and the full argument list parsed from the env
-        var, starting with the executable path itself (i.e. ``argv`` for ``os.execv``)
-    """
-    value = os.environ.get(var, "").strip()
-    if not value:
-        return None, []
-
-    # split env var into executable and args if needed
-    if sys.platform == "win32":
-        # backslashes are path separators on Windows, not escapes, so shlex can't be used
-        candidates: Iterator[Tuple[str, List[str]]] = _windows_exe_candidates(value)
-    else:
-        args = shlex.split(value)
-        candidates = iter([(args[0], args[1:])] if args else [])
-
-    for program, args in candidates:
-        exe = spack.util.executable.which_string(program)
-        if exe:
-            return exe, [exe] + args
-
-    return None, []
 
 
 def _execv(exe: str, args: List[str]) -> int:
@@ -177,7 +100,7 @@ def editor(*args: str, exec_fn: Callable[[str, List[str]], int] = _execv) -> boo
         if var not in os.environ:
             return False
 
-        exe, editor_args = _find_exe_from_env_var(var)
+        exe, editor_args = spack.util.executable.find_exe_from_env_var(var)
         if not exe:
             tty.warn("$%s is not an executable:" % var, os.environ[var])
             return False
