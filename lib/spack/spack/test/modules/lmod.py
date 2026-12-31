@@ -478,6 +478,39 @@ class TestLmod:
             assert any(expected in line for line in content)
             assert not any(spec.prefix in line for line in content)
 
+    @pytest.mark.regression("53392")
+    @pytest.mark.parametrize("link", ["all", "run", "roots"])
+    def test_module_paths_follow_view_membership(
+        self, tmp_path, module_configuration, install_mockery, mock_fetch, link
+    ):
+        (tmp_path / "spack.yaml").write_text(
+            f"""\
+spack:
+  specs: [dtbuild1]
+  view:
+    default:
+      root: view
+      link: {link}
+""",
+            encoding="utf-8",
+        )
+        with ev.Environment(str(tmp_path)) as e:
+            module_configuration("with_view")
+            install("--fake")
+
+            (root,) = e.concrete_roots()
+            for spec, in_view in (
+                (root, True),
+                (root["dtbuild2"], False),
+                (root["dtlink2"], link == "all"),
+                (root["dtrun2"], link in ("all", "run")),
+            ):
+                prefix = e.default_view.get_projection_for_spec(spec) if in_view else spec.prefix
+                writer = writer_cls.from_spec(spec, "default")
+                content = pathlib.Path(writer.layout.filename).read_text(encoding="utf-8")
+                bin_dir = os.path.join(prefix, "bin")
+                assert f'prepend_path("PATH", "{bin_dir}",' in content
+
     def test_modules_no_arch(self, factory, module_configuration):
         module_configuration("no_arch")
         module, spec = factory(mpileaks_spec_string)
