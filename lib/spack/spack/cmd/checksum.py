@@ -128,6 +128,8 @@ def checksum(parser, args):
             remote_versions = pkg.fetch_remote_versions(concurrency=args.jobs)
         if version in remote_versions:
             url_dict[version] = remote_versions[version]
+        else:
+            warnings.warn(f"Skipping {pkg.name}@{version}: not found on the remote")
 
     if len(versions) <= 0:
         if remote_versions is None:
