@@ -767,6 +767,19 @@ def test_optimization_flags_are_using_node_target(config, mock_packages, monkeyp
     assert actions[0].value == "-march=x86-64 -mtune=generic"
 
 
+@pytest.mark.not_on_windows("Windows doesn't use the compiler wrapper")
+def test_compiler_wrapper_is_set_for_languages_needed_by_tests(config, mock_packages):
+    """Tests that the compiler wrapper is set up when a compiler is needed only by tests."""
+    s = spack.concretize.concretize_one("language-for-tests", tests=True)
+    env = {}
+    ctx = spack.build_environment.SetupContext(s, context=Context.BUILD)
+    ctx.get_env_modifications().apply_modifications(env)
+
+    assert env["CXX"].startswith(s["compiler-wrapper"].prefix)
+    assert env["SPACK_CXX"] == s["cxx"].package.cxx
+    assert "CC" not in env
+
+
 @pytest.mark.regression("49827")
 @pytest.mark.parametrize(
     "gcc_config,expected_rpaths",
