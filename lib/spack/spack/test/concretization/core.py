@@ -446,6 +446,24 @@ class TestConcretize:
         assert set(client.compiler_flags["fflags"]) == {"-O0", "-g"}
         assert not set(cmake.compiler_flags["fflags"])
 
+    @pytest.mark.regression("53548")
+    @pytest.mark.parametrize("completion", ["architecture_only", "default_variants"])
+    def test_external_compiler_flags_with_completion(
+        self, completion, mutable_config, mock_packages, gcc11_with_flags
+    ):
+        """The compiler supplying default flags must have the same hash as the reused external."""
+        mutable_config.set("concretizer:externals:completion", completion)
+        mutable_config.set("packages:gcc:externals", [gcc11_with_flags])
+
+        spec = spack.concretize.concretize_one("libelf os=redhat6 %gcc@11.1.0")
+        assert spec["c"].external
+        assert spec.compiler_flags["cflags"] == ["-O0", "-g"]
+
+        compilers = spack.compilers.config.all_compilers_from(mutable_config, repo=mock_packages)
+        gcc = next(c for c in compilers if c.satisfies("gcc@11.1.0"))
+        assert gcc.dag_hash() == spec["c"].dag_hash()
+        assert ("binutils" in gcc.variants) == (completion == "default_variants")
+
     @pytest.mark.regression("9908")
     def test_spec_flags_maintain_order(self, mutable_config, gcc11_with_flags):
         """Tests that Spack assembles flags in a consistent way (i.e. with the same ordering),
@@ -5036,7 +5054,10 @@ def test_external_inline_equivalent_to_yaml(spec_str, inline, yaml, mutable_conf
 
 
 @pytest.mark.regression("51556")
-def test_reusing_gcc_same_version_different_libcs(monkeypatch, mutable_config, mock_packages):
+@pytest.mark.parametrize("completion", ["architecture_only", "default_variants"])
+def test_reusing_gcc_same_version_different_libcs(
+    monkeypatch, mutable_config, mock_packages, completion
+):
     """Tests that Spack can solve for specs when it reuses 2 GCCs at the same version,
     but injecting different libcs.
     """
@@ -5063,6 +5084,9 @@ packages:
     )
     mutable_config.set("packages", packages_yaml["packages"])
     mutable_config.set("concretizer:reuse", True)
+    mutable_config.set("concretizer:externals:completion", completion)
+    # The selected compiler's libc must take precedence over this preference.
+    mutable_config.set("packages:glibc:prefer", ["@2.28"])
 
     def _mock_libc(self):
         if self.spec.satisfies("os=debian6"):
@@ -5074,9 +5098,11 @@ packages:
     )
 
     # This should not raise
-    mpileaks = spack.concretize.concretize_one("mpileaks %c=gcc@12")
+    mpileaks = spack.concretize.concretize_one("mpileaks %c=gcc@12 os=debian6")
 
     assert mpileaks.satisfies("%c=gcc@12")
+    if spack.platforms.using_libc_compatibility():
+        assert mpileaks["libc"].satisfies("glibc@2.31")
 
 
 @pytest.mark.regression("51683")

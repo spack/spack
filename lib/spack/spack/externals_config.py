@@ -3,48 +3,22 @@
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 """Helpers to build an ExternalSpecsParser from Spack configuration."""
 
-import itertools
 from typing import TYPE_CHECKING, Any, Dict, Set
 
 import spack.compilers.config
 import spack.compilers.libraries
 import spack.platforms
-import spack.repo
 import spack.spec
 import spack.util.libc
 from spack.externals import (
     ExternalSpecsParser,
-    complete_architecture,
-    complete_variants_and_architecture,
+    completion_for_config,
     extract_dicts_from_configuration,
+    normalize_packages_yaml,
 )
 
 if TYPE_CHECKING:
     import spack.context
-
-
-def _normalize_packages_yaml(packages_yaml: Dict[str, Any], *, repo: spack.repo.RepoPath) -> None:
-    for pkg_name in list(packages_yaml.keys()):
-        is_virtual = repo.is_virtual(pkg_name)
-        if pkg_name == "all" or not is_virtual:
-            continue
-
-        # Remove the virtual entry from the normalized configuration
-        data = packages_yaml.pop(pkg_name)
-        is_buildable = data.get("buildable", True)
-        if not is_buildable:
-            for provider in repo.providers_for(pkg_name):
-                entry = packages_yaml.setdefault(provider.name, {})
-                entry["buildable"] = False
-
-        externals = data.get("externals", [])
-
-        def keyfn(x):
-            return spack.spec.Spec(x["spec"]).name
-
-        for provider, specs in itertools.groupby(externals, key=keyfn):
-            entry = packages_yaml.setdefault(provider, {})
-            entry.setdefault("externals", []).extend(specs)
 
 
 def external_config_with_implicit_externals(
@@ -62,7 +36,7 @@ def external_config_with_implicit_externals(
     """
     configuration, repo = context.config, context.repo
     packages_yaml = configuration.deepcopy_as_builtin("packages", line_info=True)
-    _normalize_packages_yaml(packages_yaml, repo=repo)
+    normalize_packages_yaml(packages_yaml, repo=repo)
 
     # Add externals for libc from compilers on Linux
     if not spack.platforms.using_libc_compatibility():
@@ -104,13 +78,6 @@ def create_external_parser(
         context: resources to read the completion mode and the package repositories from.
     """
     external_dicts = extract_dicts_from_configuration(packages_with_externals)
-    completion_mode = context.config.get("concretizer:externals:completion")
-    if completion_mode == "default_variants":
-        complete_fn = complete_variants_and_architecture
-    elif completion_mode == "architecture_only":
-        complete_fn = complete_architecture
-    else:
-        raise ValueError(
-            f"Unknown value for concretizer:externals:completion: {completion_mode!r}"
-        )
-    return ExternalSpecsParser(external_dicts, complete_node=complete_fn, repo=context.repo)
+    return ExternalSpecsParser(
+        external_dicts, complete_node=completion_for_config(context.config), repo=context.repo
+    )

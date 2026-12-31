@@ -14,6 +14,38 @@ import spack.spec
 from spack.test.utilities import UnusableGlobal
 
 
+@pytest.mark.parametrize("completion", [None, "architecture_only"])
+def test_compiler_completion(completion, mutable_empty_config, mock_packages, compiler_factory):
+    """Compiler queries and removal use the merged completion setting, even across scopes."""
+    config = mutable_empty_config
+    if completion:
+        config.set("concretizer:externals:completion", completion, scope="user")
+    gcc = compiler_factory(spec="gcc@10.2.1 languages=c,c++")
+    config.set("packages:gcc:externals", [gcc], scope="site")
+
+    compilers = spack.compilers.config.all_compilers_from(config, scope="site", repo=mock_packages)
+    (compiler,) = compilers
+    assert ("binutils" in compiler.variants) == (completion is None)
+    assert not spack.compilers.config.select_new_compilers(
+        compilers, config=config, repo=mock_packages
+    )
+
+    remover = spack.compilers.config.CompilerRemover(config, repo=mock_packages)
+    assert remover.mark_compilers(match=f"gcc/{compiler.dag_hash()}", scope="site") == compilers
+
+
+def test_compiler_under_virtual_uses_provider_target(
+    mutable_empty_config, mock_packages, compiler_factory
+):
+    """An external declared under a virtual inherits its provider's target requirement."""
+    config = mutable_empty_config
+    config.set("packages:all:require", "target=x86_64")
+    config.set("packages:gcc:require", "target=core2")
+    config.set("packages:c:externals", [compiler_factory(spec="gcc@10.2.1 languages=c")])
+    (compiler,) = spack.compilers.config.all_compilers_from(config, repo=mock_packages)
+    assert compiler.satisfies("target=core2")
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Cannot execute bash script on Windows")
 def test_compilers_config_reads_no_global(
     mutable_config, mock_packages, mock_executable, monkeypatch

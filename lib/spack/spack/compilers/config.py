@@ -14,9 +14,14 @@ import spack.platforms
 import spack.repo
 import spack.spec
 import spack.util.filesystem as fs
-import spack.util.lang
 from spack.config import Configuration
-from spack.externals import ExternalSpecsParser, external_spec, extract_dicts_from_configuration
+from spack.externals import (
+    ExternalSpecsParser,
+    completion_for_config,
+    external_spec,
+    extract_dicts_from_configuration,
+    normalize_packages_yaml,
+)
 from spack.operating_systems import windows_os
 from spack.util import tty
 from spack.util.environment import get_path
@@ -158,9 +163,12 @@ def all_compilers_from(
     """
     compiler_package_names = supported_compilers(repo=repo)
     packages_yaml = configuration.deepcopy_as_builtin("packages", scope=scope)
-
-    init_external_dicts = extract_dicts_from_configuration(packages_yaml)
-    external_parser = ExternalSpecsParser(init_external_dicts, repo=repo)
+    normalize_packages_yaml(packages_yaml, repo=repo)
+    external_parser = ExternalSpecsParser(
+        extract_dicts_from_configuration(packages_yaml),
+        repo=repo,
+        complete_node=completion_for_config(configuration),
+    )
     valid_compiler_specs = []
     for name, external_specs_and_config in external_parser.specs_by_name.items():
         if name not in compiler_package_names:
@@ -202,6 +210,7 @@ class CompilerRemover:
 
     def _mark_in_packages_yaml(self, match, candidate_scopes):
         compiler_package_names = supported_compilers(repo=self.repo)
+        complete_node = completion_for_config(self.configuration)
         all_removals = []
         for current_scope in candidate_scopes:
             packages_yaml = self.configuration.get("packages", scope=current_scope)
@@ -217,23 +226,21 @@ class CompilerRemover:
                 if not externals_config:
                     continue
 
-                def _partition_match(external_yaml):
-                    return not external_spec(external_yaml, repo=self.repo).satisfies(match)
-
-                to_keep, to_remove = spack.util.lang.stable_partition(
-                    externals_config, _partition_match
-                )
-                if not to_remove:
-                    continue
-
-                removed_from_scope.extend(to_remove)
-                entry["externals"] = to_keep
+                to_keep = []
+                for external in externals_config:
+                    spec = external_spec(external, repo=self.repo, complete_node=complete_node)
+                    if spec.satisfies(match):
+                        removed_from_scope.append(spec)
+                    else:
+                        to_keep.append(external)
+                if len(to_keep) != len(externals_config):
+                    entry["externals"] = to_keep
 
             if not removed_from_scope:
                 continue
 
             self.marked_packages_yaml.append((current_scope, packages_yaml))
-            all_removals.extend([external_spec(x, repo=self.repo) for x in removed_from_scope])
+            all_removals.extend(removed_from_scope)
         return all_removals
 
     def flush(self):
