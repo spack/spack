@@ -280,42 +280,41 @@ The same rule applies to the ``install`` and ``uninstall`` commands.
 
 .. code-block:: spec
 
-  $ spack find
-  ==> 0 installed packages
-
-  $ spack install zlib@1.2.11
-  [+] q6cqrdt zlib@1.2.11 ~/spack/opt/spack/linux-rhel7-broadwell/gcc-8.1.0/zlib-1.2.11-q6cqrdto4iktfg6qyqcc5u4vmfmwb7iv (12s)
+  $ spack install zlib@1.2.13
+  [+] bnjgxzt zlib@1.2.13 ~/.local/share/spack/installs/linux-alderlake/zlib-1.2.13-bnjgxztug43zci3b537gjylfngp2o37e (12s)
 
   $ spack env activate myenv
 
   $ spack find
-  ==> In environment myenv
-  ==> No root specs
-  ==> 0 installed packages
+  ==> In environment myenv (no root specs)
 
-  $ spack install zlib@1.2.8
-  [+] yfc7epf zlib@1.2.8 ~/spack/opt/spack/linux-rhel7-broadwell/gcc-8.1.0/zlib-1.2.8-yfc7epf57nsfn2gn4notccaiyxha6z7x (12s)
+  $ spack install zlib@1.3.1
+  ==> Error: Cannot install 'zlib@1.3.1' because no matching specs are in the current environment.
+   Specs can be added to the environment with 'spack add zlib@1.3.1',
+   or as part of the install command with 'spack install --add zlib@1.3.1'
+
+  $ spack install --add zlib@1.3.1
+  ==> Concretized 1 spec
+  ...
+  [+] iyvpbow zlib@1.3.1 ~/.local/share/spack/installs/linux-alderlake/zlib-1.3.1-iyvpboweaz3iwqaulc7l4glmtiwl4zvk (12s)
   ==> Updating view at ~/.local/share/spack/environments/myenv/.spack-env/view
 
-  $ spack find
-  ==> In environment myenv
-  ==> Root specs
-  zlib@1.2.8
+  $ spack find zlib
+  ==> In environment myenv (1 root spec)
+  [+] zlib@1.3.1
 
-  ==> 1 installed package
-  -- linux-rhel7-broadwell / gcc@8.1.0 ----------------------------
-  zlib@1.2.8
+  -- linux-ubuntu24.04-alderlake / %c,cxx=gcc@13.3.0 --------------
+  zlib@1.3.1
 
   $ despacktivate
 
-  $ spack find
-  ==> 2 installed packages
-  -- linux-rhel7-broadwell / gcc@8.1.0 ----------------------------
-  zlib@1.2.8  zlib@1.2.11
+  $ spack find zlib
+  -- linux-ubuntu24.04-alderlake / %c,cxx=gcc@13.3.0 --------------
+  zlib@1.2.13
+  zlib@1.3.1
 
-
-Note that when we installed the abstract spec ``zlib@1.2.8``, it was presented as a root of the environment.
-All explicitly installed packages will be listed as roots of the environment.
+In an active environment, ``spack install <spec>`` installs only specs that are already part of the environment.
+The ``--add`` option adds the spec to the roots of the environment first, see :ref:`installing-environment`.
 
 All of the Spack commands that act on the list of installed specs are environment-aware in this way, including ``install``, ``uninstall``, ``find``, ``extensions``, etc.
 In the :ref:`environment-configuration` section we will discuss environment-aware commands further.
@@ -420,10 +419,22 @@ Otherwise, ``spack install`` will concretize the environment before installing t
 As it installs, ``spack install`` creates symbolic links in the ``logs/`` directory in the environment, allowing for easy inspection of build logs related to that environment.
 The ``spack install`` command also stores a Spack repo containing the ``package.py`` file used at install time for each package in the ``repos/`` directory in the environment.
 
-The ``--no-add`` option can be used in a concrete environment to tell Spack to install specs already present in the environment but not to add any new root specs to the environment.
-For root specs provided to ``spack install`` on the command line, ``--no-add`` is the default, while for dependency specs, it is optional.
-In other words, if there is an unambiguous match in the active concrete environment for a root spec provided to ``spack install`` on the command line, Spack does not require you to specify the ``--no-add`` option to prevent the spec from being added again.
-At the same time, a spec that already exists in the environment, but only as a dependency, will be added to the environment as a root spec without the ``--no-add`` option.
+To install only part of the environment, pass one or more specs on the command line:
+
+.. code-block:: console
+
+   [myenv]$ spack install zlib
+
+Spack concretizes any root that is not concrete yet, and then installs the specs of the environment that match, whether they are roots or dependencies.
+The roots of the environment do not change, and it is an error if nothing matches.
+
+To add a new root and install it with a single command, use the ``--add`` option:
+
+.. code-block:: console
+
+   [myenv]$ spack install --add python
+
+This is equivalent to running ``spack add python`` followed by ``spack install``, so it also installs any other root that is not installed yet.
 
 .. index::
    single: develop spec; usage
