@@ -1646,6 +1646,15 @@ class PackageBase(WindowsRPath, PackageViewMixin, metaclass=PackageMeta):
             # Support for post-install hooks requires a stage.source_path
             fsys.mkdirp(self.stage.source_path)
 
+        if skip and not self.spec.external:
+            # The develop path replaces sources and resources, but not the recipe's URL patches
+            patch_stages = stg.StageComposite.from_iterable(self._patch_stages)
+            patch_stages.fetch(mirror_only)
+            if spack.config.CONFIG.get("config:checksum"):
+                patch_stages.check()
+            patch_stages.cache_local()
+            patch_stages.expand_archive()
+
     def do_patch(self):
         """Applies patches if they haven't been applied already."""
         if not self.spec.concrete:
