@@ -177,3 +177,15 @@ def test_gpg(tmp_path: pathlib.Path, mutable_config, mock_gnupghome):
     mirror("add", "gpg", mirror_url)
     gpg("publish", "--rebuild-index", "-m", "gpg")
     assert os.path.exists(f"{test_path}/{relative_keys_path}/keys.manifest.json")
+
+
+def test_publish_to_unknown_mirror_name(mutable_config, tmp_path: pathlib.Path):
+    """Tests that spack gpg publish -m with a name that is not configured fails, and writes
+    nothing to the working directory.
+    """
+    with fs.working_dir(str(tmp_path)):
+        out = gpg("publish", "-m", "nosuchmirror", fail_on_error=False)
+
+    assert gpg.returncode == 2
+    assert 'no mirror named "nosuchmirror"' in out
+    assert not os.listdir(tmp_path)
