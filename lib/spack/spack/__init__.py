@@ -11,7 +11,7 @@ import spack.paths
 import spack.util.git
 
 #: PEP440 canonical <major>.<minor>.<micro>.<devN> string
-__version__ = "1.3.0.dev0"
+__version__ = "1.3.0"
 spack_version = __version__
 
 #: The Package API version implemented by the running version of Spack.
