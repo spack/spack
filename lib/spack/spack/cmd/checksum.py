@@ -173,10 +173,13 @@ def checksum(parser, args):
         pkg.name,
         keep_stage=args.keep_stage,
         fetch_options=pkg.fetch_options,
+        validate_tarballs=True,
         config=spack.config.CONFIG,
     )
     for version, error in result.failures.items():
         warnings.warn(f"Skipping {pkg.name}@{version}: {error}")
+    for version, error in result.invalid_tarballs.items():
+        warnings.warn(f"Invalid tarball found {pkg.name}@{version}: {error}")
     if not result.hashes:
         tty.die(f"Could not fetch any versions for {pkg.name}")
     version_hashes = result.hashes

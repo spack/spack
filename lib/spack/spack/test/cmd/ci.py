@@ -1,6 +1,7 @@
 # Copyright Spack Project Developers. See COPYRIGHT file for details.
 #
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
+import hashlib
 import json
 import os
 import pathlib
@@ -2049,7 +2050,7 @@ def fetch_versions_match(monkeypatch):
     def get_checksums_for_versions(url_by_version, package_name, **kwargs):
         pkg_cls = spack.repo.PATH.get_pkg_class(package_name)
         hashes = {v: pkg_cls.versions[v]["sha256"] for v in url_by_version}
-        return spack.stage.ChecksumResult(hashes=hashes, failures={})
+        return spack.stage.ChecksumResult(hashes=hashes, failures={}, invalid_tarballs={})
 
     monkeypatch.setattr(spack.stage, "get_checksums_for_versions", get_checksums_for_versions)
 
@@ -2063,7 +2064,7 @@ def fetch_versions_invalid(monkeypatch):
             v: "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890"
             for v in url_by_version
         }
-        return spack.stage.ChecksumResult(hashes=hashes, failures={})
+        return spack.stage.ChecksumResult(hashes=hashes, failures={}, invalid_tarballs={})
 
     monkeypatch.setattr(spack.stage, "get_checksums_for_versions", get_checksums_for_versions)
 
@@ -2096,6 +2097,34 @@ def test_ci_validate_standard_versions_invalid(
     out, err = capfd.readouterr()
     for version in versions:
         assert f"Invalid checksum found diff-test@{version}" in err
+
+
+def test_ci_validate_standard_versions_invalid_tarball(
+    capfd, tmp_path, repo_builder, mutable_config, mock_stage
+):
+    """A tarball with the right checksum fails if untar rejects it, unless it is not expanded."""
+    data = pathlib.Path(spack.paths.test_path, "data", "compression", "Foo.tar").read_bytes()
+    (tmp_path / "pkg-1.0.tar").write_bytes(data)
+    (tmp_path / "pkg-2.0.tar").write_bytes(data * 2)  # a second archive after the first
+    (tmp_path / "pkg-3.0.tar").write_bytes(data * 2)
+    valid, invalid = hashlib.sha256(data).hexdigest(), hashlib.sha256(data * 2).hexdigest()
+    repo_builder.add_package("pkg")
+    pathlib.Path(repo_builder._recipe_filename("pkg")).write_text(
+        "from spack.package import *\n"
+        "class Pkg(Package):\n"
+        f"    url = '{tmp_path.as_uri()}/pkg-1.0.tar'\n"
+        f"    version('3.0', sha256='{invalid}', expand=False)\n"
+        f"    version('2.0', sha256='{invalid}')\n"
+        f"    version('1.0', sha256='{valid}')\n"
+    )
+    with spack.repo.use_repositories(repo_builder.root) as repo:
+        pkg = repo.get_pkg_class("pkg")(spack.spec.Spec("pkg"))
+        versions = [spack.version.Version(v) for v in ("1.0", "2.0", "3.0")]
+        assert spack.cmd.ci.validate_standard_versions(pkg, versions) is False
+
+    out, err = capfd.readouterr()
+    assert "Validated pkg@1.0" in out and "Validated pkg@3.0" in out
+    assert "Invalid tarball found pkg@2.0" in err and "end-of-archive marker" in err
 
 
 @pytest.mark.parametrize("versions", [["2.1.4"], ["2.1.4", "2.1.5"]])
@@ -2336,7 +2365,7 @@ def test_ci_validate_standard_versions_fetch_failure(
 
     def get_checksums_for_versions(url_by_version, package_name, **kwargs):
         failures = {v: "GET returned 503" for v in url_by_version}
-        return spack.stage.ChecksumResult(hashes={}, failures=failures)
+        return spack.stage.ChecksumResult(hashes={}, failures=failures, invalid_tarballs={})
 
     monkeypatch.setattr(spack.stage, "get_checksums_for_versions", get_checksums_for_versions)
     spec = spack.spec.Spec("diff-test")
