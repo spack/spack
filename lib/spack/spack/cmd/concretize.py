@@ -59,4 +59,5 @@ def concretize(parser, args):
             else:
                 tty.msg("No new specs to concretize.")
             env.warn_skipped_roots()
+            env.warn_unused_dev_specs()
         env.write()
