@@ -886,6 +886,7 @@ def migrate_with_staging(
         lock_path = os.path.join(parent, lock_name)
         lock = spack.util.lock.Lock(lock_path, default_timeout=120)
 
+    migrated = False
     try:
         if lock is not None:
             lock.acquire_write()
@@ -946,11 +947,7 @@ def migrate_with_staging(
         # Atomically rename staging to final destination
         os.rename(staging_path, final_destination)
         tty.debug(f"{description.capitalize()} migrated from {old_path} to {new_path}")
-        # The lock has done its job: a process still waiting on it, or one arriving after the
-        # file is gone, finds the destination populated when it re-verifies under the lock.
-        if lock is not None:
-            with contextlib.suppress(OSError):
-                os.unlink(lock.path)
+        migrated = True
         return True
 
     except spack.util.lock.LockPermissionError as e:
@@ -981,6 +978,12 @@ def migrate_with_staging(
 
         if lock_acquired and lock is not None:
             lock.release_write()
+            # The lock has done its job: a process still waiting on it, or one arriving after
+            # the file is gone, finds the destination populated when it re-verifies under the
+            # lock. It is removed after release because Windows can't delete a locked file.
+            if migrated:
+                with contextlib.suppress(OSError):
+                    lock.cleanup()
 
 
 def _rewrite_symlinks_after_copy(
