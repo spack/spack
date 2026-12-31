@@ -103,6 +103,29 @@ If needed, you can remove all the software in the current bootstrapping store wi
    ==> Showing internal bootstrap store at "/Users/spack/.local/state/spack/bootstrap/store"
    ==> 0 installed packages
 
+.. _bootstrap-configuration:
+
+The Bootstrapping Configuration
+-------------------------------
+
+Bootstrapping uses a configuration of its own, made of Spack's defaults and of a ``config`` directory in the bootstrapping root.
+From your configuration, only the ``bootstrap``, ``config`` and ``repos`` sections are copied, without ``config:install_tree``.
+Other settings, such as compilers and externals in ``packages.yaml``, mirrors, and the active environment, are not used.
+
+If no compiler is configured for bootstrapping, Spack searches ``PATH`` for compilers and writes them to ``packages.yaml`` in that directory.
+When it builds from sources, it also searches for a few build tools, like ``cmake`` and ``bison``, and writes them to the same file.
+
+The ``-b`` option runs a command with this configuration, so you can use it to inspect or change it:
+
+.. code-block:: console
+
+   % spack -b compiler list
+   % spack -b config edit packages
+
+For instance, a compiler that works only with a module loaded can be configured with ``spack -b config edit packages``, as described in :ref:`compilers-requiring-modules`.
+Changes to the ``bootstrap``, ``config`` and ``repos`` sections made this way are lost, since every ``spack -b`` command, and every bootstrap, copies these sections again from your configuration.
+Since ``spack clean -b`` removes the whole bootstrapping root, it also removes this configuration.
+
 .. _cmd-spack-bootstrap-list:
 .. _cmd-spack-bootstrap-disable:
 .. _cmd-spack-bootstrap-enable:
