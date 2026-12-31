@@ -2612,8 +2612,8 @@ complete -c spack -n '__fish_spack_using_command_pos 0 module lmod' -f -a loads 
 complete -c spack -n '__fish_spack_using_command_pos 0 module lmod' -f -a setdefault -d 'set the default module file for a package'
 complete -c spack -n '__fish_spack_using_command module lmod' -s h -l help -f -a help
 complete -c spack -n '__fish_spack_using_command module lmod' -s h -l help -d 'show this help message and exit'
-complete -c spack -n '__fish_spack_using_command module lmod' -s n -l name -r -f -a module_set_name
-complete -c spack -n '__fish_spack_using_command module lmod' -s n -l name -r -d 'named module set to use from modules configuration'
+complete -c spack -n '__fish_spack_using_command module lmod' -s n -l name -r -f -a module_set_names
+complete -c spack -n '__fish_spack_using_command module lmod' -s n -l name -r -d 'named module set to use (repeat to refresh multiple sets)'
 
 # spack module lmod refresh
 set -g __fish_spack_optspecs_spack_module_lmod_refresh h/help delete-tree upstream-modules y/yes-to-all
@@ -2674,8 +2674,8 @@ complete -c spack -n '__fish_spack_using_command_pos 0 module tcl' -f -a loads -
 complete -c spack -n '__fish_spack_using_command_pos 0 module tcl' -f -a setdefault -d 'set the default module file for a package'
 complete -c spack -n '__fish_spack_using_command module tcl' -s h -l help -f -a help
 complete -c spack -n '__fish_spack_using_command module tcl' -s h -l help -d 'show this help message and exit'
-complete -c spack -n '__fish_spack_using_command module tcl' -s n -l name -r -f -a module_set_name
-complete -c spack -n '__fish_spack_using_command module tcl' -s n -l name -r -d 'named module set to use from modules configuration'
+complete -c spack -n '__fish_spack_using_command module tcl' -s n -l name -r -f -a module_set_names
+complete -c spack -n '__fish_spack_using_command module tcl' -s n -l name -r -d 'named module set to use (repeat to refresh multiple sets)'
 
 # spack module tcl refresh
 set -g __fish_spack_optspecs_spack_module_tcl_refresh h/help delete-tree upstream-modules y/yes-to-all

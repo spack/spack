@@ -152,6 +152,15 @@ You can define one or more **module sets**, each of which can be configured sepa
 The default module set is aptly named ``default``.
 All :ref:`Spack commands that operate on modules <maintaining-module-files>` apply to the ``default`` module set, unless another module set is specified explicitly (with the ``--name`` flag).
 
+To refresh several module sets at once, repeat ``--name`` before ``refresh``:
+
+.. code-block:: console
+
+   $ spack module lmod --name default --name by_mpi refresh
+
+Each set is refreshed once, in the order given.
+Use ``--delete-tree`` with only one set at a time to avoid deleting files generated for another set.
+
 To automatically generate module files when packages are installed, add the desired module systems to the ``enable`` list:
 
 .. code-block:: yaml

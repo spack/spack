@@ -34,10 +34,10 @@ def setup_parser(subparser):
     subparser.add_argument(
         "-n",
         "--name",
-        action="store",
-        dest="module_set_name",
-        default="default",
-        help="named module set to use from modules configuration",
+        action="append",
+        dest="module_set_names",
+        metavar="MODULE_SET_NAME",
+        help="named module set to use (repeat to refresh multiple sets)",
     )
     sp = subparser.add_subparsers(metavar="SUBCOMMAND", dest="subparser_name")
 
@@ -506,6 +506,17 @@ callbacks = {"refresh": refresh, "rm": rm, "find": find, "loads": loads}
 
 
 def modules_cmd(parser, args, module_type, callbacks=callbacks):
+    names = list(dedupe(args.module_set_names or ["default"]))
+    if len(names) > 1:
+        if args.subparser_name != "refresh":
+            parser.error("multiple module sets are only supported for refresh")
+        if args.delete_tree:
+            parser.error("--delete-tree requires a single module set")
+        # Validate all sets before writing any module files.
+        for name in names:
+            check_module_set_name(name)
+            spack.modules.common.root_path(module_type, name)
+
     # Qualifiers to be used when querying the db for specs
     query_args = _REFRESH_QUERY if args.subparser_name == "refresh" else {}
 
@@ -513,7 +524,11 @@ def modules_cmd(parser, args, module_type, callbacks=callbacks):
     specs = args.specs(**query_args)
 
     try:
-        callbacks[args.subparser_name](module_type, specs, args)
+        for name in names:
+            args.module_set_name = name
+            if len(names) > 1:
+                tty.msg(f"Refreshing module set '{name}'")
+            callbacks[args.subparser_name](module_type, specs, args)
 
     except MultipleSpecsMatch:
         query = " ".join(str(s) for s in args.constraint_specs)
