@@ -593,15 +593,15 @@ It is possible to be more explicit and tell Spack which dependency should provid
 
 .. code-block:: spec
 
-   $ spack spec strumpack ^mpi=intel-parallel-studio+mkl ^lapack=openblas
+   $ spack spec netlib-scalapack ^mpi=nvhpc ^lapack=openblas
 
 Concretizing the spec above produces the following DAG:
 
-.. figure:: images/strumpack_virtuals.svg
-   :width: 3044
-   :height: 1683
+.. figure:: images/netlib_scalapack_virtuals.svg
+   :width: 649
+   :height: 570
 
-where ``intel-parallel-studio`` *could* provide ``mpi``, ``lapack``, and ``blas`` but is used only for the former.
+where ``nvhpc`` *could* provide ``mpi``, ``lapack``, and ``blas`` but is used only for the former.
 The ``lapack`` and ``blas`` dependencies are satisfied by ``openblas``.
 
 Note that ``^foo=bar`` binds the virtual ``foo`` to the package ``bar``.
