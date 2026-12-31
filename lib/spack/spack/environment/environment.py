@@ -119,8 +119,8 @@ def environment_name(path: Union[str, pathlib.Path]) -> str:
     This is the path for independent environments, and just the name
     for managed environments.
     """
-    env_root = pathlib.Path(env_root_path()).resolve()
-    path_path = pathlib.Path(path)
+    env_root = pathlib.Path(env_root_path())
+    path_path = pathlib.Path(path).absolute()
 
     # For a managed environment created in Spack, env.path is ENV_ROOT/NAME
     # For a tracked environment from `spack env track`, the path is symlinked to ENV_ROOT/NAME
@@ -129,10 +129,22 @@ def environment_name(path: Union[str, pathlib.Path]) -> str:
     #
     # We resolve both paths fully because the env_root itself could also be a symlink,
     # and any directory in env.path could be a symlink.
+    for root in (env_root, env_root.resolve()):
+        try:
+            name = str(path_path.relative_to(root))
+        except ValueError:
+            continue
+        if valid_env_name(name):
+            return name
+
     if (env_root / path_path.name).resolve() == path_path.resolve():
         return path_path.name
-    else:
+
+    try:
+        name = str(path_path.resolve().relative_to(env_root.resolve()))
+    except ValueError:
         return str(path)
+    return name if valid_env_name(name) else str(path)
 
 
 def ensure_no_disallowed_env_config_mods(scope: spack.config.ConfigScope) -> None:
@@ -322,7 +334,7 @@ def exists(name):
 def active(name):
     """True if the named environment is active."""
     env = active_environment()
-    return env and name == env.name
+    return env and (name == env.name or (exists(name) and os.path.samefile(_root(name), env.path)))
 
 
 def is_env_dir(path):
