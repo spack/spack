@@ -1212,6 +1212,10 @@ def test_unresolvable_git_versions_error(config, mock_packages):
         ("v1.2.3-pre_release", None),
         ("1.2.3", "1.2.3"),
         ("1.2.3.", None),
+        ("v0.9.8.7", None),
+        ("v1.2.3.4", None),
+        ("0.9.9.7", None),
+        ("release-1.2.3", "1.2.3"),
     ],
 )
 def test_semver_regex(tag, expected):
