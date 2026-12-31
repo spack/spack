@@ -2,9 +2,11 @@
 #
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 import io
+import math
 
 import spack.concretize
 import spack.graph
+from spack.test.traverse import create_dag
 
 
 def test_dynamic_dot_graph_mpileaks(config, mock_packages):
@@ -113,3 +115,74 @@ o | | | | mpich
 o gcc
 """
     )
+
+
+def test_select_with_context(config, mock_packages):
+    """Test selecting a subgraph of mpileaks around a node, with context in both directions"""
+    s = spack.concretize.concretize_one("mpileaks")
+
+    def hashes(*names):
+        return {s[name].dag_hash() for name in names}
+
+    # Without any level, only the matches themselves are selected
+    roots, selection = spack.graph.select_with_context([s["libdwarf"]], [s])
+    assert selection == hashes("libdwarf")
+    assert [x.name for x in roots] == ["libdwarf"]
+
+    # One level of dependents: dyninst is the only package depending on libdwarf, and since
+    # callpath is not selected, dyninst is the root of the subgraph
+    roots, selection = spack.graph.select_with_context([s["libdwarf"]], [s], dependent_levels=1)
+    assert selection == hashes("libdwarf", "dyninst")
+    assert [x.name for x in roots] == ["dyninst"]
+
+    # One level in both directions
+    roots, selection = spack.graph.select_with_context(
+        [s["libdwarf"]], [s], dependent_levels=1, dependency_levels=1
+    )
+    assert selection == hashes(
+        "libdwarf", "dyninst", "libelf", "gcc", "gcc-runtime", "compiler-wrapper"
+    )
+    assert [x.name for x in roots] == ["dyninst"]
+
+    # All levels of dependents
+    roots, selection = spack.graph.select_with_context(
+        [s["libelf"]], [s], dependent_levels=math.inf
+    )
+    assert selection == hashes("libelf", "libdwarf", "dyninst", "callpath", "mpileaks")
+    assert [x.name for x in roots] == ["mpileaks"]
+
+    # Matches are selected even if they are not part of the universe
+    other = spack.concretize.concretize_one("dt-diamond")
+    roots, selection = spack.graph.select_with_context([other], [s])
+    assert roots == [other] and selection == {other.dag_hash()}
+
+
+def _ascii_nodes(root, selection, monkeypatch):
+    """Names of the nodes in the ascii graph of root, in the order they are drawn"""
+    names = []
+    monkeypatch.setattr(
+        spack.graph.AsciiGraph, "_node_label", lambda self, node: names.append(node.name) or ""
+    )
+    spack.graph.graph_ascii(root, out=io.StringIO(), color=False, selection=selection)
+    return names
+
+
+def test_ascii_graph_skips_nodes_behind_pruned_ones(monkeypatch):
+    """Test that x, which r depends on only through the pruned u, is not in the graph of r"""
+    dag = create_dag(
+        nodes=["r", "u", "x", "m", "d"],
+        edges=[
+            ("r", "u", "all"),
+            ("u", "x", "all"),
+            ("x", "m", "all"),
+            ("r", "m", "all"),
+            ("m", "d", "all"),
+        ],
+    )
+    roots, selection = spack.graph.select_with_context(
+        [dag["m"]], [dag["r"]], dependency_levels=1, dependent_levels=1
+    )
+
+    assert [x.name for x in roots] == ["r", "x"]
+    assert _ascii_nodes(dag["r"], selection, monkeypatch) == ["r", "m", "d"]
+    assert _ascii_nodes(dag["x"], selection, monkeypatch) == ["x", "m", "d"]
