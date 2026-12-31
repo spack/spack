@@ -129,10 +129,15 @@ def checksum(parser, args):
         if version in remote_versions:
             url_dict[version] = remote_versions[version]
 
+    interactive = not args.batch and sys.stdin.isatty()
+
     if len(versions) <= 0:
         if remote_versions is None:
             remote_versions = pkg.fetch_remote_versions(concurrency=args.jobs)
         url_dict = remote_versions
+        # In interactive runs the range is applied by the prompt
+        if not interactive:
+            url_dict = {v: url for v, url in url_dict.items() if v.satisfies(spec.versions)}
 
     # A spidered URL can differ from the package.py *computed* URL, pointing to different tarballs.
     # For example, GitHub release pages sometimes have multiple tarballs with different shasum:
@@ -154,7 +159,7 @@ def checksum(parser, args):
 
     if not url_dict:
         tty.die(f"Could not find any remote versions for {pkg.name}")
-    elif len(url_dict) > 1 and not args.batch and sys.stdin.isatty():
+    elif len(url_dict) > 1 and interactive:
         filtered_url_dict = spack.stage.interactive_version_filter(
             url_dict,
             pkg.versions,

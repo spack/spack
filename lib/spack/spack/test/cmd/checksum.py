@@ -413,3 +413,24 @@ def test_checksum_of_a_shadowed_package(mock_packages, repo_builder, can_fetch_v
     with spack.repo.use_repositories(repo_builder.root, override=False):
         output = spack_checksum("builtin_mock.deprecated-versions", "1.1.0")
     assert "Version 1.1.0 is deprecated" in output
+
+
+def test_checksum_batch_filters_remote_versions_by_range(
+    mock_packages, can_fetch_versions, monkeypatch
+):
+    """Tests that spack checksum --batch pkg@<range> checksums only the remote versions in the
+    range.
+    """
+
+    def fetch_remote_versions(pkg, concurrency):
+        return {
+            Version(v): f"https://www.example.com/zlib-{v}.tar.gz" for v in ("1.0", "1.1", "2.0")
+        }
+
+    monkeypatch.setattr(
+        spack.package_base.PackageBase, "fetch_remote_versions", fetch_remote_versions
+    )
+    output = spack_checksum("--batch", "zlib@1")
+    assert "Found 2 versions" in output
+    assert 'version("1.1"' in output and 'version("1.0"' in output
+    assert 'version("2.0"' not in output
