@@ -37,11 +37,14 @@ def remove(parser, args):
         if args.all:
             env.clear()
         else:
-            for spec in spack.cmd.parse_specs(args.specs):
+            specs = spack.cmd.parse_specs(args.specs)
+            any_removed = False
+            for spec in specs:
                 removed_specs = env.remove(spec, args.list_name, force=args.force)
                 if removed_specs:
+                    any_removed = True
                     for removed in removed_specs:
                         tty.msg(f"{removed} has been removed from {env.manifest}")
-                else:
-                    tty.msg(f"No manifest entries were removed from {env.manifest}")
+            if specs and not any_removed:
+                tty.msg(f"No manifest entries were removed from {env.manifest}")
         env.write()
