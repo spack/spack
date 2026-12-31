@@ -152,14 +152,9 @@ def colify(
     if not elts:
         return (0, ())
 
-    # environment size is of the form "<rows>x<cols>"
-    env_size = os.environ.get("COLIFY_SIZE")
-    if env_size:
-        try:
-            console_cols = int(env_size.partition("x")[2])
-            tty = True
-        except ValueError:
-            pass
+    forced_cols = _env_columns()
+    if forced_cols is not None:
+        console_cols, tty = forced_cols, True
 
     # Use only one column if not a tty, unless cols specified explicitly
     if not cols and not tty:
@@ -275,3 +270,60 @@ def colified(
         console_cols=console_cols,
     )
     return sio.getvalue()
+
+
+def _env_columns() -> Optional[int]:
+    """Columns forced through ``COLIFY_SIZE`` (of the form ``<rows>x<cols>``), if it is set."""
+    env_size = os.environ.get("COLIFY_SIZE")
+    if env_size:
+        try:
+            return int(env_size.partition("x")[2])
+        except ValueError:
+            pass
+    return None
+
+
+def terminal_columns() -> int:
+    """Width available for output: ``COLIFY_SIZE`` if set, else 0 when stdout is not a terminal."""
+    forced_cols = _env_columns()
+    if forced_cols is not None:
+        return forced_cols
+    if not _cached_isatty(sys.stdout):
+        return 0
+    return shutil.get_terminal_size().columns
+
+
+#: Columns between two blocks that share a row in :func:`render_blocks`
+_BLOCK_GAP = 4
+
+
+def render_blocks(blocks: List[List[str]], width: int, *, indent: int = 2) -> List[str]:
+    """Lay blocks of lines out in columns, as :func:`colify` does for single strings.
+
+    Blocks fill columns top to bottom, each column as wide as its widest block, and blocks in
+    the same row have their lines aligned. A width of zero puts all blocks in one column.
+    """
+    if not blocks:
+        return []
+    widest = [max(block, key=clen, default="") for block in blocks]
+    cols = 1 if width <= 0 else 0
+    config = config_variable_cols(widest, max(1, width - indent), _BLOCK_GAP, cols)
+    rows = (len(blocks) + config.cols - 1) // config.cols
+
+    # Rows of blocks several lines tall need telling apart; rows of one line read as a list
+    separate = any(len(block) > 1 for block in blocks)
+
+    lines: List[str] = []
+    for row in range(rows):
+        cells = [
+            (blocks[i], config.widths[c]) for c, i in enumerate(range(row, len(blocks), rows))
+        ]
+        if row and separate:
+            lines.append("")
+        for line_index in range(max(len(block) for block, _ in cells)):
+            text = ""
+            for block, col_width in cells:
+                line = block[line_index] if line_index < len(block) else ""
+                text += line + " " * (col_width - clen(line))
+            lines.append((" " * indent + text).rstrip())
+    return lines
