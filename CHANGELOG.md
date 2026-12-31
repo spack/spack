@@ -299,9 +299,6 @@ which of those problems a patch fixes, and Spack is now an official
 * Removed `spack info --variants-by-name`, deprecated in `v0.22`. Variants are listed by
   name by default; use `--by-when` for the other order (#53034)
 * Removed `spack deprecate --link-type`, deprecated in `v0.23`. It had no effect (#53033)
-* Removed `access_pair: [id, secret]` for mirrors, deprecated in `v0.23`. Use
-  `access_pair: {id: ..., secret_variable: ...}` (or `id_variable:`), so secrets live
-  in environment variables and not in config files (#53031)
 * Removed the `frontend`/`backend` (`fe`/`be`) values for `os=` and `target=`, and
   `spack arch -f/-b`, deprecated in `v1.0` (#53008)
 * `$padding` in `install_tree:root` is no longer allowed. It was replaced by
