@@ -1200,7 +1200,7 @@ We have overhauled a number of sections of the documentation.
 10. Python 3.8 is deprecated in the Python package, as it is EOL (#46913)
 
 11. The `target=fe` / `target=frontend` and `target=be` / `target=backend` targets from
-    Spack's orignal compilation model for cross-compiled Cray and BlueGene systems are
+    Spack's original compilation model for cross-compiled Cray and BlueGene systems are
     now deprecated (#47756)
 
 ## Spack community stats
@@ -1225,7 +1225,7 @@ We have overhauled a number of sections of the documentation.
 - Patch configure scripts generated with libtool < 2.5.4, to avoid redundant flags when
   creating shared libraries on Darwin (#48671)
 - Fix issue related to mirror URL paths on Windows (#47898)
-- Esnure proper UTF-8 encoding/decoding in logging (#48005)
+- Ensure proper UTF-8 encoding/decoding in logging (#48005)
 - Fix issues related to `filter_file` (#48038, #48108)
 - Fix issue related to creating bootstrap source mirrors (#48235)
 - Fix issue where command line config arguments were not always top level (#48255)
@@ -1414,7 +1414,7 @@ feedback, either on GitHub or on Slack. You can track the road to
 
 7. Better output for `spack find -c`
 
-   In an environmnet, `spack find -c` lets you search the concretized, but not
+   In an environment, `spack find -c` lets you search the concretized, but not
    yet installed, specs, just as you would the installed ones. As with `spack
    spec`, this should make it easier for you to see what *will* be built
    before building and installing it. See #44713.
@@ -3546,7 +3546,7 @@ This minor release includes two new features:
 
 This release also includes several important fixes:
 
-* MPICC and related variables are now cleand in the build environment (#17450)
+* MPICC and related variables are now cleaned in the build environment (#17450)
 * LLVM flang only builds CUDA offload components when +cuda (#17466)
 * CI pipelines no longer upload user environments that can contain secrets to the internet (#17545)
 * CI pipelines add bootstrapped compilers to the compiler config (#17536)

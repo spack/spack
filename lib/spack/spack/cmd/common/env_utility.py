@@ -141,7 +141,7 @@ def emulate_env_utility(cmd_name, context: Context, args):
             # execvp handles Windows paths with spaces poorly by joining strings by space
             # without adding any quoting, leaving windows args with spaces interpreted
             # as multiple arguments.
-            # subprocess does not do this, it leaves the arguments as specfied by the caller.
+            # subprocess does not do this, it leaves the arguments as specified by the caller.
 
             # execvp looks up the command on the path while subprocess needs the path to the
             # command specified explicitly

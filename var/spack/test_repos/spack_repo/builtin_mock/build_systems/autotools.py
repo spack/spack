@@ -93,7 +93,7 @@ class AutotoolsBuilder(BuilderWithDefaults):
 
     def configure_args(self) -> List[str]:
         """Return the list of all the arguments that must be passed to configure,
-        except ``--prefix`` which will be pre-pended to the list.
+        except ``--prefix`` which will be prepended to the list.
         """
         return []
 

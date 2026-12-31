@@ -1323,7 +1323,7 @@ def interactive_version_filter(
                 print()
                 return None
         else:
-            # Last restort: filter the top N versions
+            # Last resort: filter the top N versions
             try:
                 n = int(command)
                 invalid_command = n < 1

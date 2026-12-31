@@ -321,7 +321,7 @@ def _report_suite_results(test_suite, args, constraints):
     # The results file may turn out to be a placeholder for future work
 
     if constraints:
-        # TBD: Should I be refactoring or re-using ConstraintAction?
+        # TBD: Should I be refactoring or reusing ConstraintAction?
         qspecs = spack.cmd.parse_specs(constraints)
         specs = {}
         for spec in qspecs:

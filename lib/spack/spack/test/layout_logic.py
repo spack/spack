@@ -1196,7 +1196,7 @@ def test_config_migration_skips_unparseable_yaml(mock_spack_instance, monkeypatc
         "packages:\n  all:\n    target: [x86_64]\n", encoding="utf-8"
     )
 
-    # Create an unparseable YAML file (like in a backup directory)
+    # Create an unparsable YAML file (like in a backup directory)
     backup_dir = old_config / "backup"
     backup_dir.mkdir()
     (backup_dir / "broken.yaml").write_text("packages: [unclosed\n", encoding="utf-8")

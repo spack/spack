@@ -987,7 +987,7 @@ class Unparser(NodeVisitor):
         "Is": "is",
         "IsNot": "is not",
         "In": "in",
-        "NotIn": "not in",
+        "NotIn": "not in",  # codespell:ignore notin
     }
 
     def visit_Compare(self, node):

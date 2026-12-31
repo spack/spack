@@ -477,7 +477,7 @@ class TestStdinReaderSocketPath:
         reader, r, w = self._make_reader()
         try:
             w.sendall(b"go\x1b[Aup\x1b[B!")
-            assert reader.read() == "goup!"
+            assert reader.read() == "goup!"  # codespell:ignore goup
         finally:
             r.close()
             w.close()

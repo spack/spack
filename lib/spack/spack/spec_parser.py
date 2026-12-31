@@ -148,7 +148,7 @@ class SpecTokenizationError(spack.error.SpecSyntaxError):
         # collect all tokens, and underline those that are unexpected
         scanner = FAST_SPEC_REGEX.scanner(text)  # type: ignore[attr-defined]
 
-        # offset of unexpected token. unexpect tokens always have length 1.
+        # offset of unexpected token. unexpected tokens always have length 1.
         unexpected_indices: List[int] = []
         while True:
             match = scanner.match()
