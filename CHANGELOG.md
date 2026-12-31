@@ -1,4 +1,4 @@
-# v1.3.0 (2027-01-XX)
+# v1.3.0 (2026-12-31)
 
 `v1.3.0` is a major feature release. The biggest change is that Spack now uses the
 **XDG directory layout** by default. This means that Spack no longer writes into
