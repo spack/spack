@@ -32,13 +32,15 @@ from .config import spec_for_current_python
 def _select_best_version(
     pkg_cls: Type["spack.package_base.PackageBase"], node: spack.spec.Spec, valid_versions: str
 ) -> None:
-    """Try to attach the best known version to a node"""
+    """Try to attach the best known version to a node, preferring versions that are not
+    deprecated"""
     constraint = spack.version.from_string(valid_versions)
     allowed_versions = [v for v in pkg_cls.versions if v.satisfies(constraint)]
-    try:
-        best_version = spack.package_base.sort_by_pkg_preference(allowed_versions, pkg=pkg_cls)[0]
-    except (KeyError, ValueError, IndexError):
+    if not allowed_versions:
         return
+    deprecated = {v for v in allowed_versions if spack.package_base.deprecated_version(pkg_cls, v)}
+    ordered = spack.package_base.sort_by_pkg_preference(allowed_versions, pkg=pkg_cls)
+    best_version = min(ordered, key=lambda v: v in deprecated)
     node.versions.versions = [spack.version.from_string(f"={best_version}")]
 
 

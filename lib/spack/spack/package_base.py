@@ -2719,7 +2719,9 @@ def _for_package_version(pkg, version=None):
     raise fs.InvalidArgsError(pkg, version, **args)
 
 
-def deprecated_version(pkg: PackageBase, version: Union[str, StandardVersion]) -> bool:
+def deprecated_version(
+    pkg: Union[PackageBase, Type[PackageBase]], version: Union[str, StandardVersion]
+) -> bool:
     """Return True iff the version is deprecated.
 
     Arguments:
