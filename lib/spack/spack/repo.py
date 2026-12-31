@@ -1481,7 +1481,7 @@ class Repo:
 
     def exists(self, pkg_name: str) -> bool:
         """Whether a package with the supplied name exists."""
-        if pkg_name is None:
+        if not pkg_name:
             return False
 
         # if the FastPackageChecker is already constructed, use it

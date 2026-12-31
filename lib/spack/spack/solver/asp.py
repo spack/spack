@@ -2428,6 +2428,11 @@ class SpackSolverSetup:
 
         for root in specs:
             for s in root.traverse():
+                if not s.name:
+                    raise spack.error.SpecError(
+                        f"Spec {s} has no name; cannot concretize an anonymous spec"
+                    )
+
                 if repo.is_virtual(s.name):
                     # Constraints beyond versions could refer to the virtual or its provider;
                     # the solver supports neither interpretation.

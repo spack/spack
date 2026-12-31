@@ -319,12 +319,6 @@ def _concretize_one(
 
 def _solve_one(spec: Spec, *, tests: TestsType, factory: Optional["SpecFiltersFactory"]) -> Spec:
     """Run the single solve that concretizes ``spec``, and pick its answer."""
-    for node in spec.traverse():
-        if not node.name:
-            raise spack.error.SpecError(
-                f"Spec {node} has no name; cannot concretize an anonymous spec"
-            )
-
     result = _solver(factory=factory).solve([spec], tests=tests)
 
     # take the best answer

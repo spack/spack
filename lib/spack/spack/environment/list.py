@@ -156,16 +156,14 @@ def _expand_matrix_constraints(matrix_config) -> List[Tuple[List[Spec], Optional
         for constraint in flat_combo[1:]:
             test_spec.constrain(constraint)
 
-        # Abstract variants don't have normal satisfaction semantics
-        # Convert all variants to concrete types.
-        # This method is best effort, so all existing variants will be
-        # converted before any error is raised.
-        # Catch exceptions because we want to be able to operate on
-        # abstract specs without needing package information
-        try:
-            spack.spec.substitute_abstract_variants(test_spec)
-        except spack.variant.UnknownVariantError:
-            pass
+        # Look up the variants in the package, so that "foo=bar" can be compared with the excludes.
+        # A nested matrix like [["@1.0"], ["+foo"]] has no package to look them up in.
+        if test_spec.name:
+            try:
+                spack.spec.substitute_abstract_variants(test_spec)
+            except spack.variant.UnknownVariantError:
+                # The solver reports unknown variants later
+                pass
 
         # Resolve abstract hashes for exclusion criteria
         if any(spack.hash_lookup.lookup_hash(test_spec).satisfies(x) for x in excludes):

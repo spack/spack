@@ -5825,3 +5825,39 @@ def test_env_rm_unknown_name_fails_after_removing_known_ones():
     assert "Environment 'unknown' does not exist" in out
     assert env.returncode == 1
     assert not ev.exists("known")
+
+
+@pytest.mark.regression("38580")
+def test_env_add_by_hash(install_mockery, mock_fetch, mock_packages, monkeypatch):
+    """Tests that an installed spec can be added to an environment by hash alone."""
+    install("--fake", "libelf")
+    installed = spack.store.STORE.db.query_one("libelf")
+
+    env("create", "test")
+    e = ev.read("test")
+    # In a new Spack process, the repositories have not listed their packages yet
+    for repo in mock_packages.repos:
+        monkeypatch.setattr(repo, "_fast_package_checker", None)
+    assert e.add(f"/{installed.dag_hash()}")
+    e.concretize()
+
+    assert [root.hash for root in e.concretized_roots] == [installed.dag_hash()]
+
+
+@pytest.mark.regression("42218")
+@pytest.mark.parametrize("unify", ["true", "false", "when_possible"])
+def test_env_concretize_root_without_name_fails(unify, tmp_path: pathlib.Path):
+    """Tests that a typo that turns a root into a nameless spec is reported with the root."""
+    (tmp_path / "spack.yaml").write_text(
+        f"""\
+spack:
+  specs:
+  - libelf
+  - zlib=1.3
+  concretizer:
+    unify: {unify}
+"""
+    )
+    with ev.Environment(tmp_path) as e:
+        with pytest.raises(spack.error.SpecError, match="Spec zlib=1.3 has no name"):
+            e.concretize()
