@@ -185,7 +185,7 @@ def test_build_system_guesser_octave(tmp_path: pathlib.Path):
 )
 def test_get_name_urls(url, expected):
     """Test get_name with different URLs."""
-    name = spack.cmd.create.get_name(None, url)
+    _, name = spack.cmd.create.get_name(None, None, url)
     assert name == expected
 
 
@@ -200,7 +200,7 @@ def test_get_name_error(monkeypatch, capfd):
     url = "downloads.sourceforge.net/noapp/"
 
     with pytest.raises(SystemExit):
-        spack.cmd.create.get_name(None, url)
+        spack.cmd.create.get_name(None, None, url)
     captured = capfd.readouterr()
     assert "Couldn't guess a name" in str(captured)
 

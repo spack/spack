@@ -489,9 +489,7 @@ def name_parsed_correctly(pkg, name):
         bool: True if the name was correctly parsed, else False
     """
     pkg_name = remove_prefix(pkg.name)
-
     name = simplify_name(name)
-
     return name == pkg_name
 
 

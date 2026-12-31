@@ -436,26 +436,8 @@ def parse_name(path, ver=None):
         UndetectableNameError: If the URL does not match any regexes
     """
     name, start, length, i, regex = parse_name_offset(path, ver)
-    return name
-
-
-def parse_name_and_version(path: str) -> Tuple[str, spack.version.StandardVersion]:
-    """Try to determine the name of a package and extract its version
-    from its filename or URL.
-
-    Args:
-        path: The filename or URL for the package
-
-    Returns:
-        tuple: a tuple containing the package (name, version)
-
-    Raises:
-        UndetectableVersionError: If the URL does not match any regexes
-        UndetectableNameError: If the URL does not match any regexes
-    """
-    ver = parse_version(path)
-    name = parse_name(path, ver)
-    return (name, ver)
+    # Handle . and ensure lowercase to prevent confusion with namespaces.
+    return name.replace(".", "-").lower()
 
 
 def find_all(substring, string):

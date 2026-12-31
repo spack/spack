@@ -7,18 +7,38 @@ based on its URL.
 """
 
 import os
+from typing import Tuple
 
 import pytest
 
 from spack.url import (
     UndetectableVersionError,
-    parse_name_and_version,
+    parse_name,
     parse_name_offset,
+    parse_version,
     parse_version_offset,
     strip_name_suffixes,
     substitute_version,
 )
 from spack.version import Version
+
+
+def parse_name_and_version(path: str) -> Tuple[str, Version]:
+    """Helper function for testing parse_{name,version}.
+
+    Args:
+        path: The filename or URL for the package
+
+    Returns:
+        tuple: a tuple containing the package (name, version)
+
+    Raises:
+        UndetectableVersionError: If the URL does not match any regexes
+        UndetectableNameError: If the URL does not match any regexes
+    """
+    ver = parse_version(path)
+    name = parse_name(path, ver)
+    return (name, ver)
 
 
 @pytest.mark.parametrize(
@@ -243,7 +263,7 @@ def test_url_parse_offset(name, noffset, ver, voffset, path):
         ),
         # Common Repositories - cran downloads
         # name.name_ver.ver-ver.ver
-        ("TH.data", "1.0-8", "https://cran.r-project.org/src/contrib/TH.data_1.0-8.tar.gz"),
+        ("th-data", "1.0-8", "https://cran.r-project.org/src/contrib/TH.data_1.0-8.tar.gz"),
         ("knitr", "1.14", "https://cran.rstudio.com/src/contrib/knitr_1.14.tar.gz"),
         ("devtools", "1.12.0", "https://cloud.r-project.org/src/contrib/devtools_1.12.0.tar.gz"),
         # Common Repositories - pypi downloads
@@ -260,12 +280,12 @@ def test_url_parse_offset(name, noffset, ver, voffset, path):
             "https://pypi.python.org/packages/source/p/pandas/pandas-0.16.0.tar.gz#md5=bfe311f05dc0c351f8955fbd1e296e73",
         ),
         (
-            "sphinx_rtd_theme",
+            "sphinx-rtd-theme",
             "0.1.10a0",
             "https://pypi.python.org/packages/da/6b/1b75f13d8aa3333f19c6cdf1f0bc9f52ea739cae464fbee050307c121857/sphinx_rtd_theme-0.1.10a0.tar.gz",
         ),
         (
-            "backports.ssl_match_hostname",
+            "backports-ssl-match-hostname",
             "3.5.0.1",
             "https://pypi.io/packages/source/b/backports.ssl_match_hostname/backports.ssl_match_hostname-3.5.0.1.tar.gz",
         ),
@@ -282,12 +302,12 @@ def test_url_parse_offset(name, noffset, ver, voffset, path):
         ("eigen", "3.2.7", "https://bitbucket.org/eigen/eigen/get/3.2.7.tar.bz2"),
         # ver.ver-ver
         (
-            "ImageMagick",
+            "imagemagick",
             "7.0.2-7",
             "https://github.com/ImageMagick/ImageMagick/archive/7.0.2-7.tar.gz",
         ),
         # vver.ver
-        ("CGNS", "3.3.0", "https://github.com/CGNS/CGNS/archive/v3.3.0.tar.gz"),
+        ("cgns", "3.3.0", "https://github.com/CGNS/CGNS/archive/v3.3.0.tar.gz"),
         # vver_ver
         (
             "luafilesystem",
@@ -303,7 +323,7 @@ def test_url_parse_offset(name, noffset, ver, voffset, path):
         # Assume name contains no digits
         # name-name-ver-ver
         (
-            "Trilinos",
+            "trilinos",
             "12-10-1",
             "https://github.com/trilinos/Trilinos/archive/trilinos-release-12-10-1.tar.gz",
         ),
@@ -354,7 +374,7 @@ def test_url_parse_offset(name, noffset, ver, voffset, path):
         ("m4", "1.4.17", "https://ftp.gnu.org/gnu/m4/m4-1.4.17.tar.gz"),
         ("gmp", "6.0.0a", "https://gmplib.org/download/gmp/gmp-6.0.0a.tar.bz2"),
         (
-            "LaunchMON",
+            "launchmon",
             "1.0.2",
             "https://github.com/LLNL/LaunchMON/releases/download/v1.0.2/launchmon-v1.0.2.tar.gz",
         ),
@@ -364,7 +384,7 @@ def test_url_parse_offset(name, noffset, ver, voffset, path):
         ("icu4c", "57_1", "http://download.icu-project.org/files/icu4c/57.1/icu4c-57_1-src.tgz"),
         # name_name_ver.ver
         (
-            "superlu_dist",
+            "superlu-dist",
             "4.1",
             "http://crd-legacy.lbl.gov/~xiaoye/SuperLU/superlu_dist_4.1.tar.gz",
         ),
@@ -373,7 +393,7 @@ def test_url_parse_offset(name, noffset, ver, voffset, path):
         ("fer", "696", "ftp://ftp.pmel.noaa.gov/ferret/pub/source/fer_source.v696.tar.gz"),
         # name_name_ver-ver
         (
-            "Bridger",
+            "bridger",
             "2014-12-01",
             "https://downloads.sourceforge.net/project/rnaseqassembly/Bridger_r2014-12-01.tar.gz",
         ),
@@ -398,18 +418,18 @@ def test_url_parse_offset(name, noffset, ver, voffset, path):
         # Name may contain digits, version may contain letters
         # name_name-ver.ver
         (
-            "the_silver_searcher",
+            "the-silver-searcher",
             "0.32.0",
             "http://geoff.greer.fm/ag/releases/the_silver_searcher-0.32.0.tar.gz",
         ),
         (
-            "sphinx_rtd_theme",
+            "sphinx-rtd-theme",
             "0.1.10a0",
             "https://pypi.python.org/packages/source/s/sphinx_rtd_theme/sphinx_rtd_theme-0.1.10a0.tar.gz",
         ),
         # name.name_ver.ver-ver.ver
-        ("TH.data", "1.0-8", "https://cran.r-project.org/src/contrib/TH.data_1.0-8.tar.gz"),
-        ("XML", "3.98-1.4", "https://cran.r-project.org/src/contrib/XML_3.98-1.4.tar.gz"),
+        ("th-data", "1.0-8", "https://cran.r-project.org/src/contrib/TH.data_1.0-8.tar.gz"),
+        ("xml", "3.98-1.4", "https://cran.r-project.org/src/contrib/XML_3.98-1.4.tar.gz"),
         # name-name-ver.ver_ver.ver
         (
             "pypar",
@@ -418,20 +438,20 @@ def test_url_parse_offset(name, noffset, ver, voffset, path):
         ),
         # name-namever.ver_ver.ver
         (
-            "STAR-CCM+",
+            "star-ccm+",
             "11.06.010_02",
             "file://{0}/STAR-CCM+11.06.010_02_linux-x86_64.tar.gz".format(os.getcwd()),
         ),
         # name-name_name-ver.ver
         (
-            "PerlIO-utf8_strict",
+            "perlio-utf8_strict",
             "0.002",
             "http://search.cpan.org/CPAN/authors/id/L/LE/LEONT/PerlIO-utf8_strict-0.002.tar.gz",
         ),
         # Various extensions
         # .tar.gz
         (
-            "libXcursor",
+            "libxcursor",
             "1.1.14",
             "https://www.x.org/archive/individual/lib/libXcursor-1.1.14.tar.gz",
         ),
@@ -441,7 +461,7 @@ def test_url_parse_offset(name, noffset, ver, voffset, path):
         ("pkgconf", "1.5.4", "http://distfiles.dereferenced.org/pkgconf/pkgconf-1.5.4.tar.xz"),
         # .tar.Z
         (
-            "Gblocks",
+            "gblocks",
             "0.91b",
             "http://molevol.cmima.csic.es/castresana/Gblocks/Gblocks_Linux64_0.91b.tar.Z",
         ),
@@ -463,21 +483,21 @@ def test_url_parse_offset(name, noffset, ver, voffset, path):
             "https://launchpad.net/python-meep/1.4/1.4/+download/python-meep-1.4.2.TAR",
         ),
         # .gz
-        ("libXcursor", "1.1.14", "https://www.x.org/archive/individual/lib/libXcursor-1.1.14.gz"),
+        ("libxcursor", "1.1.14", "https://www.x.org/archive/individual/lib/libXcursor-1.1.14.gz"),
         # .bz2
         ("mpfr", "4.0.1", "https://ftpmirror.gnu.org/mpfr/mpfr-4.0.1.bz2"),
         # .xz
         ("pkgconf", "1.5.4", "http://distfiles.dereferenced.org/pkgconf/pkgconf-1.5.4.xz"),
         # .Z
         (
-            "Gblocks",
+            "gblocks",
             "0.91b",
             "http://molevol.cmima.csic.es/castresana/Gblocks/Gblocks_Linux64_0.91b.Z",
         ),
         # .zip
         ("bliss", "0.73", "http://www.tcs.hut.fi/Software/bliss/bliss-0.73.zip"),
         # .tgz
-        ("ADOL-C", "2.6.1", "http://www.coin-or.org/download/source/ADOL-C/ADOL-C-2.6.1.tgz"),
+        ("adol-c", "2.6.1", "http://www.coin-or.org/download/source/ADOL-C/ADOL-C-2.6.1.tgz"),
         # .tbz
         ("mpfr", "4.0.1", "https://ftpmirror.gnu.org/mpfr/mpfr-4.0.1.tbz"),
         # .tbz2
@@ -504,7 +524,7 @@ def test_url_parse_offset(name, noffset, ver, voffset, path):
             "https://code.ornl.gov/eck/papyrus/repository/archive.tar.bz2?ref=v1.0.0",
         ),
         (
-            "VecGeom",
+            "vecgeom",
             "0.3.rc",
             "https://gitlab.cern.ch/api/v4/projects/VecGeom%2FVecGeom/repository/archive.tar.gz?sha=v0.3.rc",
         ),
@@ -534,7 +554,7 @@ def test_url_parse_offset(name, noffset, ver, voffset, path):
             "https://gitlab.kitware.com/api/v4/projects/vtk%2Fvtk-m/repository/archive.tar.gz?sha=v1.3.0",
         ),
         (
-            "GATK",
+            "gatk",
             "3.8-1-0-gf15c1c3ef",
             "https://software.broadinstitute.org/gatk/download/auth?package=GATK-archive&version=3.8-1-0-gf15c1c3ef",
         ),
@@ -559,7 +579,7 @@ def test_url_parse_offset(name, noffset, ver, voffset, path):
             "5.14.4",
             "http://wwwpub.zih.tu-dresden.de/~mlieber/dcount/dcount.php?package=vampirtrace&get=VampirTrace-5.14.4.tar.gz",
         ),
-        ("EvtGen", "01.07.00", "https://evtgen.hepforge.org/downloads?f=EvtGen-01.07.00.tar.gz"),
+        ("evtgen", "01.07.00", "https://evtgen.hepforge.org/downloads?f=EvtGen-01.07.00.tar.gz"),
         # (we don't actually look for these, they are picked up
         #  during the preliminary stem parsing)
         ("octopus", "6.0", "http://octopus-code.org/down.php?file=6.0/octopus-6.0.tar.gz"),
@@ -579,7 +599,7 @@ def test_url_parse_offset(name, noffset, ver, voffset, path):
             "https://cistem.org/system/tdf/upload3/cistem-1.0.0-beta-source-code.tar.gz?file=1&type=cistem_details&id=37&force=0",
         ),
         (
-            "Magics",
+            "magics",
             "4.1.0",
             "https://confluence.ecmwf.int/download/attachments/3473464/Magics-4.1.0-Source.tar.gz?api=v2",
         ),
@@ -594,7 +614,7 @@ def test_url_parse_offset(name, noffset, ver, voffset, path):
             "https://software.ecmwf.int/wiki/download/attachments/45757960/eccodes-2.2.0-Source.tar.gz?api=v2",
         ),
         (
-            "SWFFT",
+            "swfft",
             "1.0",
             "https://xgitlab.cels.anl.gov/api/v4/projects/hacc%2FSWFFT/repository/archive.tar.gz?sha=v1.0",
         ),
@@ -613,7 +633,7 @@ def test_url_parse_offset(name, noffset, ver, voffset, path):
         ),
         # Other tests for corner cases
         # single character name
-        ("R", "3.3.2", "https://cloud.r-project.org/src/base/R-3/R-3.3.2.tar.gz"),
+        ("r", "3.3.2", "https://cloud.r-project.org/src/base/R-3/R-3.3.2.tar.gz"),
         # name starts with digit
         ("3to2", "1.1.1", "https://pypi.python.org/packages/source/3/3to2/3to2-1.1.1.zip"),
         # plus in name
@@ -632,7 +652,7 @@ def test_url_parse_offset(name, noffset, ver, voffset, path):
             "http://slepc.upv.es/download/download.php?filename=slepc-3.6.2.tar.gz",
         ),
         (
-            "ScientificPython",
+            "scientificpython",
             "2.8.1",
             "https://sourcesup.renater.fr/frs/download.php/file/4411/ScientificPython-2.8.1.tar.gz",
         ),
@@ -657,7 +677,7 @@ def test_url_parse_offset(name, noffset, ver, voffset, path):
             "http://www.apache.org/dyn/closer.cgi?path=/cassandra/1.2.0/apache-cassandra-1.2.0-rc2-bin.tar.gz",
         ),
         # xaw3d version
-        ("Xaw3d", "1.5E", "ftp://ftp.visi.com/users/hawkeyd/X/Xaw3d-1.5E.tar.gz"),
+        ("xaw3d", "1.5E", "ftp://ftp.visi.com/users/hawkeyd/X/Xaw3d-1.5E.tar.gz"),
         # fann version
         (
             "fann",
@@ -685,7 +705,7 @@ def test_url_parse_offset(name, noffset, ver, voffset, path):
         ),
         # github raw url
         (
-            "CLAMR",
+            "clamr",
             "2.0.7",
             "https://github.com/losalamos/CLAMR/blob/packages/PowerParser_v2.0.7.tgz?raw=true",
         ),
