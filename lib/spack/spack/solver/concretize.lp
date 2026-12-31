@@ -2157,8 +2157,10 @@ error(100, "Cannot set multiple {0} values for {1} from cli", FlagType, Package)
 
 { attr("hash", node(ID, PackageName), Hash): installed_hash(PackageName, Hash) } 1 :-
   attr("node", node(ID, PackageName)).
-% you can't choose an installed hash for a dev spec
-:- attr("hash", PackageNode, Hash), attr("variant_value", PackageNode, "dev_path", _).
+% you can't choose an installed non-dev hash for a dev spec
+:- attr("hash", node(ID, Package), Hash),
+   attr("variant_value", node(ID, Package), "dev_path", Path),
+   not hash_attr(Hash, "variant_value", Package, "dev_path", Path).
 % You can't install a hash, if it is not installed, or imposable by a spec being reused
 :- attr("hash", node(ID, Package), Hash),
    not installed_hash(Package, Hash),
