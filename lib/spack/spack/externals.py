@@ -20,6 +20,7 @@ import uuid
 import warnings
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple, Union
 
+from spack.vendor.archspec.cpu import TARGETS
 from spack.vendor.typing_extensions import TypedDict
 
 import spack.archspec
@@ -186,7 +187,25 @@ def _line_info(config_dict: Any) -> str:
     return "" if not result else f" [{result}]"
 
 
-_TARGET_RE = re.compile(r"target=([^\s:]+)")
+_TARGET_RE = re.compile(r"(?:^|\s)target=([^\s]+)")
+
+
+def _extract_targets(spec_str: str) -> List[str]:
+    """Extracts target names from a single spec string requirement.
+
+    For target ranges (e.g. ``target=x86_64:x86_64_v3``), the lower bound is returned
+    conservatively; ranges without a lower bound (e.g. ``target=:x86_64_v3``) are skipped.
+    """
+    match = _TARGET_RE.search(spec_str)
+    if not match:
+        return []
+
+    targets = []
+    for part in match.group(1).split(","):
+        lower = part.split(":", 1)[0]
+        if lower and lower != "*":
+            targets.append(lower)
+    return targets
 
 
 def _required_target(entry) -> str:
@@ -200,17 +219,55 @@ def _required_target(entry) -> str:
     if not isinstance(requirements, list):
         requirements = [requirements]
 
+    host_family = spack.archspec.HOST_TARGET_FAMILY
+    host_spec = None
+
     results = []
     for requirement in requirements:
-        if not isinstance(requirement, str):
+        if isinstance(requirement, str):
+            candidates = [requirement]
+        elif isinstance(requirement, dict):
+            if "when" in requirement:
+                when_spec = spack.spec.Spec(requirement["when"])
+                when_target = when_spec.architecture.target if when_spec.architecture else None
+                if (
+                    when_target is None
+                    or when_spec != spack.spec.Spec(f"target={when_target}")
+                ):
+                    # Skip non-target conditions (e.g. %gcc, @12:, +mpi, platform=, os=)
+                    # so conditional requirements are not misapplied unconditionally.
+                    continue
+                if host_spec is None:
+                    host_spec = spack.spec.Spec(f"target={host_family}")
+                if not host_spec.intersects(when_spec):
+                    continue
+            if "spec" in requirement:
+                candidates = [requirement["spec"]]
+            else:
+                candidates = requirement.get("one_of") or requirement.get("any_of") or []
+            candidates = [c for c in candidates if isinstance(c, str)]
+        else:
             continue
 
-        matches = _TARGET_RE.match(requirement)
-        if matches:
-            results.append(matches.group(1))
+        if not candidates or not all(_TARGET_RE.search(c) for c in candidates):
+            continue
 
-    if len(results) == 1:
-        return results[0]
+        raw_targets = list(dict.fromkeys(t for c in candidates for t in _extract_targets(c)))
+        if not raw_targets:
+            continue
+
+        matched = [
+            t
+            for t in raw_targets
+            if (t in TARGETS and TARGETS[t].family == host_family)
+            or (t not in TARGETS and len(raw_targets) == 1)
+        ]
+        if len(matched) == 1:
+            results.append(matched[0])
+
+    unique_results = list(dict.fromkeys(results))
+    if len(unique_results) == 1:
+        return unique_results[0]
 
     return ""
 

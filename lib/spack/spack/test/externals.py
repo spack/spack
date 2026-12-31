@@ -17,8 +17,10 @@ from spack.externals import (
     ExternalDict,
     ExternalSpecError,
     ExternalSpecsParser,
+    _required_target,
     complete_architecture,
     complete_variants_and_architecture,
+    extract_dicts_from_configuration,
 )
 
 pytestmark = pytest.mark.usefixtures("mock_packages")
@@ -502,3 +504,86 @@ def test_external_with_value_conditional_on_another_version(mutable_config: Conf
 
     assert s.external
     assert s.satisfies("flavor=new")
+
+
+@pytest.mark.regression("53505")
+@pytest.mark.parametrize(
+    "host_family,require,expected",
+    [
+        # one_of with multiple CPU families
+        ("x86_64", [{"one_of": ["target=x86_64_v3", "target=armv8.2a"]}], "x86_64_v3"),
+        ("aarch64", [{"one_of": ["target=x86_64_v3", "target=armv8.2a"]}], "armv8.2a"),
+        ("ppc64le", [{"one_of": ["target=x86_64_v3", "target=armv8.2a"]}], ""),
+        # any_of with multiple CPU families
+        ("x86_64", [{"any_of": ["target=x86_64_v3", "target=armv8.2a"]}], "x86_64_v3"),
+        ("aarch64", [{"any_of": ["target=x86_64_v3", "target=armv8.2a"]}], "armv8.2a"),
+        # Comma-separated target list
+        ("x86_64", "target=x86_64_v3,armv8.2a", "x86_64_v3"),
+        ("aarch64", "target=x86_64_v3,armv8.2a", "armv8.2a"),
+        ("ppc64le", "target=x86_64_v3,armv8.2a", ""),
+        ("x86_64", ["target=x86_64_v3,armv8.2a"], "x86_64_v3"),
+        # Conditional spec with when clauses
+        (
+            "x86_64",
+            [
+                {"spec": "target=x86_64_v3", "when": "target=x86_64:"},
+                {"spec": "target=armv8.2a", "when": "target=aarch64:"},
+            ],
+            "x86_64_v3",
+        ),
+        (
+            "aarch64",
+            [
+                {"spec": "target=x86_64_v3", "when": "target=x86_64:"},
+                {"spec": "target=armv8.2a", "when": "target=aarch64:"},
+            ],
+            "armv8.2a",
+        ),
+        (
+            "ppc64le",
+            [
+                {"spec": "target=x86_64_v3", "when": "target=x86_64:"},
+                {"spec": "target=armv8.2a", "when": "target=aarch64:"},
+            ],
+            "",
+        ),
+        # Ambiguous multiple targets within the same host family
+        ("x86_64", [{"one_of": ["target=x86_64_v3", "target=x86_64_v4"]}], ""),
+        ("x86_64", "target=x86_64_v3,x86_64_v4", ""),
+        ("x86_64", "target=x86_64_v3,x86_64_v4,armv8.2a", ""),
+        ("aarch64", "target=x86_64_v3,x86_64_v4,armv8.2a", "armv8.2a"),
+        # Non-target alternative in one_of means target is not strictly required
+        ("x86_64", [{"one_of": ["target=x86_64_v3", "%gcc"]}], ""),
+        # Target ranges preserve existing conservative behavior
+        ("x86_64", "target=:x86_64_v3", ""),
+        ("x86_64", "target=x86_64:x86_64_v3", "x86_64"),
+        ("x86_64", "target=x86_64:", "x86_64"),
+        # Single unknown target is preserved
+        ("x86_64", "target=unknown_custom_target", "unknown_custom_target"),
+        # Non-target `when` conditions must not be applied unconditionally
+        ("x86_64", [{"when": "%gcc", "spec": "target=x86_64_v3"}], ""),
+        ("x86_64", [{"when": "target=x86_64: %gcc", "spec": "target=x86_64_v3"}], ""),
+        ("x86_64", [{"when": "@12:", "spec": "target=x86_64_v3"}], ""),
+        ("x86_64", [{"when": "+mpi", "spec": "target=x86_64_v3"}], ""),
+    ],
+)
+def test_required_target_multi_family(host_family, require, expected, monkeypatch):
+    """Tests extracting required target across CPU families and requirement formats."""
+    monkeypatch.setattr(spack.archspec, "HOST_TARGET_FAMILY", TARGETS[host_family])
+    assert _required_target({"require": require}) == expected
+
+
+@pytest.mark.regression("53505")
+@pytest.mark.parametrize(
+    "host_family,expected", [("x86_64", "x86_64_v3"), ("aarch64", "armv8.2a")]
+)
+def test_extract_dicts_multi_family_required_target(host_family, expected, monkeypatch):
+    """Tests that extract_dicts_from_configuration applies the host-matching required target."""
+    monkeypatch.setattr(spack.archspec, "HOST_TARGET_FAMILY", TARGETS[host_family])
+    packages_yaml = {
+        "all": {"require": [{"one_of": ["target=x86_64_v3", "target=armv8.2a"]}]},
+        "gcc": {"externals": [{"spec": "gcc@12.2.0", "prefix": "/usr"}]},
+    }
+    extracted = extract_dicts_from_configuration(packages_yaml)
+    assert len(extracted) == 1
+    assert extracted[0]["required_target"] == expected
