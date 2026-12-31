@@ -4,6 +4,8 @@
 
 """Tests for ``util/win_acl.py`` and Windows ACL integration in ``util/filesystem.py``."""
 
+import os
+import stat
 import sys
 
 import pytest
@@ -12,6 +14,7 @@ if sys.platform != "win32":
     pytest.skip("Windows-only tests", allow_module_level=True)
 
 import spack.util.filesystem as fs
+import spack.util.win_acl as win_acl
 from spack.util.win_acl import (
     AccessControlEntry,
     AceFlags,
@@ -19,6 +22,8 @@ from spack.util.win_acl import (
     FileAccessRights,
     GenericAccessRights,
     SecurityDescriptor,
+    _access_check,
+    _can_open_file,
     copy_file_permissions,
     get_file_owner,
     get_file_sddl,
@@ -574,44 +579,48 @@ def test_copy_mode_only_changes_execute_on_windows(tmp_path):
     assert get_file_sddl(str(dst)) == before
 
 
-def _deny_current_user(path, rights):
-    """Prepend a Deny ACE for the current user to the DACL of *path*."""
-    sd = SecurityDescriptor.from_file(str(path))
-    sd.add_ace(
-        AccessControlEntry(
-            AceType.SDDL_ACCESS_DENIED, rights=rights, sid=SecurityDescriptor.get_sid_for_user()
-        ),
-        index=0,
-    )
-    sd.apply(str(path))
+_READ = FileAccessRights.FILE_READ_DATA
+_EXEC = FileAccessRights.FILE_EXECUTE
 
 
-def test_has_file_access(tmp_path):
-    """has_file_access reports what the OS lets the current process open, per right."""
-    _READ = FileAccessRights.FILE_READ_DATA
-    _EXEC = FileAccessRights.FILE_EXECUTE
+@pytest.mark.parametrize(
+    "dacl,can_read,can_exec",
+    [
+        # The current user is never named, only the groups it belongs to
+        (None, True, True),
+        ("D:P(A;;FRFX;;;AU)", True, True),
+        ("D:P(D;;0x1;;;WD)(A;;FA;;;AU)", False, True),
+        ("D:P(D;;0x20;;;WD)(A;;FA;;;AU)", True, False),
+        # Explicit Deny ACEs for the current user
+        ("D:P(D;;0x1;;;{user})(A;;FA;;;AU)", False, True),
+        ("D:P(D;;0x20;;;{user})(A;;FA;;;AU)", True, False),
+        # An Owner Rights ACE replaces the owner's implicit rights
+        ("D:P(D;;0x20;;;OW)(A;;FA;;;AU)", True, False),
+        ("D:P(A;;RC;;;OW)", False, False),
+    ],
+)
+def test_has_file_access(tmp_path, dacl, can_read, can_exec):
+    """has_file_access evaluates the current user's effective access to a file, and agrees with
+    what the OS lets the current process open."""
+    path = str(tmp_path / "file.exe")
+    open(path, "w", encoding="utf-8").close()
+    if dacl:
+        set_file_sddl(path, dacl.format(user=SecurityDescriptor.get_sid_for_user()))
 
-    plain = tmp_path / "plain.exe"
-    no_read = tmp_path / "no_read.exe"
-    no_exec = tmp_path / "no_exec.exe"
-    for path in (plain, no_read, no_exec):
-        path.touch()
-    _deny_current_user(no_read, _READ)
-    _deny_current_user(no_exec, _EXEC)
+    expectations = ((_READ, can_read), (_EXEC, can_exec), (_READ | _EXEC, can_read and can_exec))
+    for access, expected in expectations:
+        assert has_file_access(path, access) is expected
+        assert _can_open_file(path, access) is expected
 
-    assert has_file_access(str(plain), _READ | _EXEC)
 
-    assert not has_file_access(str(no_read), _READ)
-    assert has_file_access(str(no_read), _EXEC)
-    assert not has_file_access(str(no_read), _READ | _EXEC)
-
-    assert has_file_access(str(no_exec), _READ)
-    assert not has_file_access(str(no_exec), _EXEC)
-    assert not has_file_access(str(no_exec), _READ | _EXEC)
-
-    # missing files and directories cannot be opened as files
+def test_has_file_access_missing_and_directory(tmp_path):
     assert not has_file_access(str(tmp_path / "missing.exe"), _READ)
-    assert not has_file_access(str(tmp_path), _READ)
+    # For directories FILE_EXECUTE is the right to traverse
+    directory = tmp_path / "dir"
+    directory.mkdir()
+    assert has_file_access(str(directory), _READ | _EXEC)
+    set_file_sddl(str(directory), "D:P(D;;0x20;;;WD)(A;;FA;;;AU)")
+    assert not has_file_access(str(directory), _EXEC)
 
 
 def test_set_exclusive_owner_control_file(tmp_path):
@@ -654,3 +663,111 @@ def test_set_exclusive_owner_control_directory(tmp_path):
     assert not any(a.sid == "WD" and a.grants(_FX) for a in sd.dacl), (
         "Everyone must not have execute access after set_exclusive_owner_control"
     )
+
+
+def test_has_file_access_falls_back_without_read_control(tmp_path, monkeypatch):
+    """Without READ_CONTROL the security descriptor can't be read, so has_file_access asks the
+    OS to open the file instead."""
+    path = str(tmp_path / "file.exe")
+    open(path, "w", encoding="utf-8").close()
+    # FILE_READ_DATA | FILE_EXECUTE | SYNCHRONIZE, but not READ_CONTROL
+    set_file_sddl(path, "D:P(A;;0x100021;;;OW)")
+
+    with pytest.raises(PermissionError):
+        _access_check(path, _READ | _EXEC)
+    assert has_file_access(path, _READ | _EXEC)
+
+    probed = []
+    monkeypatch.setattr(win_acl, "_can_open_file", lambda p, a: probed.append(p) or False)
+    assert not has_file_access(path, _READ | _EXEC)
+    assert probed == [path]
+
+
+def test_has_file_access_falls_back_for_directory_without_read_control(tmp_path):
+    """The open in the fallback works on directories too, where FILE_EXECUTE is traverse."""
+    directory = str(tmp_path / "dir")
+    os.mkdir(directory)
+    # FILE_TRAVERSE | SYNCHRONIZE, but not READ_CONTROL
+    set_file_sddl(directory, "D:P(A;;0x100020;;;OW)")
+
+    with pytest.raises(PermissionError):
+        _access_check(directory, _EXEC)
+    assert has_file_access(directory, _EXEC)
+    assert not has_file_access(directory, _READ)
+
+
+@pytest.mark.skipif(not fs._windows_can_symlink(), reason="Test requires symlink privileges")
+def test_has_file_access_follows_symlinks(tmp_path):
+    target = str(tmp_path / "target.exe")
+    open(target, "w", encoding="utf-8").close()
+    set_file_sddl(target, "D:P(D;;0x1;;;WD)(A;;FA;;;AU)")
+    link = str(tmp_path / "link.exe")
+    fs.symlink(target, link)
+
+    assert not has_file_access(link, _READ)
+    assert has_file_access(link, _EXEC)
+    assert not _can_open_file(link, _READ)
+
+
+def _spy_on_open(monkeypatch):
+    """Record the paths has_file_access opens instead of evaluating their descriptor."""
+    opened = []
+    can_open_file = win_acl._can_open_file
+    monkeypatch.setattr(
+        win_acl, "_can_open_file", lambda p, a: opened.append(p) or can_open_file(p, a)
+    )
+    return opened
+
+
+def test_has_file_access_opens_remote_paths(tmp_path, monkeypatch):
+    """On a networked drive, the server determines executability,
+    has_file_access opens the file rather than evaluating its 
+    security descriptor locally, as local context has no meaning
+    toward executability."""
+    path = str(tmp_path / "file.exe")
+    open(path, "w", encoding="utf-8").close()
+    set_file_sddl(path, "D:P(D;;0x1;;;WD)(A;;FA;;;AU)")
+
+    monkeypatch.setattr(win_acl, "_is_remote_handle", lambda h: True)
+    with pytest.raises(OSError, match="network drive"):
+        _access_check(path, _READ)
+
+    opened = _spy_on_open(monkeypatch)
+    assert has_file_access(path, _EXEC)
+    assert not has_file_access(path, _READ)
+    assert opened == [path, path]
+
+
+def test_has_file_access_opens_encrypted_files(tmp_path, monkeypatch):
+    """Reading an EFS-encrypted file also takes a key, which the descriptor can't show."""
+    path = str(tmp_path / "file.exe")
+    open(path, "w", encoding="utf-8").close()
+    monkeypatch.setattr(win_acl, "_is_encrypted", lambda p: True)
+    opened = _spy_on_open(monkeypatch)
+    assert has_file_access(path, _READ | _EXEC)
+    assert opened == [path]
+
+
+def test_has_file_access_opens_for_write_access(tmp_path, monkeypatch):
+    """Write access also depends on the read-only attribute,
+    which only "open" tests for."""
+    path = str(tmp_path / "file.exe")
+    open(path, "w", encoding="utf-8").close()
+    opened = _spy_on_open(monkeypatch)
+    assert has_file_access(path, FileAccessRights.FILE_GENERIC_WRITE)
+
+    os.chmod(path, stat.S_IREAD)  # sets FILE_ATTRIBUTE_READONLY
+    try:
+        assert not has_file_access(path, FileAccessRights.FILE_GENERIC_WRITE)
+        assert has_file_access(path, _READ | _EXEC)
+    finally:
+        os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
+    assert opened == [path, path]
+
+
+def test_has_file_access_empty_access(tmp_path):
+    path = str(tmp_path / "file.exe")
+    open(path, "w", encoding="utf-8").close()
+    assert has_file_access(path, 0)
+    assert has_file_access(str(tmp_path), 0)
+    assert not has_file_access(str(tmp_path / "missing.exe"), 0)
