@@ -692,12 +692,17 @@ class BaseConfiguration:
                 spack.config.CONFIG, repo=spack.repo.PATH, init_config=False
             )
             compilers = [c for c in all_compilers if _has_system_driver(c)]
-            if compilers:
-                _store_core_compilers(self.name, self.module_system, compilers)
-
-        if not compilers:
-            msg = 'the key "core_compilers" must be set in modules.yaml'
-            raise CoreCompilersNotFoundError(msg)
+            if not compilers:
+                example = (
+                    all_compilers[0].format("{name}{@version}") if all_compilers else "gcc@13"
+                )
+                key = f"modules:{self.name}:{self.module_system}:core_compilers"
+                raise CoreCompilersNotFoundError(
+                    f"set {key} in modules.yaml, for example to [{example}]. See "
+                    "https://spack.readthedocs.io/en/latest/module_file_support.html"
+                    "#hierarchical-modules"
+                )
+            _store_core_compilers(self.name, self.module_system, compilers)
 
         self._core_compilers = compilers
         return self._core_compilers

@@ -336,7 +336,10 @@ class TestLmod:
         module_configuration("missing_core_compilers")
 
         module, spec = factory(mpileaks_spec_string)
-        with pytest.raises(spack.modules.error.CoreCompilersNotFoundError):
+        with pytest.raises(
+            spack.modules.error.CoreCompilersNotFoundError,
+            match="set modules:default:lmod:core_compilers",
+        ):
             module.write()
 
         # Here we have an empty list

@@ -296,6 +296,9 @@ The configuration below generates a hierarchy in which the ``python``, ``lapack`
          - "lapack"
          - "python"
 
+If ``core_compilers`` is not set, Spack sets it to the registered compilers with a C, C++, or Fortran driver in a system directory, such as ``/usr/bin``, and writes the list to ``modules.yaml``.
+If no registered compiler has such a driver, module files cannot be written until ``core_compilers`` is set.
+
 For ``tcl``, whose default layout is flat, add ``hierarchical: true`` to the same configuration (this requires either Environment Modules >= 5.6 or Lmod >= 8.7.31).
 
 Note that ``core_specs`` bypasses the hierarchy that allows the module tool to safely switch between coherent software stacks, so the user is responsible for maintaining consistency among those packages.
