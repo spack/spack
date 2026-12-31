@@ -148,8 +148,9 @@ def test_archive_file_errors(
             with pytest.raises(fs.NoArchiveFileError):
                 fetcher.reset()
             stage.fetch()
-            with pytest.raises(fs.NoDigestError):
+            with pytest.raises(fs.NoDigestError, match="no checksum on file") as e:
                 fetcher.check()
+            assert "--no-checksum" in e.value.long_message
             archive_file = fetcher.archive_file
             assert archive_file is not None
             assert filecmp.cmp(archive_file, mock_archive.archive_file)
