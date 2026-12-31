@@ -185,12 +185,12 @@ if NOT "%_sp_args%"=="%_sp_args:--help=%" (
     goto :default_case
 ) else if NOT "%_sp_args%"=="%_sp_args:deactivate=%" (
     for /f "tokens=* USEBACKQ" %%I in (
-        `call %spack% %_sp_flags% env deactivate --bat %_sp_args:deactivate=%`
-    ) do %%I
+        `call python %spack% %_sp_flags% env deactivate --bat %_sp_args:deactivate=%`
+    ) do call %%I
 ) else if NOT "%_sp_args%"=="%_sp_args:activate=%" (
     for /f "tokens=* USEBACKQ" %%I in (
-        `%spack% %_sp_flags% env activate --bat %_sp_args:activate=%`
-    ) do %%I
+        `python %spack% %_sp_flags% env activate --bat %_sp_args:activate=%`
+    ) do call %%I
 ) else (
     goto :default_case
 )
@@ -213,8 +213,8 @@ if NOT "%_sp_args%"=="%_sp_args:--help=%" (
 )
 
 for /f "tokens=* USEBACKQ" %%I in (
-    `%spack% %_sp_flags% %_sp_subcommand% --bat %_sp_args%`
-    ) do %%I
+    `python %spack% %_sp_flags% %_sp_subcommand% --bat %_sp_args%`
+    ) do call %%I
 
 goto :end_switch
 
