@@ -1,3 +1,399 @@
+# v1.3.0 (2027-01-XX)
+
+`v1.3.0` is a major feature release. The biggest change is that Spack now uses the
+**XDG directory layout** by default. This means that Spack no longer writes into
+its own prefix, and it splits what it used to put in `~/.spack` into standard config,
+data, state, and cache locations. Migration is optional; old spack installations will
+continue working as they are if you decide not to migrate. The XDG layout makes Spack
+**installable with `pip`**. This and future versions will be released on PyPI in
+addition to GitHub.
+
+There's also a rewritten **`spack diff`** for comparing environments and specs, a new
+**`deprecated()` directive** that lets packages say *why* something is deprecated along
+with CVE identifiers and their severity, a **`fixes=` argument to `patch()`** that says
+which of those problems a patch fixes, and Spack is now an official
+**Package URL (PURL)** type, so security tools can identify Spack-built software.
+
+## Major new features
+
+1. **XDG directory layout**
+
+   Before `v1.3`, Spack wrote into its own prefix (installs went in `$spack/opt/spack`,
+   environments in `$spack/var/spack/environments`, etc.) and into `~/.spack`, which
+   mixed configuration with caches, stages, and the bootstrap store. This made it hard
+   to share one Spack instance among many users, and hard to package Spack for other
+   package managers.
+
+   Spack `v1.3` follows the
+   [XDG base directory specification](https://specifications.freedesktop.org/basedir/latest/).
+   A fresh clone of Spack writes nothing into `$spack`, so one instance can be shared
+   read-only by many users, and each user gets their own config, data, state, and caches in
+   standard locations:
+
+   | Kind   | What                                                         | Default                |
+   |--------|--------------------------------------------------------------|------------------------|
+   | config | settings you write (the `user` scope)                        | `~/.config/spack`      |
+   | data   | installs, environments, licenses, GPG keys, downloads, repos | `~/.local/share/spack` |
+   | state  | bootstrap store, build and test stages                       | `~/.local/state/spack` |
+   | cache  | misc cache; safe to delete at any time                       | `~/.cache/spack`       |
+
+   Each location honors `SPACK_*_HOME` and `XDG_*_HOME` environment variables, and you
+   can configure all of them with `config:locations`.
+
+   See [the docs](https://spack.readthedocs.io/en/latest/configuration.html) and #52468
+   for more details.
+
+   **Existing instances keep working.** The first command you run after you `git pull`
+   copies your config from `~/.spack` to `~/.config/spack`. When run interactively,
+   Spack will ask to migrate environments, licenses, and GPG keys out of its prefix.
+   If you say no (the default), it will keep using them where they are. Note that
+   migration does not delete anything, and installs in particular are not moved.
+   Spack tells you what it copied and where it lives when it migrates (#53442).
+
+   If you decide not to migrate, you can run `spack migrate use-new-layout` to migrate
+   later, and you can run `spack migrate undo` to revert.
+
+   **Self-contained instances.** If you *want* a completely isolated Spack instance that
+   writes only to its own prefix, clone Spack and run `spack isolate --self` (introduced
+   in `v1.2`). We're trying to thread the needle between Spack as a standard, system-installed
+   application and Spack as a completely project-owned tool. We think this allows us to
+   satisfy both use cases.
+   See [the docs](https://spack.readthedocs.io/en/latest/configuration.html#isolating-spack-instances)
+   for more.
+
+2. **`pip install spack`**
+
+   You can now install Spack like any other Python tool:
+
+   ```console
+   pip install spack
+   ```
+
+   This installs the `spack` and `spack-python` commands.
+
+   You can use your own `clingo` with `pip install spack[clingo]`; if you don't
+   install it, we bootstrap our faster builds as usual (except on Windows, where
+   `clingo` is always installed as a dependency).
+
+   `pip` can't set up your shell for you, so if you want shell support (`spack env
+   activate`, `spack load`, etc.), add this to your shell's startup file:
+
+   ```sh
+   . "$(spack location --spack-root)/share/spack/setup-env.sh"
+   ```
+
+   A few developer commands (`spack unit-test`, `spack style`, `spack --mock`) still
+   need a git checkout, and cloning the repository is still fully supported. See #53492,
+   #53520, #53521, and #53524.
+
+3. **`spack diff` for environments and specs**
+
+   `spack diff` can now compare two concrete environments (by name, directory, or
+   lockfile), or two specs. It walks both DAGs together and prints only the nodes that
+   differ, along with the input specs each node came from. This is useful in CI, e.g.
+   to find out why a PR rebuilds more than you expected:
+
+   ```console
+   $ spack diff base/spack.lock pr/spack.lock
+
+     before: base/spack.lock
+     after:  pr/spack.lock
+
+     -- Node differences -------------
+     zlib-ng  (from libpng, libtiff)
+         before: zlib-ng@2.3.3/nic37xs
+         after:  zlib-ng@2.2.5/6jjbrpt
+   ```
+
+   You can also compare two specs, e.g. two installed builds of the same package, and
+   `spack diff` will show you how they differ, node by node:
+
+   ```console
+   spack diff /qvle4ur /msml6ni
+   ```
+
+   By default, `spack diff` stops at the first node that differs along each path, so
+   you see where a difference starts, not everything downstream of it. Use `--no-prune`
+   to compare every node. It also reports input specs that were added, removed, or
+   changed in `spack.yaml`, providers that changed, and packages whose only difference
+   is the recipe. See #52756.
+
+4. **Deprecations and fixes with reasons, severity, and CVEs**
+
+   Packages can now use the `deprecated()` directive to mark versions (or entire
+   packages) as deprecated. You have to give a reason, and you can also give a severity
+   and labels like CVE identifiers. Patches can use the new `fixes=` argument to say
+   which of those labels they fix:
+
+   ```python
+   class Openssl(Package):
+       version("3.0.7", sha256="...")
+       version("1.1.1t", sha256="...")
+
+       deprecated("@1.1.1t", reason="vuln", severity="high", labels=["CVE-2023-0286"])
+       patch("cve-2023-0286.patch", when="@1.1.1t", fixes=["CVE-2023-0286"])
+   ```
+
+   A spec with the patch applied isn't refused for the labels it fixes, so package
+   maintainers can keep an old version usable by patching it. `fixes=` also works on
+   patches passed to `depends_on(..., patches=...)`.
+
+   You can choose how much deprecation you're willing to tolerate with
+   `deprecation:allow` in `packages.yaml`, for all packages or per package:
+
+   ```yaml
+   packages:
+     all:
+       deprecation:
+         allow:
+         - severity: low
+     openssl:
+       deprecation:
+         allow:
+         - severity: none
+   ```
+
+   Spack now enforces deprecation the same way for specs built from source and specs
+   reused or installed from a build cache. Previously, deprecated binaries could slip
+   through. `version(..., deprecated=True)` still works, and it means
+   `severity="critical"`. See #52372 and #53134.
+
+5. **Spack is an official Package URL (PURL) type**
+
+   [Package URLs](https://github.com/package-url/purl-spec) are the standard way for
+   security tools, vulnerability databases, and SBOM consumers to identify software.
+   `spack` is now a registered PURL type
+   ([package-url/purl-spec#898](https://github.com/package-url/purl-spec/pull/898)), so
+   tools can unambiguously identify packages built by Spack. A Spack PURL contains the
+   package repository, the package name, its version, and its DAG hash:
+
+   ```
+   pkg:spack/builtin/m4@1.4.21?daghash=4qdsfmgn5hzu4fbg7l5whn3nm5uompg3
+   ```
+
+   The SBOMs that Spack generates at install time (new in `v1.2`) now include a PURL for
+   each package, so scanners can match Spack-built software against CVE databases. See
+   #53193.
+
+6. **Automatic build sandboxing**
+
+   `v1.2` added experimental [Landlock](https://docs.kernel.org/userspace-api/landlock.html)
+   sandboxing on Linux. `v1.3` adds an `auto` mode:
+
+   ```yaml
+   config:
+     sandbox:
+       enable: auto
+   ```
+
+   With `auto`, Spack sandboxes builds if the kernel supports Landlock, and builds
+   without the sandbox (with a note in the build log) if it doesn't. Network blocking
+   is applied if the kernel supports it (Linux 6.7+). `enable: true` still fails if the
+   sandbox is unavailable, and the default is still `false`. See #53243.
+
+7. **`install: false` specs in environments**
+
+   You can now mark a root spec in an environment with `install: false`:
+
+   ```yaml
+   spack:
+     specs:
+     - mpileaks
+     - spec: cmake
+       install: false
+   ```
+
+   Spack still concretizes the spec together with the rest of the environment, so
+   everything else is unified with it, but `spack install` doesn't install it. This
+   allows you to turn installation of a spec on or off *without* re-concretizing
+   your environment. Roots that depend on an `install: false` spec are also not
+   installed. `install:false` specs are not added to the environment's view.
+   See #53023.
+
+8. **Module file improvements**
+
+   **Module variants.** Spack can now write a single Tcl module file for several
+   installations of the same package version, and you choose an installation by its
+   variants when you load it. With this configuration:
+
+   ```yaml
+   modules:
+     default:
+       tcl:
+         variants: all
+   ```
+
+   two builds of `zlib@1.3.2` that differ only in `+shared` share one module file, and
+   you pick one like this:
+
+   ```console
+   $ module load -v zlib +shared
+   Loading zlib/1.3.2-gcc-13.3.0{build_system=makefile:hash=vzg6net:+optimize:+pic:+shared}
+   ```
+
+   If several installations match, Spack loads the one installed first, so installing
+   another build doesn't change what `module load zlib` gives you. This requires
+   Environment Modules 5.1 or newer with advanced module version specifiers enabled.
+   The default is `variants: none`, which leaves module files unchanged (and readable
+   by Lmod). See
+   [the docs](https://spack.readthedocs.io/en/latest/module_file_support.html#module-variants)
+   and #52701.
+
+   **Hierarchical Tcl modules, flat Lmod modules.** The new `hierarchical` option
+   controls whether module files are organized in a hierarchy, independent of the module
+   system. You can now generate hierarchical Tcl modules (with Environment Modules 5.6+
+   or Lmod 8.7.31+), or flat Lmod modules. The defaults are unchanged: Lmod modules are
+   hierarchical, and Tcl modules are flat. See
+   [the docs](https://spack.readthedocs.io/en/latest/module_file_support.html#hierarchical-modules)
+   and #52024.
+
+   Note that Spack no longer has default module roots, so you need to set
+   `modules:<set>:roots` to generate module files at all; see the
+   [breaking changes](#deprecations-and-potentially-breaking-changes) below.
+
+## Other new features
+
+* **OCI build caches:** `spack buildcache push --env-view` adds an environment view
+  layer to OCI images, which keeps `PATH` and friends short in the image (#53361)
+* **Concretization cache:** support shared and read-only caches (#52951)
+* `spack uninstall -r/--implicit-dependents` uninstalls only the implicitly installed
+  dependents of a spec, where `-R/--dependents` uninstalls all of them (#52652)
+* `spack audit --skip` skips a single check, and `spack audit list` shows the check IDs
+  (#53480)
+* `spack mirror add-archive` adds a manually downloaded tarball to a mirror (#52920)
+* `autopush`: new `config:autopush:fail_on_error` option (#53349)
+* Compilers can define `hipflags:`, and specs can set `hipflags=` (#52826)
+* Editor support on Windows (#53154)
+* fish: `spacktivate` alias (#52588), and completion of `--scope` names (#53455)
+
+## Deprecations and potentially breaking changes
+
+* Spack no longer writes into `$spack` or `~/.spack` by default. Existing instances
+  keep working; see the XDG section above and `spack migrate` (#52468)
+* Instances isolated with `spack isolate` in `v1.2` need to be re-isolated: run
+  `git checkout etc/spack/include.yaml`, pull, and then run
+  `spack isolate --self --reuse-old` (or `--path PATH --reuse-old`) (#53445)
+* Spack no longer has default module roots, so it does not generate module files unless
+  you configure them. In `v1.2`, the defaults were `$spack/share/spack/modules` (tcl)
+  and `$spack/share/spack/lmod` (lmod). To keep generating modules, set
+  `modules:<set>:roots`; see
+  [the module docs](https://spack.readthedocs.io/en/latest/module_file_support.html)
+  (#52468)
+* `SPACK_USER_CONFIG_PATH` is now `SPACK_CONFIG_HOME`. The old name still works (#52468)
+* `SPACK_USER_CACHE_PATH` now only moves the cache location (`$cache_home`). It no
+  longer moves the bootstrap store, package repositories, or stages, which follow
+  `$state_home` and `$data_home`. Use `SPACK_STATE_HOME` and `SPACK_DATA_HOME` to move
+  those (#52468)
+* `compilers.yaml` (deprecated in `v1.0`) is no longer converted automatically, and is
+  now an error. Configure compilers as externals in `packages.yaml` instead (#53029)
+* `packages:all:compiler` (ignored since `v1.0`) is now an error. To prefer a compiler,
+  set `prefer:` on the `c`, `cxx`, and `fortran` virtuals; see
+  [the FAQ](https://spack.readthedocs.io/en/latest/frequently_asked_questions.html#code-example-prefer-compiler)
+  (#53463)
+* Removed options deprecated in `v1.2` (#53461):
+  * `spack --profile` and related flags: use `python3 -m cProfile` instead
+  * `spack --pdb`: use `python3 -m pdb` instead
+  * `spack gpg sign` and `spack gpg verify`: Spack signs and verifies build cache
+    entries itself during push and install
+  * `spack log-parse --width` and `--jobs`
+* Removed `spack info --variants-by-name`, deprecated in `v0.22`. Variants are listed by
+  name by default; use `--by-when` for the other order (#53034)
+* Removed `spack deprecate --link-type`, deprecated in `v0.23`. It had no effect (#53033)
+* Removed `access_pair: [id, secret]` for mirrors, deprecated in `v0.23`. Use
+  `access_pair: {id: ..., secret_variable: ...}` (or `id_variable:`), so secrets live
+  in environment variables and not in config files (#53031)
+* Removed the `frontend`/`backend` (`fe`/`be`) values for `os=` and `target=`, and
+  `spack arch -f/-b`, deprecated in `v1.0` (#53008)
+* `$padding` in `install_tree:root` is no longer allowed. It was replaced by
+  `install_tree:padded_length` in `v0.16` (#19640); see
+  [relocation](https://spack.readthedocs.io/en/latest/binary_caches.html#relocation)
+  (#53032)
+* Mirrors are content-addressed only. The human-readable layout could no longer be
+  installed from; use the new `spack mirror add-archive` to add a manually downloaded
+  tarball to a mirror (#52920)
+* Spack no longer bootstraps `patchelf`. Binaries that would need a longer install
+  prefix raise the existing relocation error, and `config:shared_linking:bind` is
+  deprecated and has no effect (#53423)
+* `version(..., go=...)` no longer works: the Go fetch strategy was broken by changes
+  in Go itself, and has been removed (#53460)
+* `spack env depfile` is deprecated and will be removed in `v1.4`. The new installer
+  builds packages concurrently under its own POSIX jobserver, and joins the jobserver
+  of a parent `make`, so `spack -e . install` does what `depfile` + `make -j` did, and
+  does it better thanks to native jobserver support. To drive Spack from a `Makefile`,
+  call `spack -e . install` from a recipe (#53106)
+* `config:installer:old` is deprecated, and the old installer will be removed in `v1.4`
+  (#53104)
+
+## Other notable changes
+
+### Performance improvements
+* Spec parser is 2x faster (#51836)
+* Faster reads of large databases and build cache indexes (#53410)
+* solver: don't load clingo on a concretization cache hit (#52953)
+* solver: faster setup (#52985), and faster solves with grounding improvements (#52605)
+* solver: faster solves with multiple nodes of the same compiler (#53235)
+* buildcache: list S3 manifests instead of downloading them (#52684, #53452)
+* Faster permission setting after installs (#53072, #53103)
+
+### Concretizer improvements
+* solver: enforce constraints requested on direct dependencies (#53446)
+* solver: limit propagation of compiler constraints to the link/run closure (#53339)
+* solver: allow building on a host with no compilers (#53087)
+* solver: prefer providers among roots instead of requiring them (#53183)
+* Allow two `bazel`, `nmake`, or `jom` nodes in a DAG (#53400, #52817)
+
+### Improved error messages
+* solver: name the cause of a propagated compiler version conflict (#53342)
+* solver: show which platform or target can't be targeted (#52996)
+* solver: better error when multiple providers compete for a single virtual (#52641)
+* Better error from a broken patch hash (#52819)
+
+### Installer
+* Builds are terminated and cleaned up on `SIGTERM`, `SIGHUP`, and `^C` (#53217,
+  #53344, #53345)
+* Build output is forwarded from the start of a build (#53515)
+* Externals no longer start a build job (#53477)
+* Pipe-based jobserver support, including `--jobserver-fds` for gmake older than 4.2
+  (#52814, #53294)
+* `--show-log-on-error` shows the full log (#52811)
+
+### Windows
+* Access Control List (ACL) based permissions (#51903, #52726)
+* Bootstrap clingo on ARM Windows (#52781)
+* Better Visual Studio detection (#52784, #52903)
+
+## Notable bugfixes
+* Build cache tarballs are extracted with `mtime` 0 (#53428)
+* `executable`: don't leak file descriptors to subprocesses (#53293)
+* Sourcing a script no longer doubles path variables (#53397)
+* buildcache prune: don't delete live blobs (#53351)
+* gpg: give the user exclusive access to the gpg home (#52697), and avoid a race when
+  creating it (#53525)
+* Relocate spliced binaries to external replacements (#53100)
+
+## Package API
+
+This version of Spack supports Package API `v2.8`. The main differences are:
+
+* `v2.8`: `package_api_version` is available from `spack.package`.
+* `v2.7`: The `patch()` directive takes a `fixes=` argument.
+* `v2.6`: Packages can use the `deprecated()` directive.
+* `v2.5`: shipped with Spack `v1.2`.
+
+Note that the `2026.12.0` packages release still uses `v2.2`. We will bump the package
+repository version when we start using newer features.
+
+See [the package API](https://spack.readthedocs.io/en/latest/package_api.html) for more.
+
+## Spack community stats
+
+* 476 commits to `spack`, 2,862 commits to `spack-packages`
+* 9,215 packages in the 2026.12.0 release, 298 new since 2026.06.0
+* 411 people contributed to this release
+* 399 committers to packages
+* 42 committers to core
+
+
 # v1.2.0 (2026-06-21)
 
 `v1.2.0` is a major feature release. The main changes you'll notice are the **new,
