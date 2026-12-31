@@ -13,24 +13,24 @@ class JUnit(Reporter):
 
     _jinja_template = "reports/junit.xml"
 
-    def concretization_report(self, filename, msg):
+    def concretization_report(self, report_path, msg):
         pass
 
-    def build_report(self, filename, specs):
+    def build_report(self, report_path, specs):
         for spec in specs:
             spec.summarize()
 
-        if not (os.path.splitext(filename))[1]:
+        if not (os.path.splitext(report_path))[1]:
             # Ensure the report name will end with the proper extension;
             # otherwise, it currently defaults to the "directory" name.
-            filename = filename + ".xml"
+            report_path = report_path + ".xml"
 
         report_data = {"specs": specs}
 
-        with open(filename, "w", encoding="utf-8") as f:
+        with open(report_path, "w", encoding="utf-8") as f:
             env = spack.tengine.make_environment()
             t = env.get_template(self._jinja_template)
             f.write(t.render(report_data))
 
-    def test_report(self, filename, specs):
-        self.build_report(filename, specs)
+    def test_report(self, report_path, specs):
+        self.build_report(report_path, specs)

@@ -102,13 +102,13 @@ class ShellCmdString:
         return sep.join(cmds)
 
 
-TRACING_ENABLED = False
+TRACING_ENABLED: bool = False
 
 Path = str
 ModificationList = List[Union["NameModifier", "NameValueModifier"]]
 
 
-def is_system_path(path: Path) -> bool:
+def is_system_path(path: Optional[Path]) -> bool:
     """Returns True if the argument is a system path, False otherwise."""
     return bool(path) and (os.path.normpath(path) in SYSTEM_DIRS)
 

@@ -81,8 +81,8 @@ class VersionStrComponent:
         return isinstance(other, VersionStrComponent) and self.data == other.data
 
     # ignore typing for certain parts of these methods b/c a) they are performance-critical, and
-    # b) mypy isn't smart enough to figure out that if l_inf and r_inf are the same, comparing
-    # self.data and other.data is type safe.
+    # b) type checkers aren't smart enough to figure out that if l_inf and r_inf are the same,
+    # comparing self.data and other.data is type safe.
     def __lt__(self, other: object) -> bool:
         l_inf = isinstance(self.data, int)
         if isinstance(other, int):

@@ -136,11 +136,13 @@ def test_create_template(mock_test_repo, args, name, expected):
         for entry in expected:
             assert entry in content
 
-    black = which("black", required=False)
-    if not black:
-        pytest.skip("checking blackness of `spack create` output requires black")
-
-    black("--check", "--diff", filename)
+    ruff = which("ruff", required=False)
+    if ruff:
+        # `spack create` writes the file with the platform's line endings (CRLF on Windows), while
+        # Spack's own ruff configuration requires LF, so only the line endings are left to the file
+        ruff("format", "--check", "--diff", "--config", "format.line-ending = 'auto'", filename)
+    else:
+        pytest.skip("checking formatting of `spack create` output requires ruff")
 
 
 @pytest.mark.parametrize(
@@ -159,7 +161,7 @@ def test_build_system_guesser_no_stage():
 
     # Ensure get the expected build system
     with pytest.raises(AttributeError, match="'NoneType' object has no attribute"):
-        guesser(None, "/the/url/does/not/matter")
+        guesser(None, "/the/url/does/not/matter")  # ty: ignore[invalid-argument-type]
 
 
 def test_build_system_guesser_octave(tmp_path: pathlib.Path):

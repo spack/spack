@@ -14,7 +14,7 @@ import spack.extensions
 try:
     import pytest
 except ImportError:
-    pytest = None  # type: ignore
+    pytest = None
 
 import spack.paths
 import spack.util.filesystem
@@ -130,7 +130,7 @@ def do_list(args, extra_args):
     old_output = sys.stdout
     try:
         sys.stdout = output = io.StringIO()
-        pytest.main(["--collect-only"] + extra_args)
+        pytest.main(["--collect-only"] + extra_args)  # ty: ignore[unresolved-attribute]
     finally:
         sys.stdout = old_output
 

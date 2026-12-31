@@ -60,7 +60,7 @@ php_line_patched2 = "?>\n"
 last_line = "last!\n"
 
 
-@pytest.fixture  # type: ignore[no-redef]
+@pytest.fixture
 def sbang_line(temporary_store: spack.store.Store):
     yield "#!/bin/sh %s/bin/sbang\n" % temporary_store.layout.root
 
@@ -436,12 +436,9 @@ def test_sbang_handles_non_utf8_files(tmp_path: pathlib.Path):
 
 
 @pytest.fixture
-def shebang_limits_system_8_spack_16():
-    system_limit, sbang.system_shebang_limit = sbang.system_shebang_limit, 8
-    spack_limit, sbang.spack_shebang_limit = sbang.spack_shebang_limit, 16
-    yield
-    sbang.system_shebang_limit = system_limit
-    sbang.spack_shebang_limit = spack_limit
+def shebang_limits_system_8_spack_16(monkeypatch):
+    monkeypatch.setattr(sbang, "system_shebang_limit", 8)
+    monkeypatch.setattr(sbang, "spack_shebang_limit", 16)
 
 
 def test_shebang_exceeds_spack_shebang_limit(

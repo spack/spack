@@ -146,7 +146,8 @@ def clingo_library() -> Any:
     (e.g. when ``raise_if_errors`` feeds a model from the main solve into a second control).
     """
     clingo()  # ensure the clingo module is importable / bootstrapped
-    return importlib.import_module("clingo.core").Library()
+    core: Any = importlib.import_module("clingo.core")
+    return core.Library()
 
 
 @functools.lru_cache(maxsize=None)
@@ -230,9 +231,10 @@ class _ClingoV6Control:
     via :func:`default_clingo_control` / :func:`make_error_control`."""
 
     __slots__ = ("_control",)
+    _control: Any
 
     def __init__(self, options: Tuple[str, ...] = ()) -> None:
-        control_mod = importlib.import_module("clingo.control")
+        control_mod: Any = importlib.import_module("clingo.control")
         self._control = control_mod.Control(clingo_library(), list(options))
 
     def add(self, name: str, parameters: Tuple[str, ...], program: str) -> None:

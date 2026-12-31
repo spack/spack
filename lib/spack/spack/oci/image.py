@@ -117,7 +117,7 @@ class ImageReference:
         match = anchoredNameRegexp.match(image)
 
         # This can never happen, since the regex is implied
-        # by the regex above. It's just here to make mypy happy.
+        # by the regex above. It's just here for the type checker.
         assert match, f"Invalid image reference: {string}"
 
         domain, name = match.groups()

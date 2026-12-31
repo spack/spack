@@ -22,7 +22,7 @@ class ChecksumWriter(io.BufferedIOBase):
     myfileobj = None
 
     def __init__(self, fileobj, algorithm=hashlib.sha256):
-        self.fileobj = fileobj
+        self.fileobj: io.BufferedIOBase = fileobj
         self.hasher = algorithm()
         self.length = 0
 
@@ -62,7 +62,7 @@ class ChecksumWriter(io.BufferedIOBase):
         if fileobj is None:
             return
         self.fileobj.close()
-        self.fileobj = None
+        self.fileobj = None  # ty: ignore[invalid-assignment]
 
     def flush(self):
         self.fileobj.flush()
@@ -266,7 +266,7 @@ def retrieve_commit_from_archive(archive_path, ref):
                     prefix = name[:-4]
                     break
             if f"{prefix}.git/HEAD" in names:
-                head = tar.extractfile(f"{prefix}.git/HEAD").read().decode("utf-8").strip()
+                head = tar.extractfile(f"{prefix}.git/HEAD").read().decode("utf-8").strip()  # ty: ignore[unresolved-attribute]
                 if is_git_commit_sha(head):
                     # detached HEAD/ lightweight tag
                     return head
@@ -274,7 +274,7 @@ def retrieve_commit_from_archive(archive_path, ref):
                     # refs in had have the format "ref <relative path to ref>"
                     ref = head.split()[1]
                     contents = (
-                        tar.extractfile(f"{prefix}.git/{ref}").read().decode("utf-8").strip()
+                        tar.extractfile(f"{prefix}.git/{ref}").read().decode("utf-8").strip()  # ty: ignore[unresolved-attribute]
                     )
                     if is_git_commit_sha(contents):
                         return contents

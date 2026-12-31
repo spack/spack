@@ -1017,6 +1017,7 @@ class TestScheduleBuilds:
             )
             assert not pending
             (action,) = result.externals
+            assert action.prefix_lock is not None
             action.prefix_lock.release_write()
         finally:
             jobserver.close()

@@ -101,16 +101,16 @@ class SetParallelJobs(argparse.Action):
     it can be retrieved using the spack.config API.
     """
 
-    def __call__(self, parser, namespace, jobs, option_string):
-        # Jobs is a single integer, type conversion is already applied
+    def __call__(self, parser, namespace, values, option_string=None):
+        # values is a single integer (nargs is not set), type conversion is already applied
         # see https://docs.python.org/3/library/argparse.html#action-classes
-        if jobs < 1:
+        if values < 1:
             msg = 'invalid value for argument "{0}" [expected a positive integer, got "{1}"]'
-            raise ValueError(msg.format(option_string, jobs))
+            raise ValueError(msg.format(option_string, values))
 
-        spack.config.CONFIG.set("config:build_jobs", jobs, scope="command_line")
+        spack.config.CONFIG.set("config:build_jobs", values, scope="command_line")
 
-        setattr(namespace, "jobs", jobs)
+        setattr(namespace, "jobs", values)
 
 
 class SetConcurrentPackages(argparse.Action):
@@ -120,16 +120,14 @@ class SetConcurrentPackages(argparse.Action):
     it can be retrieved using the spack.config API.
     """
 
-    def __call__(self, parser, namespace, concurrent_packages, option_string):
-        if concurrent_packages < 1:
+    def __call__(self, parser, namespace, values, option_string=None):
+        if values < 1:
             msg = 'invalid value for argument "{0}" [expected a positive integer, got "{1}"]'
-            raise ValueError(msg.format(option_string, concurrent_packages))
+            raise ValueError(msg.format(option_string, values))
 
-        spack.config.CONFIG.set(
-            "config:concurrent_packages", concurrent_packages, scope="command_line"
-        )
+        spack.config.CONFIG.set("config:concurrent_packages", values, scope="command_line")
 
-        setattr(namespace, "concurrent_packages", concurrent_packages)
+        setattr(namespace, "concurrent_packages", values)
 
 
 class DeptypeAction(argparse.Action):
@@ -572,7 +570,7 @@ class ConfigSetAction(argparse.Action):
             help=help,
         )
 
-    def __call__(self, parser, namespace, values, option_string):
+    def __call__(self, parser, namespace, values, option_string=None):
         if self.require_environment and not active_environment():
             raise argparse.ArgumentTypeError(
                 f"argument '{self.option_strings[-1]}' requires an environment"

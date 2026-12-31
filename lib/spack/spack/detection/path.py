@@ -13,7 +13,7 @@ import re
 import sys
 import traceback
 import warnings
-from typing import Dict, Iterable, List, Optional, Set, Tuple, Type
+from typing import TYPE_CHECKING, Dict, Iterable, List, Optional, Set, Tuple, Type
 
 import spack.config
 import spack.error
@@ -30,6 +30,9 @@ import spack.util.tty
 from spack.util import environment
 
 from .common import _convert_to_iterable, executable_prefix, library_prefix, path_to_dict
+
+if TYPE_CHECKING:
+    import spack.package_base
 
 #: Timeout used for package detection (seconds)
 DETECTION_TIMEOUT = 60
@@ -407,9 +410,8 @@ class LibrariesFinder(Finder):
             if sys.platform != "win32"
             else libraries_in_windows_paths(path_hints=paths)
         )
-        patterns = [re.compile(x) for x in patterns]
         result = []
-        for compiled_re in patterns:
+        for compiled_re in (re.compile(x) for x in patterns):
             for path, exe in libraries_by_path.items():
                 if compiled_re.search(exe):
                     result.append(path)

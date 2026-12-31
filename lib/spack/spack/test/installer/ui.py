@@ -218,8 +218,9 @@ class TestBasicStateManagement:
 
         tui.builds[build_id].log_path = str(log_file)
         tui.on_state_changed(build_id, "failed")
-        assert tui.builds[build_id].log_summary is not None
-        assert "error" in tui.builds[build_id].log_summary.lower()
+        log_summary = tui.builds[build_id].log_summary
+        assert log_summary is not None
+        assert "error" in log_summary.lower()
 
     def test_failed_state_no_log_path(self):
         """No summary is stored for a failed build without a log path."""
@@ -1433,8 +1434,7 @@ class TestTerminalUIVerbose:
         on_build_added(tui, "trivial-install-test-package")
         tui.on_log_output("trivial-install-test-package", b"hello log\n")
 
-        stdout.flush()
-        assert stdout.buffer.getvalue() == b"hello log\n"
+        assert stdout.getvalue() == "hello log\n"
 
     def test_verbose_print_logs_untracked(self):
         """on_log_output() for an untracked build discards data."""
@@ -1446,8 +1446,7 @@ class TestTerminalUIVerbose:
         # Only pkg1 is tracked; pkg2 logs should be discarded
         tui.on_log_output("pkg2", b"ignored\n")
 
-        stdout.flush()
-        assert stdout.buffer.getvalue() == b""
+        assert stdout.getvalue() == ""
 
     def test_verbose_tty_no_effect(self):
         """In TTY mode, on_build_added() does not set tracked_build_id automatically."""

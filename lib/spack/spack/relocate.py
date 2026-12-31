@@ -28,7 +28,12 @@ def _decode_macho_data(bytestring):
     return bytestring.rstrip(b"\x00").decode("ascii")
 
 
-def _macho_find_paths(orig_rpaths, deps, idpath, prefix_to_prefix):
+def _macho_find_paths(
+    orig_rpaths: Iterable[str],
+    deps: Iterable[str],
+    idpath: Optional[str],
+    prefix_to_prefix: Dict[str, str],
+) -> Dict[str, str]:
     """
     Inputs
     original rpaths from mach-o binaries

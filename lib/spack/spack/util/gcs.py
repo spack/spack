@@ -11,7 +11,7 @@ import os
 import sys
 import urllib.parse
 import urllib.response
-from typing import List
+from typing import Any, List
 from urllib.error import URLError
 from urllib.request import BaseHandler
 
@@ -67,7 +67,7 @@ class GCSBucket:
 
         self.client = client or gcs_client()
 
-        self.bucket = None
+        self.bucket: Any = None
         tty.debug("New GCS bucket:")
         tty.debug("    name: {0}".format(self.name))
         tty.debug("    prefix: {0}".format(self.prefix))

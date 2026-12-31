@@ -86,7 +86,9 @@ spack_env_view_var = "SPACK_ENV_VIEW"
 # This is used in spack.main to bypass env failures if the command is `spack config edit`
 # It is used in spack.cmd.config to get the path to a failed env for `spack config edit`
 #: Validation error for a currently activate environment that failed to parse
-_active_environment_error: Optional[spack.config.ConfigFormatError] = None
+_active_environment_error: Optional[
+    Union[spack.config.ConfigFormatError, "SpackEnvironmentConfigError"]
+] = None
 
 #: default path where environments are stored (XDG-compliant location)
 default_env_path = f"$data_home{os.sep}environments"
@@ -795,8 +797,7 @@ class ViewDescriptor:
             ret["select"] = self.select
         if self.exclude:
             ret["exclude"] = self.exclude
-        if self.link_type:
-            ret["link_type"] = self.link_type
+        ret["link_type"] = self.link_type
         if self.link_dirs:
             ret["link_dirs"] = self.link_dirs
         if self.link != default_view_link:

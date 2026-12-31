@@ -356,7 +356,7 @@ def git_init_fetch(url, ref, depth=None, debug=False, dest=None, git_exe=None):
 
 def git_checkout(
     ref: Optional[str] = None,
-    sparse_paths: List[str] = [],
+    sparse_paths: Optional[List[str]] = None,
     debug: bool = False,
     dest: Optional[str] = None,
     git_exe: Optional[GitExecutable] = None,

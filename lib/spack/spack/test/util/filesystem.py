@@ -1411,8 +1411,8 @@ def test_multiple_patterns(complex_dir_structure):
 
 def test_find_input_types(tmp_path: pathlib.Path):
     """test that find only accepts sequences and instances of pathlib.Path and str for root, and
-    only sequences and instances of str for patterns. In principle mypy catches these issues, but
-    it is not enabled on all call-sites."""
+    only sequences and instances of str for patterns. In principle type checking catches these
+    issues, but not all call-sites are annotated."""
     (tmp_path / "file.txt").write_text("")
     assert (
         fs.find(tmp_path, "file.txt")

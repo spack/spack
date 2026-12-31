@@ -76,6 +76,7 @@ def stage(parser, args):
         env = active_environment()
         if not env:
             args.subparser.error("requires a spec or an active environment")
+            return  # parser.error exits, but type checkers cannot see it through args
         return _stage_env(env, filter)
 
     specs = spack.cmd.parse_specs(args.specs, concretize=False)

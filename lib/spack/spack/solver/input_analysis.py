@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 if TYPE_CHECKING:
     import spack.concretize
+    import spack.solver.asp
 
 
 class PossibleGraph(NamedTuple):

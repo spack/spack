@@ -292,7 +292,9 @@ def test_isolate_reuse_old_self_target(isolate_paths, tmp_path, args):
     # ... and new isolation user redirect scope is available (and is highest-precedence
     # scope for writing)
     assert cfg.highest_precedence_scope().name == "user"
-    user_scope_path = cfg.highest_precedence_scope().path
+    user_scope = cfg.highest_precedence_scope()
+    assert isinstance(user_scope, spack.config.DirectoryConfigScope)
+    user_scope_path = user_scope.path
     assert spack.config.canonicalize_path(user_scope_path) == str(isolate_scope_path / "user")
 
 

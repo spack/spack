@@ -25,7 +25,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Dict, Union
 
-# os.O_PATH is only defined on linux. Appease mypy with our own O_PATH.
+# os.O_PATH is only defined on linux. Appease type checkers with our own O_PATH.
 if sys.platform == "linux":
     O_PATH = os.O_PATH
 else:

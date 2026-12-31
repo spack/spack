@@ -382,6 +382,7 @@ nitpick_ignore = [
     ("py:class", "spack.util.lang.T"),
     ("py:class", "spack.util.lang.V"),
     ("py:class", "spack.util.lang.VT"),
+    ("py:class", "spack.spec.SpecfileReaderT"),
     ("py:obj", "spack.util.lang.ClassPropertyType"),
     ("py:obj", "spack.util.lang.K"),
     ("py:obj", "spack.util.lang.KT"),

@@ -504,7 +504,7 @@ def display_specs(specs, args=None, **kwargs):
         # all spec.prefix calls are in one transaction.
         with spack.store.STORE.db.read_transaction():
             for string, spec in formatted:
-                if not string:
+                if not string or spec is None:
                     # print newline from above
                     out += "\n"
                     continue
