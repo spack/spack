@@ -152,6 +152,46 @@ def test_cc_not_changed_by_modules(monkeypatch, mutable_config, working_env, com
     assert os.environ["ANOTHER_VAR"] == "THIS_IS_SET"
 
 
+@pytest.mark.regression("53497")
+@pytest.mark.not_on_windows("Module files are not supported on Windows")
+@pytest.mark.parametrize("dirty, retained", [(False, False), (False, True), (True, False)])
+def test_preloaded_external_modules(
+    dirty, retained, monkeypatch, mutable_config, working_env, mock_packages, compiler_factory
+):
+    """Clean builds recover external paths without inheriting unrelated search paths."""
+    gcc = compiler_factory(spec="gcc@14.0.1 languages=c,c++")
+    gcc["modules"] = ["base/1", "gcc/14"]
+    mutable_config.set("packages", {"gcc": {"externals": [gcc]}})
+    spec = spack.concretize.concretize_one("cmake %gcc@14")
+    monkeypatch.setenv("LOADEDMODULES", "other/1:base/1:gcc/14")
+    monkeypatch.setenv("LIBRARY_PATH", "/gcc/lib:/base/lib:/user/lib")
+
+    def module(command, *names):
+        if command == "show":
+            return ""
+        assert not dirty
+        if command == "unload":
+            assert names == ("gcc/14", "base/1")
+            if not retained:
+                os.environ["LOADEDMODULES"] = "other/1"
+        elif command == "load":
+            (name,) = names
+            if name not in os.environ["LOADEDMODULES"].split(":"):
+                os.environ["LOADEDMODULES"] += ":" + name
+            path = "/" + name.split("/")[0] + "/lib"
+            paths = os.environ.get("LIBRARY_PATH", "").split(os.pathsep)
+            os.environ["LIBRARY_PATH"] = os.pathsep.join([path] + list(filter(None, paths)))
+        else:
+            pytest.fail(f"unexpected module command: {command}")
+
+    monkeypatch.setattr(spack.util.module_cmd, "module", module)
+    spack.build_environment.setup_package(spec.package, dirty=dirty)
+
+    assert os.environ["LOADEDMODULES"] == "other/1:base/1:gcc/14"
+    expected = "/gcc/lib:/base/lib"
+    assert os.environ["LIBRARY_PATH"] == (expected + ":/user/lib" if dirty else expected)
+
+
 def test_setup_dependent_package_inherited_modules(
     working_env, mock_packages, install_mockery, mock_fetch
 ):

@@ -832,7 +832,7 @@ def setup_package(pkg, dirty, context: Context = Context.BUILD):
 
     # Load modules on an already clean environment, just before applying Spack's
     # own environment modifications. This ensures Spack controls CC/CXX/... variables.
-    load_external_modules(setup_context)
+    load_external_modules(setup_context, reload=not dirty)
 
     # Make sure nothing's strange about the Spack environment.
     validate(env_mods, tty.warn)
@@ -1126,19 +1126,33 @@ class SetupContext:
                 env.prepend_path("PATH", bin_dir)
 
 
-def load_external_modules(context: SetupContext) -> None:
-    """Traverse a package's spec DAG and load any external modules.
-
-    Traverse a package's dependencies and load any external modules
-    associated with them.
+def load_external_modules(context: SetupContext, *, reload: bool = False) -> None:
+    """Load the external modules required by the spec DAG.
 
     Args:
         context: A populated SetupContext object
+        reload: Reapply inherited modules after cleaning the environment.
     """
-    for spec, _ in context.external:
-        external_modules = spec.external_modules or []
-        for external_module in external_modules:
-            spack.util.module_cmd.load_module(external_module)
+    modules = [mod for spec, _ in context.external for mod in spec.external_modules or ()]
+    retained: Set[str] = set()
+    if reload and modules:
+        # Cleaning removes search paths but leaves the module system's loaded state intact.
+        # Unload only requested modules in reverse load order, then replay the DAG order.
+        requested = set(modules)
+        loaded = os.environ.get("LOADEDMODULES", "").split(":")
+        inherited = [mod for mod in reversed(loaded) if mod in requested]
+        if inherited:
+            spack.util.module_cmd.module("unload", *inherited)
+            retained = set(inherited).intersection(os.environ.get("LOADEDMODULES", "").split(":"))
+
+    for mod in modules:
+        if mod in retained:
+            # Sticky modules can survive an unload. Let the module system handle the
+            # load instead of treating the inherited entry as proof the paths are set.
+            spack.util.module_cmd.module("load", mod)
+            retained.remove(mod)
+        else:
+            spack.util.module_cmd.load_module(mod)
 
 
 def _setup_pkg_and_run(
