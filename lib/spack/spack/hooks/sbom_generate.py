@@ -29,8 +29,18 @@ def get_license(pkg):
 
 def get_supplier(pkg):
     supplier = getattr(pkg, "supplier", None)
-    if supplier:
-        return supplier
+    if supplier is not None:
+        # SPDX 2.3 section 7.5 requires a named person or organization. Don't
+        # guess the type of a bare name or replace it with the git namespace.
+        if not isinstance(supplier, str) or "\n" in supplier or "\r" in supplier:
+            return None
+        kind, _, name = supplier.partition(":")
+        name = name.strip()
+        if kind not in ("Person", "Organization") or not name:
+            return None
+        if name.startswith("(") and name.endswith(")"):  # email without a name
+            return None
+        return f"{kind}: {name}"
 
     git_url = getattr(pkg, "git", None)
     if git_url:
