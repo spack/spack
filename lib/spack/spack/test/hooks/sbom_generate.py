@@ -183,6 +183,29 @@ def test_sbom_supplier_derived_from_git_url(
     assert _sbom_packages(spec)[spec.name]["supplier"] == expected
 
 
+@pytest.mark.parametrize(
+    "supplier,expected",
+    [
+        ("Person: Jane Doe (jane@example.com)", "Person: Jane Doe (jane@example.com)"),
+        ("Organization: (ISC)²", "Organization: (ISC)²"),
+        ("NOASSERTION", "NOASSERTION"),
+        ("NVIDIA", "NOASSERTION"),
+        ("Organization:Example", "Organization: Example"),
+        ("Person: (jane@example.com)", "NOASSERTION"),
+        (42, "NOASSERTION"),
+        ("Company: Example", "NOASSERTION"),
+        ("Person:   ", "NOASSERTION"),
+        ("Organization: Example\nOther", "NOASSERTION"),
+    ],
+)
+def test_sbom_explicit_supplier(sbom_repo, monkeypatch, supplier, expected):
+    """Invalid explicit suppliers yield NOASSERTION even when the recipe has a git URL."""
+    spec = spack.concretize.concretize_one("sbom-supplier")
+    monkeypatch.setattr(spec.package, "supplier", supplier)
+
+    assert _sbom_packages(spec)[spec.name]["supplier"] == expected
+
+
 def test_sbom_package_metadata(sbom_repo):
     """Tests that supplier, license, download location and checksum come from the recipe, and
     that the supplier attribute takes precedence over the git URL."""
