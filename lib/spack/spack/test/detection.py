@@ -3,6 +3,8 @@
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 import collections
 import json
+import multiprocessing
+import os
 import pathlib
 import sys
 
@@ -11,6 +13,7 @@ import pytest
 import spack.detection
 import spack.detection.common
 import spack.detection.path
+import spack.environment as ev
 import spack.operating_systems.windows_os as win_os
 import spack.repo
 import spack.spec
@@ -93,6 +96,240 @@ def test_detect_specs_deduplicates_across_prefixes(tmp_path, monkeypatch, mock_p
 
     # Both prefixes produce cmake@3.17.1; only the first should be kept.
     assert len(detected) == 1
+
+
+@pytest.mark.regression("53352")
+@pytest.mark.not_on_windows("Cannot execute bash script on Windows")
+def test_by_path_ignores_view_of_active_environment(
+    mutable_config, mock_packages, mutable_mock_env_path, mock_executable, monkeypatch, tmp_path
+):
+    """Tests that the default search, used by ``spack external find``, does not report software
+    in the view of the active environment.
+    """
+    view_gcc = mock_executable("gcc", output="echo 12.1.0", subdir=("env-view", "bin"))
+    system_gcc = mock_executable("gcc", output="echo 9.4.0", subdir=("system", "bin"))
+    monkeypatch.setenv("PATH", f"{view_gcc.parent}{os.pathsep}{system_gcc.parent}")
+
+    with ev.create("test", with_view=tmp_path / "env-view"):
+        detected = spack.detection.by_path(["gcc"], repo=mock_packages, max_workers=1)
+
+    assert [x.external_path for x in detected["gcc"]] == [str(tmp_path / "system")]
+
+
+@pytest.fixture
+def spawn_start_method():
+    """Start worker processes with "spawn", so that they don't inherit the active environment."""
+    previous = multiprocessing.get_start_method()
+    multiprocessing.set_start_method("spawn", force=True)
+    yield
+    multiprocessing.set_start_method(previous, force=True)
+
+
+@pytest.mark.regression("53352")
+@pytest.mark.enable_parallelism
+@pytest.mark.not_on_windows("Cannot execute bash script on Windows")
+def test_by_path_ignores_view_in_worker_processes(
+    mutable_config,
+    mock_packages,
+    mutable_mock_env_path,
+    mock_executable,
+    monkeypatch,
+    tmp_path,
+    spawn_start_method,
+):
+    """Tests that the view of the active environment is ignored also when the search runs in
+    processes where no environment is active.
+    """
+    view_gcc = mock_executable("gcc", output="echo 12.1.0", subdir=("env-view", "bin"))
+    system_gcc = mock_executable("gcc", output="echo 9.4.0", subdir=("system", "bin"))
+    monkeypatch.setenv("PATH", f"{view_gcc.parent}{os.pathsep}{system_gcc.parent}")
+
+    with ev.create("test", with_view=tmp_path / "env-view"):
+        detected = spack.detection.by_path(["gcc"], repo=mock_packages, max_workers=2)
+
+    assert [x.external_path for x in detected["gcc"]] == [str(tmp_path / "system")]
+
+
+@pytest.mark.regression("53352")
+@pytest.mark.not_on_windows("Cannot execute bash script on Windows")
+@pytest.mark.parametrize(
+    "exe_dir,link,target,path_entry",
+    [
+        # The root of a view in the old format is a symlink to a directory named after a hash
+        ("._env-view/abcdef/bin", "env-view", "._env-view/abcdef", "env-view/bin"),
+        ("._env-view/abcdef/bin", "env-view", "._env-view/abcdef", "._env-view/abcdef/bin"),
+        # A nested directory in a view may be a symlink to a directory in the store
+        (
+            "store/gcc/libexec/gcc/bin",
+            "env-view/libexec/gcc",
+            "store/gcc/libexec/gcc",
+            "env-view/libexec/gcc/bin",
+        ),
+    ],
+    ids=["old-format-link", "old-format-resolved", "nested-link-to-store"],
+)
+def test_by_path_ignores_view_with_symlinked_directories(
+    exe_dir,
+    link,
+    target,
+    path_entry,
+    mutable_config,
+    mock_packages,
+    mutable_mock_env_path,
+    mock_executable,
+    monkeypatch,
+    tmp_path,
+):
+    """Tests that directories in a view are recognized both by their path and by the directory
+    they resolve to.
+    """
+    mock_executable("gcc", output="echo 12.1.0", subdir=exe_dir.split("/"))
+    (tmp_path / link).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / link).symlink_to(tmp_path / target, target_is_directory=True)
+    system_gcc = mock_executable("gcc", output="echo 9.4.0", subdir=("system", "bin"))
+    monkeypatch.setenv("PATH", f"{tmp_path / path_entry}{os.pathsep}{system_gcc.parent}")
+
+    with ev.create("test", with_view=tmp_path / "env-view"):
+        detected = spack.detection.by_path(["gcc"], repo=mock_packages, max_workers=1)
+
+    assert [x.external_path for x in detected["gcc"]] == [str(tmp_path / "system")]
+
+
+@pytest.mark.regression("53352")
+@pytest.mark.not_on_windows("Cannot execute bash script on Windows")
+def test_by_path_does_not_ignore_sibling_of_view(
+    mutable_config, mock_packages, mutable_mock_env_path, mock_executable, monkeypatch, tmp_path
+):
+    """Tests that a directory whose name starts with the name of the view is searched."""
+    view_gcc = mock_executable("gcc", output="echo 12.1.0", subdir=("env-view", "bin"))
+    sibling_gcc = mock_executable("gcc", output="echo 9.4.0", subdir=("env-view-tools", "bin"))
+    monkeypatch.setenv("PATH", f"{view_gcc.parent}{os.pathsep}{sibling_gcc.parent}")
+
+    with ev.create("test", with_view=tmp_path / "env-view"):
+        detected = spack.detection.by_path(["gcc"], repo=mock_packages, max_workers=1)
+
+    assert [x.external_path for x in detected["gcc"]] == [str(tmp_path / "env-view-tools")]
+
+
+@pytest.mark.not_on_windows("Cannot execute bash script on Windows")
+def test_by_path_searches_view_given_as_path_hint(
+    mutable_config, mock_packages, mutable_mock_env_path, mock_executable, tmp_path
+):
+    """Tests that the view of the active environment is searched if explicitly requested."""
+    view_gcc = mock_executable("gcc", output="echo 12.1.0", subdir=("env-view", "bin"))
+
+    with ev.create("test", with_view=tmp_path / "env-view"):
+        detected = spack.detection.by_path(
+            ["gcc"], repo=mock_packages, path_hints=[str(view_gcc.parent)], max_workers=1
+        )
+
+    assert [x.external_path for x in detected["gcc"]] == [str(tmp_path / "env-view")]
+
+
+@pytest.mark.regression("53352")
+@pytest.mark.not_on_windows("Libraries are not searched in an environment variable on Windows")
+def test_by_path_ignores_libraries_in_view_of_active_environment(
+    mutable_config, mock_packages, mutable_mock_env_path, monkeypatch, tmp_path
+):
+    """Tests that the default search for libraries skips the view of the active environment."""
+    view_lib, system_lib = tmp_path / "env-view" / "lib", tmp_path / "system" / "lib"
+    for directory in (view_lib, system_lib):
+        directory.mkdir(parents=True)
+        (directory / "libmock-external.a").touch()
+
+    @classmethod
+    def _determine_spec_details(cls, prefix, libs_in_prefix):
+        version = "3.4.3" if prefix == str(view_lib) else "3.23.1"
+        return spack.spec.Spec.from_detection(
+            f"cmake@{version}", external_path=os.path.dirname(prefix)
+        )
+
+    # No package in the mock repository is detected by its libraries
+    cmake_cls = mock_packages.get_pkg_class("cmake")
+    monkeypatch.setattr(cmake_cls, "libraries", [r"^libmock-external\.a$"], raising=False)
+    monkeypatch.setattr(cmake_cls, "determine_spec_details", _determine_spec_details)
+
+    variable = "DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
+    monkeypatch.setenv(variable, f"{view_lib}{os.pathsep}{system_lib}")
+    monkeypatch.setenv("PATH", "")
+
+    with ev.create("test", with_view=tmp_path / "env-view"):
+        detected = spack.detection.by_path(["cmake"], repo=mock_packages, max_workers=1)
+
+    assert [x.external_path for x in detected["cmake"]] == [str(tmp_path / "system")]
+
+
+@pytest.mark.regression("53352")
+@pytest.mark.parametrize("attribute,subdir", [("executables", "bin"), ("libraries", "lib")])
+def test_by_path_ignores_view_in_common_windows_paths(
+    attribute, subdir, mutable_config, mock_packages, mutable_mock_env_path, monkeypatch, tmp_path
+):
+    """Tests that the view of the active environment is not searched because of the common paths
+    added on Windows, which include the entries in PATH.
+    """
+    view_dir, system_dir = tmp_path / "env-view" / subdir, tmp_path / "system" / subdir
+    for directory in (view_dir, system_dir):
+        directory.mkdir(parents=True)
+        (directory / "mock-external.bat").touch()
+
+    @classmethod
+    def _determine_spec_details(cls, prefix, files_in_prefix):
+        version = "3.4.3" if prefix == str(view_dir) else "3.23.1"
+        return spack.spec.Spec.from_detection(
+            f"cmake@{version}", external_path=os.path.dirname(prefix)
+        )
+
+    # Search only for the mock file, to not detect a cmake installed on the machine
+    cmake_cls = mock_packages.get_pkg_class("cmake")
+    monkeypatch.setattr(cmake_cls, "executables", [])
+    monkeypatch.setattr(cmake_cls, "libraries", [], raising=False)
+    monkeypatch.setattr(cmake_cls, attribute, ["^mock-external"])
+    monkeypatch.setattr(cmake_cls, "determine_spec_details", _determine_spec_details)
+
+    monkeypatch.setenv("PATH", f"{view_dir}{os.pathsep}{system_dir}")
+    if sys.platform != "win32":
+        monkeypatch.setattr(
+            spack.detection.path,
+            "common_windows_package_paths",
+            lambda pkg_cls=None: [str(view_dir), str(system_dir)],
+        )
+
+    with ev.create("test", with_view=tmp_path / "env-view"):
+        detected = spack.detection.by_path(["cmake"], repo=mock_packages, max_workers=1)
+
+    assert [x.external_path for x in detected["cmake"]] == [str(tmp_path / "system")]
+
+
+@pytest.mark.regression("53352")
+@pytest.mark.not_on_windows("Cannot execute bash script on Windows")
+def test_by_path_ignores_all_views_of_active_environment(
+    mutable_config, mock_packages, mock_executable, monkeypatch, tmp_path
+):
+    """Tests that all the views of the active environment are ignored, not only the default one."""
+    default_gcc = mock_executable("gcc", output="echo 12.1.0", subdir=("default-view", "bin"))
+    other_gcc = mock_executable("gcc", output="echo 11.1.0", subdir=("other-view", "bin"))
+    system_gcc = mock_executable("gcc", output="echo 9.4.0", subdir=("system", "bin"))
+    monkeypatch.setenv(
+        "PATH", os.pathsep.join(str(x.parent) for x in (default_gcc, other_gcc, system_gcc))
+    )
+    manifest = tmp_path / "env" / "spack.yaml"
+    manifest.parent.mkdir()
+    manifest.write_text(
+        f"""\
+spack:
+  specs: []
+  view:
+    default:
+      root: {tmp_path / "default-view"}
+    other:
+      root: {tmp_path / "other-view"}
+"""
+    )
+
+    with ev.Environment(manifest.parent):
+        detected = spack.detection.by_path(["gcc"], repo=mock_packages, max_workers=1)
+
+    assert [x.external_path for x in detected["gcc"]] == [str(tmp_path / "system")]
 
 
 def test_prefix_cuts_at_last_bin_or_lib(tmp_path: pathlib.Path):

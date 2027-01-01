@@ -27,6 +27,7 @@ import spack.util.lang
 import spack.util.ld_so_conf
 import spack.util.parallel
 import spack.util.tty
+from spack.active_environment import active_environment
 from spack.util import environment
 
 from .common import _convert_to_iterable, executable_prefix, library_prefix, path_to_dict
@@ -90,6 +91,30 @@ def dedupe_paths(paths: List[str]) -> List[str]:
     return list(seen.values())
 
 
+def active_view_roots() -> List[str]:
+    """Returns the roots of the views of the active environment, if any."""
+    env = active_environment()
+    return [view.root for view in env.views.values()] if env else []
+
+
+def drop_paths_in_roots(paths: Iterable[str], *, roots: Iterable[str]) -> List[str]:
+    """Returns the directories in ``paths`` that are not in any of the ``roots``.
+
+    Directories are compared both as written and with symlinks resolved, since the root of a view
+    may be a symlink, and a directory in a view may be a symlink to a directory in the store.
+    """
+    contains = spack.util.filesystem.path_contains_subdirectory
+    resolved_roots = [(root, os.path.realpath(root)) for root in roots]
+    return [
+        path
+        for path in paths
+        if not any(
+            contains(path, root) or contains(os.path.realpath(path), resolved_root)
+            for root, resolved_root in resolved_roots
+        )
+    ]
+
+
 def executables_in_path(path_hints: List[str]) -> Dict[str, str]:
     """Get the paths of all executables available from the current PATH.
 
@@ -123,7 +148,7 @@ def accept_elf(path, host_compat):
 
 
 def libraries_in_ld_and_system_library_path(
-    path_hints: Optional[List[str]] = None,
+    path_hints: Optional[List[str]] = None, *, excluded_roots: Iterable[str] = ()
 ) -> Dict[str, str]:
     """Get the paths of all libraries available from ``path_hints`` or the
     following defaults:
@@ -147,6 +172,7 @@ def libraries_in_ld_and_system_library_path(
             variables as well as the standard system library paths.
         path_hints (list): list of paths to be searched. If ``None``, the default
             system paths are used.
+        excluded_roots: default paths in any of these directories are not searched
     """
     if path_hints:
         search_paths = spack.util.filesystem.search_paths_for_libraries(*path_hints)
@@ -165,6 +191,7 @@ def libraries_in_ld_and_system_library_path(
 
         # Drop redundant paths
         search_paths = list(filter(os.path.isdir, search_paths))
+        search_paths = drop_paths_in_roots(search_paths, roots=excluded_roots)
 
     # Make use we don't doubly list /usr/lib and /lib etc
     search_paths = dedupe_paths(search_paths)
@@ -226,7 +253,16 @@ def _group_by_prefix(paths: List[str]) -> Dict[str, Set[str]]:
 
 
 class Finder:
-    """Inspects the file-system looking for packages. Guesses places where to look using PATH."""
+    """Inspects the file-system looking for packages. Guesses places where to look using PATH.
+
+    Args:
+        excluded_roots: default paths in any of these directories are not searched, including the
+            ones from ``config:additional_external_search_paths``. Paths given explicitly by the
+            caller are always searched.
+    """
+
+    def __init__(self, *, excluded_roots: Iterable[str] = ()) -> None:
+        self.excluded_roots = list(excluded_roots)
 
     def default_path_hints(self) -> List[str]:
         return []
@@ -361,6 +397,8 @@ class Finder:
         if initial_guess is None:
             initial_guess = self.default_path_hints()
             initial_guess.extend(common_windows_package_paths(pkg_cls))
+            # Filter here, since the common paths on Windows include the entries in PATH
+            initial_guess = drop_paths_in_roots(initial_guess, roots=self.excluded_roots)
         candidates = self.candidate_files(patterns=patterns, paths=initial_guess)
         return self.detect_specs(pkg=pkg_cls, paths=candidates, repo_path=repository)
 
@@ -403,7 +441,9 @@ class LibrariesFinder(Finder):
 
     def candidate_files(self, *, patterns: List[str], paths: List[str]) -> List[str]:
         libraries_by_path = (
-            libraries_in_ld_and_system_library_path(path_hints=paths)
+            libraries_in_ld_and_system_library_path(
+                path_hints=paths, excluded_roots=self.excluded_roots
+            )
             if sys.platform != "win32"
             else libraries_in_windows_paths(path_hints=paths)
         )
@@ -442,7 +482,11 @@ def by_path(
     """
     # TODO: Packages should be able to define both .libraries and .executables in the future
     # TODO: determine_spec_details should get all relevant libraries and executables in one call
-    executables_finder, libraries_finder = ExecutablesFinder(), LibrariesFinder()
+    # Software in the views of the active environment is not external to Spack. Compute the roots
+    # here, since worker processes may not know about the active environment.
+    excluded_roots = active_view_roots()
+    executables_finder = ExecutablesFinder(excluded_roots=excluded_roots)
+    libraries_finder = LibrariesFinder(excluded_roots=excluded_roots)
     detected_specs_by_package: Dict[str, Tuple[concurrent.futures.Future, ...]] = {}
 
     result = collections.defaultdict(list)

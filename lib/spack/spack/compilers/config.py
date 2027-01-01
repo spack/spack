@@ -16,6 +16,7 @@ import spack.spec
 import spack.util.filesystem as fs
 import spack.util.lang
 from spack.config import Configuration
+from spack.detection.path import active_view_roots, drop_paths_in_roots
 from spack.externals import ExternalSpecsParser, external_spec, extract_dicts_from_configuration
 from spack.operating_systems import windows_os
 from spack.util import tty
@@ -66,14 +67,15 @@ def find_compilers(
 
     Args:
         path_hints: list of path hints where to look for. A sensible default based on the ``PATH``
-            environment variable will be used if the value is None
+            environment variable, without the views of the active environment, will be used if the
+            value is None
         config: configuration to be updated with the new compilers
         repo: package repository used to detect compilers
         scope: configuration scope to modify
         max_workers: number of processes used to search for compilers
     """
     if path_hints is None:
-        path_hints = get_path("PATH")
+        path_hints = drop_paths_in_roots(get_path("PATH"), roots=active_view_roots())
     default_paths = fs.search_paths_for_executables(*path_hints)
     if sys.platform == "win32":
         default_paths.extend(windows_os.WindowsOs().compiler_search_paths)
